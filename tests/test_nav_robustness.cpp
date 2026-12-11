@@ -693,3 +693,191 @@ TEST_CASE("robust: a road that zigzags about a straight line has no turn cues") 
   CHECK(turns == 1);
   }
 }
+
+namespace {
+// A rider on a straight north-south road: `north_m` from the origin.
+struct Rider {
+  RouteTracker tr;
+  Noise n{1};
+  Millis t = 0;
+  int wrong_way_fixes = 0;
+  bool finished_at_wrong_place = false;
+  double finish_from_m = 0;  // finished only counts from this far along
+  void at(double east, double north, double speed, std::optional<float> course, double sigma = 0) {
+    GnssFix f = fix(t, off(east + sigma * n.gauss(), north + sigma * n.gauss()));
+    f.speed_mps = static_cast<float>(speed);
+    f.course_deg = course;
+    tr.on_fix(f);
+    tr.tick(t);
+    if (tr.state().wrong_way) ++wrong_way_fixes;
+    if (tr.state().finished && tr.state().along_m < finish_from_m) finished_at_wrong_place = true;
+    t += 1000;
+  }
+  void gap(int s) { t += s * 1000; }
+};
+
+Course course_through(const std::vector<std::pair<double, double>>& corners) {
+  auto c = parse(gpx(through(corners)));
+  REQUIRE(c.has_value());
+  return std::move(*c);
+}
+}  // namespace
+
+TEST_CASE("robust: a long wait at the start of a loop does not count as riding it") {
+  for (const double sigma : {1.0, 1.5, 3.0}) {
+    CAPTURE(sigma);
+    Rider r{RouteTracker(course_through(kSquareLoop))};
+    r.finish_from_m = 3900;
+    for (int i = 0; i < 1800; ++i) r.at(0, 20, 0.2, std::nullopt, sigma);  // 30 min standing
+    for (double a = 20; a <= 4000; a += 6) {
+      if (a < 1000) r.at(0, a, 6, 0.f);
+      else if (a < 2000) r.at(a - 1000, 1000, 6, 90.f);
+      else if (a < 3000) r.at(1000, 3000 - a, 6, 180.f);
+      else r.at(4000 - a, 0, 6, 270.f);
+    }
+    CHECK_FALSE(r.finished_at_wrong_place);
+    CHECK(r.tr.state().finished);
+  }
+}
+
+TEST_CASE("robust: a long stop at the turnaround of an out-and-back does not finish it early") {
+  Rider r{RouteTracker(course_through({{0, 0}, {0, 3000}, {0, 0}}))};
+  r.finish_from_m = 5900;
+  for (double a = 0; a < 3000; a += 6) r.at(0, a, 6, 0.f);
+  for (int i = 0; i < 2700; ++i) r.at(0, 3000, 0.2, std::nullopt, 1.5);  // 45 min lunch
+  for (double a = 3000; a <= 6000; a += 6) r.at(0, 6000 - a, 6, 180.f);
+  CHECK_FALSE(r.finished_at_wrong_place);
+  CHECK(r.tr.state().finished);
+  CHECK(r.wrong_way_fixes == 0);
+}
+
+TEST_CASE("robust: turning back short of the tip of an out-and-back follows the return leg") {
+  for (const double turn : {2900.0, 2700.0, 2600.0}) {
+    for (const bool with_course : {true, false}) {
+      CAPTURE(turn);
+      CAPTURE(with_course);
+      Rider r{RouteTracker(course_through({{0, 0}, {0, 3000}, {0, 0}}))};
+      for (double a = 0; a <= turn; a += 5) r.at(0, a, 5, with_course ? std::optional<float>(0.f) : std::nullopt);
+      for (double a = turn - 5; a >= 0; a -= 5) r.at(0, a, 5, with_course ? std::optional<float>(180.f) : std::nullopt);
+      CHECK(r.wrong_way_fixes <= 2);
+      CHECK(r.tr.state().finished);
+    }
+  }
+}
+
+TEST_CASE("robust: turning round after a short GPS gap still raises wrong way") {
+  for (const int gap : {4, 10, 30}) {
+    for (const bool with_course : {true, false}) {
+      CAPTURE(gap);
+      CAPTURE(with_course);
+      Rider r{RouteTracker(out_and_back())};
+      const auto c = [&](float d) { return with_course ? std::optional<float>(d) : std::nullopt; };
+      double a = 0;
+      for (; a <= 1000; a += 8) r.at(0, a, 8, c(0));
+      r.gap(gap);  // turned round during the gap
+      for (a = 1000 - 8.0 * (gap - 1); a >= 400; a -= 8) {
+        r.at(0, a, 8, c(180));
+        CHECK(r.tr.state().along_m < 1010);
+      }
+      CHECK(r.wrong_way_fixes > 20);
+    }
+  }
+}
+
+TEST_CASE("robust: riding back along a road used once raises wrong way through repeated gaps") {
+  Rider r{RouteTracker(course_through({{0, 0}, {0, 3000}}))};
+  for (double a = 0; a <= 2000; a += 8) r.at(0, a, 8, 0.f);
+  int k = 0;
+  for (double a = 1992; a >= 1200; a -= 8, ++k) {
+    if (k % 2 == 1) {  // a 4 s gap after every fix
+      r.gap(4);
+      a -= 32;
+    }
+    r.at(0, a, 8, 180.f);
+  }
+  CHECK(r.wrong_way_fixes > 10);
+}
+
+TEST_CASE("robust: noisy out-and-backs with heading from travel never get stuck") {
+  for (const double speed : {4.0, 6.0}) {
+    for (const double sigma : {2.0, 3.0}) {
+      int stuck = 0, wrong = 0;
+      for (std::uint32_t seed = 1; seed <= 30; ++seed) {
+        const RideResult res = ride_route({{0, 0}, {0, 3000}, {0, 0}}, speed, sigma, -1, seed);
+        stuck += !res.finished || res.worst_along_error > 60;
+        wrong += res.wrong_way_fixes > 0;
+      }
+      CAPTURE(speed);
+      CAPTURE(sigma);
+      CHECK(stuck == 0);
+      CHECK(wrong == 0);
+    }
+  }
+}
+
+TEST_CASE("robust: navigation started on the return leg with noisy travel heading raises no wrong way") {
+  for (const double sigma : {2.0, 3.0}) {
+    int wrong = 0;
+    for (std::uint32_t seed = 1; seed <= 50; ++seed) {
+      Rider r{RouteTracker(out_and_back())};
+      r.n = Noise{seed};
+      for (double a = 2500; a <= 3990; a += 6) r.at(0, 4000 - a, 6, std::nullopt, sigma);
+      wrong += r.wrong_way_fixes > 0;
+      CHECK(r.tr.state().finished);
+    }
+    CAPTURE(sigma);
+    CHECK(wrong == 0);
+  }
+}
+
+TEST_CASE("robust: a 60 s dropout at the turnaround of an out-and-back") {
+  for (const bool with_course : {true, false}) {
+    CAPTURE(with_course);
+    Rider r{RouteTracker(out_and_back())};
+    const auto c = [&](float d) { return with_course ? std::optional<float>(d) : std::nullopt; };
+    for (double a = 0; a <= 1800; a += 6) r.at(0, a, 6, c(0));
+    r.gap(60);  // round the turnaround and 160 m back
+    double worst_after_10_fixes = 0;
+    int k = 0;
+    for (double a = 2166; a <= 3990; a += 6, ++k) {
+      r.at(0, 4000 - a, 6, c(180));
+      if (k >= 10) worst_after_10_fixes = std::max(worst_after_10_fixes, std::abs(r.tr.state().along_m - a));
+    }
+    CHECK(r.wrong_way_fixes == 0);
+    CHECK(worst_after_10_fixes < 30);
+    CHECK(r.tr.state().finished);
+  }
+}
+
+TEST_CASE("robust: a turn straight after a zigzag is cued once, where it is") {
+  // Zigzags of 15 and 21 degrees either side, bends 13 to 37 m apart (closer than the 40 m
+  // merge distance), 150 to 600 m long, each straight into a left.
+  for (int leg = 13; leg <= 37; leg += 3) {
+    for (int zl = 150; zl <= 600; zl += 50) {
+      for (const double amp : {15.0, 21.0}) {
+        CAPTURE(leg);
+        CAPTURE(zl);
+        CAPTURE(amp);
+        std::vector<std::pair<double, double>> corners{{0, 0}, {0, 100}};
+        double x = 0, y = 100;
+        for (int i = 0; i < zl / leg; ++i) {
+          x += (i % 2 ? -1 : 1) * leg * std::sin(amp * kPi / 180);
+          y += leg * std::cos(amp * kPi / 180);
+          corners.push_back({x, y});
+        }
+        const double turn_at = 100 + (zl / leg) * leg;
+        corners.push_back({x - 400, y});  // a real left
+        auto c = parse(gpx(through(corners)));
+        REQUIRE(c.has_value());
+        int turns = 0;
+        for (const Cue& q : cues_of(*c)) {
+          if (!is_turn(q.kind)) continue;
+          ++turns;
+          CHECK((q.kind == CueKind::kLeft || q.kind == CueKind::kSharpLeft));
+          CHECK(std::abs(q.dist_m - turn_at) < 30);
+        }
+        CHECK(turns == 1);
+      }
+    }
+  }
+}

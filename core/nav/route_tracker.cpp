@@ -37,6 +37,7 @@ constexpr float kTurnSpeedMps = 2.5f;
 constexpr float kSteadyDeg = 30;
 constexpr double kTurnWithinM = 100;         // ridden less than this along the route since joining
 constexpr Millis kFreshHeadingMs = 2500;
+constexpr double kShortcutM = 1000;  // turning back this short of an out-and-back's tip skips ahead
 
 float bearing_deg(XY a, XY b) {
   double d = std::atan2(b.x - a.x, b.y - a.y) * 180.0 / kPi;
@@ -123,18 +124,20 @@ RouteTracker::Match RouteTracker::search(XY q, std::size_t lo, std::size_t hi, c
   // Each pass of a place is a local minimum of the distance to the rider. Among passes nearly
   // as close as the best, rank by the hint. A second walk, so nothing is allocated.
   struct Rank {
-    bool outside;
+    double outside;  // how far outside the window, 0 inside it
     bool against;
     double key;
     bool operator<(const Rank& o) const {
-      if (outside != o.outside) return !outside;
+      if (outside != o.outside) return outside < o.outside;
       if (against != o.against) return !against;
       return key < o.key;
     }
   };
   const auto rank = [&](const Match& m) {
-    const bool outside = hint.window_lo && hint.window_hi &&
-                         (m.along_m < *hint.window_lo || m.along_m > *hint.window_hi);
+    double outside = 0;
+    if (hint.window_lo && hint.window_hi) {
+      outside = std::max({0.0, *hint.window_lo - m.along_m, m.along_m - *hint.window_hi});
+    }
     const double key = hint.expected_along ? std::abs(m.along_m - *hint.expected_along) : m.along_m;
     return Rank{outside, against(m, hint.heading_deg), key};
   };
@@ -154,6 +157,34 @@ RouteTracker::Match RouteTracker::search(XY q, std::size_t lo, std::size_t hi, c
     }
   }
   return chosen;
+}
+
+bool RouteTracker::may_switch(const Match& m, const Match& other, std::optional<float> heading,
+                              bool backwards_100m) const {
+  if (against(other, heading) || other.off_m > m.off_m + kTieM || other.along_m == m.along_m) return false;
+  // Just joined (less than 100 m ridden since): any pass of this place may be the rider's.
+  if (best_along_ - start_along_ < kTurnWithinM) return true;
+  // Just beyond the furthest point reached: round the route's own turnaround.
+  if (other.along_m > m.along_m && std::abs(other.along_m - best_along_) < kTurnWithinM) return true;
+  // Just after a dropout long enough to get to the other pass's turnaround and back.
+  if (dropout_reach_m_ && std::abs(m.along_m - dropout_along_) < kTurnWithinM &&
+      *dropout_reach_m_ >= std::abs(other.along_m - m.along_m) / 2) {
+    return true;
+  }
+  // Having ridden steadily back 100 m: a pass a little ahead (turned back short of the tip).
+  return backwards_100m && other.along_m > best_along_ && other.along_m - best_along_ <= kShortcutM;
+}
+
+void RouteTracker::switch_to(Match& m, const Match& other) {
+  const bool joined = best_along_ - start_along_ < kTurnWithinM;
+  m = other;
+  pending_turn_.reset();
+  against_since_.reset();
+  best_along_ = min_along_ = start_along_ = m.along_m;
+  if (joined) join_along_ = m.along_m;
+  dropout_reach_m_.reset();
+  backwards_since_.reset();
+  s_.wrong_way = false;
 }
 
 void RouteTracker::on_fix(const GnssFix& f) {
@@ -192,21 +223,28 @@ void RouteTracker::on_fix(const GnssFix& f) {
     const double travel = last_q_ ? std::hypot(q.x - last_q_->x, q.y - last_q_->y) : 0;
     const double dt_s = last_fix_t_ ? static_cast<double>(f.t - *last_fix_t_) / 1000.0 : 1.0;
     // Where the rider can be along the route by now: not far behind, at most kMaxSpeedMps on.
-    const double window_lo = s_.along_m - kBehindM;
+    // After a dropout the rider may have turned round and come back as far as they could go.
+    const double window_lo = s_.along_m - (after_dropout ? std::max(kBehindM, dt_s * kMaxSpeedMps) : kBehindM);
     const double window_hi = s_.along_m + std::max(travel, dt_s * kMaxSpeedMps) + kTieM;
     std::size_t lo = seg_;
     while (lo > 0 && c_.pts[lo].dist_m > window_lo) --lo;
     const double reach = std::max(s_.along_m + kAheadM + travel, window_hi);
     std::size_t hi = seg_ + 1;
     while (hi < xy_.size() && c_.pts[hi].dist_m <= reach) ++hi;
-    const double expected = s_.along_m + travel;
+    // After a dropout the straight line from the last fix cuts across any turnaround: the
+    // receiver's speed over the gap says better how far along the rider has gone.
+    const double along_speed = after_dropout && f.speed_mps ? dt_s * *f.speed_mps : 0;
+    const double expected = s_.along_m + std::max(travel, along_speed);
     // Only a current heading chooses between passes: one held from 20 m back still points up
     // the outbound leg just after a turnaround.
     const Hint near{fresh_heading ? heading : std::nullopt, window_lo, window_hi, expected};
     m = search(q, lo, hi + 1, near);
-    // After a dropout the rider may have come round a turnaround unseen: as just after joining,
-    // facing steadily against the pass may move them to one that runs their way.
-    if (after_dropout) start_along_ = best_along_ = m.along_m;
+    // After a dropout the rider may have come round a turnaround unseen: a pass that runs their
+    // way may be taken if they could have got there and back during the gap.
+    if (after_dropout) {
+      dropout_reach_m_ = dt_s * kMaxSpeedMps;
+      dropout_along_ = m.along_m;
+    }
     // Off the nearby route: look along the whole route, at most every few seconds while
     // already off course. A match far from where the rider should be (another leg of a
     // hairpin, a crossing) is taken only when the next fix agrees, so one bad fix can't move
@@ -236,39 +274,36 @@ void RouteTracker::on_fix(const GnssFix& f) {
     } else if (m.off_m <= kOffRaiseM) {
       pending_jump_.reset();
     }
-    // Just joined and facing steadily against the matched pass: if another pass of the same
-    // place runs the way the rider is heading (the return leg of an out-and-back, joined there
-    // without a course from the receiver), move to it once two fixes agree. A heading from one
-    // noisy fix, circling, or turning round after riding along the route moves nothing.
+    // Facing steadily against the matched pass (circular mean of the heading over 5 s, at
+    // riding speed): if another pass of the same place runs the way the rider is heading and
+    // switching to it is plausible (see may_switch), move to it once two fixes agree. A heading
+    // from one noisy fix, circling, or turning round after riding along the route moves nothing.
     const float speed = f.speed_mps.value_or(static_cast<float>(dt_s > 0 ? travel / dt_s : 0));
     const bool steady = fresh_heading && heading && speed >= kTurnSpeedMps && m.off_m <= kOffRaiseM &&
                         !s_.off_course && against(m, heading);
+    const double rad = heading ? *heading * kPi / 180.0 : 0;
     if (!steady) {
       against_since_.reset();
       pending_turn_.reset();
-    } else if (!against_since_ || angle_between(*heading, against_heading_) > kSteadyDeg) {
+    } else if (!against_since_ ||
+               angle_between(*heading, static_cast<float>(std::atan2(against_sin_, against_cos_) * 180.0 / kPi)) >
+                   kSteadyDeg) {
       against_since_ = f.t;
       against_fixes_ = 1;
-      against_heading_ = *heading;
+      against_sin_ = std::sin(rad);
+      against_cos_ = std::cos(rad);
       pending_turn_.reset();
     } else {
       ++against_fixes_;
+      against_sin_ += std::sin(rad);
+      against_cos_ += std::cos(rad);
     }
     if (against_since_ && against_fixes_ >= kTurnFixes && f.t - *against_since_ >= kTurnMs) {
       const Match other = search(q, 0, xy_.size(), Hint{heading, std::nullopt, std::nullopt, expected});
-      // Either just joined, or the pass is just ahead of the furthest point reached (round the
-      // route's own turnaround, taken for the outbound leg while the heading lagged).
-      const bool joined = best_along_ - start_along_ < kTurnWithinM;
-      const bool round_turn = other.along_m > m.along_m && std::abs(other.along_m - best_along_) < kTurnWithinM;
-      if (!(joined || round_turn) || against(other, heading) || other.off_m > m.off_m + kTieM) {
+      if (!may_switch(m, other, heading, false)) {
         pending_turn_.reset();
       } else if (pending_turn_ && std::abs(other.along_m - *pending_turn_) < kJumpAgreeM + travel) {
-        m = other;
-        pending_turn_.reset();
-        against_since_.reset();
-        best_along_ = min_along_ = start_along_ = m.along_m;
-        backwards_since_.reset();
-        s_.wrong_way = false;
+        switch_to(m, other);
         moved = true;
       } else {
         pending_turn_ = other.along_m;
@@ -276,19 +311,22 @@ void RouteTracker::on_fix(const GnssFix& f) {
     }
   }
 
-  seg_ = m.seg;
-  s_.on_route_known = true;
-  s_.along_m = m.along_m;
-  s_.off_m = m.off_m;
-  s_.remaining_m = std::max(0.0, c_.length_m() - m.along_m);
-  {
-    const std::size_t i = m.seg;
-    const double seg = c_.pts[i + 1].dist_m - c_.pts[i].dist_m;
-    const double t = seg > 0 ? (m.along_m - c_.pts[i].dist_m) / seg : 0;
-    const float done = ascent_at_[i] + static_cast<float>((ascent_at_[i + 1] - ascent_at_[i]) * t);
-    s_.ascent_remaining_m = std::max(0.f, total_ascent_ - done);
-  }
-  s_.bearing_to_route_deg = bearing_deg(q, m.at);
+  const auto publish = [&](const Match& mm) {
+    seg_ = mm.seg;
+    s_.on_route_known = true;
+    s_.along_m = mm.along_m;
+    s_.off_m = mm.off_m;
+    s_.remaining_m = std::max(0.0, c_.length_m() - mm.along_m);
+    {
+      const std::size_t i = mm.seg;
+      const double seg = c_.pts[i + 1].dist_m - c_.pts[i].dist_m;
+      const double t = seg > 0 ? (mm.along_m - c_.pts[i].dist_m) / seg : 0;
+      const float done = ascent_at_[i] + static_cast<float>((ascent_at_[i + 1] - ascent_at_[i]) * t);
+      s_.ascent_remaining_m = std::max(0.f, total_ascent_ - done);
+    }
+    s_.bearing_to_route_deg = bearing_deg(q, mm.at);
+  };
+  publish(m);
 
   // Off course, with hysteresis; the 5 s timer runs in tick().
   if (m.off_m > kOffRaiseM) {
@@ -298,14 +336,14 @@ void RouteTracker::on_fix(const GnssFix& f) {
     if (m.off_m < kOffClearM && s_.off_course) {
       s_.off_course = false;
       // Rejoining anywhere is progress, not riding backwards, and is joining afresh.
-      best_along_ = start_along_ = m.along_m;
+      best_along_ = start_along_ = join_along_ = m.along_m;
       moved = true;
     }
   }
 
   // Wrong way, only while on the route.
   if (first) {
-    best_along_ = min_along_ = start_along_ = m.along_m;
+    best_along_ = min_along_ = start_along_ = join_along_ = m.along_m;
   } else if (!s_.off_course && m.off_m < kOffClearM) {
     if (s_.wrong_way) {
       min_along_ = std::min(min_along_, m.along_m);
@@ -318,8 +356,18 @@ void RouteTracker::on_fix(const GnssFix& f) {
       if (best_along_ - m.along_m >= kWrongWayM) {
         if (!backwards_since_) backwards_since_ = f.t;
         if (f.t - *backwards_since_ >= kWrongWayHoldMs) {
-          s_.wrong_way = true;
-          min_along_ = m.along_m;
+          // Riding steadily back 100 m. If another pass of this place runs the rider's way and
+          // lies a little ahead (turned back short of an out-and-back's tip, or a turnaround
+          // missed while the heading lagged), they are on that leg, not riding the wrong way.
+          const Match other = search(q, 0, xy_.size(), Hint{heading, std::nullopt, std::nullopt, std::nullopt});
+          if (heading && against(m, heading) && may_switch(m, other, heading, true)) {
+            switch_to(m, other);
+            publish(m);
+            moved = true;
+          } else {
+            s_.wrong_way = true;
+            min_along_ = m.along_m;
+          }
           backwards_since_.reset();
         }
       } else {
@@ -328,21 +376,23 @@ void RouteTracker::on_fix(const GnssFix& f) {
     }
   }
 
-  // Progress actually ridden: forward steps no longer than the rider could have gone since the
-  // last fix. A move to another place on the route is not riding.
+  // Progress actually ridden: the sum of signed steps along the route no longer than the
+  // rider's own travel, so jitter while stopped cancels out. A move to another place on the
+  // route is not riding.
   if (!first && !moved && !s_.off_course) {
     const double travel = last_q_ ? std::hypot(q.x - last_q_->x, q.y - last_q_->y) : 0;
-    const double dt_s = last_fix_t_ ? static_cast<double>(f.t - *last_fix_t_) / 1000.0 : 1.0;
     const double step = m.along_m - prev_along;
-    if (step > 0 && step <= std::max(travel, dt_s * kMaxSpeedMps) + kTieM) ridden_m_ += step;
+    if (std::abs(step) <= travel + kTieM) ridden_m_ = std::max(0.0, ridden_m_ + step);
   }
   // Joining a loop (or an out-and-back) just before its start is not finishing it: a quarter
-  // of it must be ridden first. Joined anywhere else on a loop, it is finished after a lap.
+  // of it must be ridden first, so one joined in its last quarter finishes only after going
+  // round again. Joined anywhere else on a loop, it is finished after a lap, back where joined.
   const XY end = xy_.back();
   const double length = c_.length_m();
   const bool rode_enough = !loop_ || ridden_m_ >= 0.25 * length;
   const bool at_end = rode_enough && m.along_m >= 0.9 * length && std::hypot(q.x - end.x, q.y - end.y) < kFinishM;
-  const bool lap = loop_ && ridden_m_ >= length;
+  const bool lap = loop_ && ridden_m_ >= length - kJumpM && m.along_m >= join_along_ - kFinishM &&
+                   m.along_m <= join_along_ + kJumpM;
   s_.finished = s_.finished || (!moved && (at_end || lap));
   last_q_ = q;
   last_fix_t_ = f.t;
