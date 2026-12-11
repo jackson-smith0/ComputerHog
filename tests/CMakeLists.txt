@@ -3,7 +3,11 @@ add_executable(hog_tests
   test_smoke.cpp
   test_geo.cpp
   test_ride_timer.cpp
-  test_distance.cpp)
+  test_distance.cpp
+  test_stats.cpp
+  test_elevation.cpp)
 target_link_libraries(hog_tests PRIVATE hog_core doctest::doctest)
+# Project code builds without exceptions (as on ESP-IDF); REQUIRE then aborts the run on failure.
+target_compile_definitions(hog_tests PRIVATE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS)
 hog_set_warnings(hog_tests)
 add_test(NAME hog_tests COMMAND hog_tests)
