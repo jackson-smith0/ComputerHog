@@ -190,3 +190,27 @@ TEST_CASE("slowing down without stopping keeps those seconds") {
   CHECK(*s.avg_power == static_cast<int>(std::lround(60 * 300 / 62.0)));
   CHECK(*e.current_lap().avg_power == *s.avg_power);
 }
+
+TEST_CASE("a new ride starts the loaded route afresh") {
+  // A 2 km route north from the origin, ridden to its end.
+  Course c;
+  c.name = "north";
+  for (int i = 0; i <= 200; ++i) {
+    CoursePoint p;
+    p.pos = offset_north_m(kOrigin, i * 10.0);
+    p.dist_m = i * 10.0;
+    c.pts.push_back(p);
+  }
+  RideEngine e{UserProfile{}};
+  e.set_route(std::move(c));
+  e.start(0);
+  double north = 0;
+  Millis t = ride(e, 0, 252, &north);
+  REQUIRE(e.navigator()->tracker().state().finished);
+  e.stop(t);
+  e.reset();
+  REQUIRE(e.navigator() != nullptr);
+  CHECK(e.navigator()->course().name == "north");
+  CHECK_FALSE(e.navigator()->tracker().state().finished);
+  CHECK_FALSE(e.navigator()->tracker().state().on_route_known);
+}
