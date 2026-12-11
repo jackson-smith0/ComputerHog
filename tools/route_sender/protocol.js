@@ -17,7 +17,7 @@
     2: 'Parts of the route arrived out of order. Try again.',
     3: 'The route arrived incomplete. Try again.',
     4: 'The route was damaged on the way. Try again.',
-    5: 'The device could not read this file as a route.',
+    5: 'This file is not a route the device can read.',
     6: 'The device storage is full or could not be written.',
     7: 'The device is busy receiving another route.',
     8: 'Sending was cancelled.',

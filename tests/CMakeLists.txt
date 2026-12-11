@@ -52,6 +52,11 @@ if(NODE_EXECUTABLE)
   # Ordering only: if Node fails, hog_tests still runs and its golden-frame test says why.
   set_tests_properties(hog_tests PROPERTIES DEPENDS route_frames)
   target_compile_definitions(hog_tests PRIVATE HOG_HAVE_NODE=1)
+
+  add_test(NAME route_sender
+    COMMAND ${NODE_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/route_sender/test/sender_test.cjs
+            ${PROJECT_SOURCE_DIR}/tools/route_sender ${CMAKE_CURRENT_SOURCE_DIR}/fixtures)
+  set_tests_properties(route_sender PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # Independent decode of FIT files written by our encoder (skipped without Python fitdecode).
