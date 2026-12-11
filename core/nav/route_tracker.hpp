@@ -24,14 +24,19 @@ struct RouteState {
   std::optional<float> heading_deg; // from the fix, else from the last 10 m of travel
   std::optional<LatLon> position;   // the last fix used
   bool finished = false;            // within 30 m of the end after 90% of the route (on a loop,
-                                    // also after riding a quarter of it)
+                                    // also after riding a quarter of it), or a whole lap of a
+                                    // loop ridden from wherever it was joined
 };
 
-// Follows the rider along a course. Where the route passes a place more than once, the pass the
-// rider faces is taken (heading from the fix, else from the last 10 m of travel), also on the
-// first fix and after a GPS dropout. Off course: more than 50 m from the route for 5 s, cleared
-// within 30 m. Wrong way: distance along the route 100 m behind the best on three fixes in a
-// row, cleared after 20 m forward.
+// Follows the rider along a course. Where the route passes a place more than once, the pass
+// where the rider can be by now is taken, then the one the rider faces (heading from the fix,
+// else from the last 10 m of travel); on the first fix and after a GPS dropout the heading
+// decides. A rider steadily facing against the matched pass for 5 s is moved to a pass that runs
+// their way, if they joined less than 100 m ago (the return leg of an out-and-back) or the pass
+// is just beyond the furthest point reached (round the route's own turnaround). Otherwise
+// turning round is riding the wrong way. Off course: more than 50 m from
+// the route for 5 s, cleared within 30 m. Wrong way: distance along the route 100 m behind the
+// best on three fixes in a row, cleared after 20 m forward.
 // No fix for 3 s freezes the alerts.
 class RouteTracker {
  public:
@@ -50,15 +55,17 @@ class RouteTracker {
     XY at;
   };
   // How to choose between passes of the same place (out-and-back, crossings, a loop's start
-  // and end), in order: the pass whose direction agrees with `heading_deg`, then one with its
-  // distance along in [window_lo, window_hi], then the one nearest `expected_along` (or the
-  // earliest when there is none).
+  // and end), in order: a pass with its distance along in [window_lo, window_hi], then one whose
+  // direction agrees with `heading_deg`, then the one nearest `expected_along` (or the earliest
+  // when there is none).
   struct Hint {
     std::optional<float> heading_deg;
     std::optional<double> window_lo;
     std::optional<double> window_hi;
     std::optional<double> expected_along;
   };
+  // Whether the rider, heading `heading_deg`, runs against the pass `m`. Near a vertex both
+  // segments that meet there must run against, so a sharp corner is not taken for a turnaround.
   Match search(XY q, std::size_t lo, std::size_t hi, const Hint& hint) const;
   bool against(const Match& m, std::optional<float> heading_deg) const;
   Match match_at(XY q, std::size_t seg) const;
@@ -75,15 +82,20 @@ class RouteTracker {
   std::optional<Millis> last_fix_t_;
   std::optional<XY> last_q_;
   std::optional<XY> heading_from_;
+  std::optional<Millis> heading_t_;  // when the heading was last set
   std::optional<Millis> far_since_;
   std::optional<Millis> last_full_t_;
-  std::optional<Millis> last_turn_check_t_;  // last whole-route look for a pass the rider faces
+  std::optional<Millis> against_since_;  // facing steadily against the matched pass since then
+  int against_fixes_ = 0;
+  float against_heading_ = 0;
+  std::optional<double> pending_turn_;   // along of a pass the rider faces, waiting for a second fix
   std::optional<double> pending_jump_;   // along of a far whole-route match waiting for a second fix
   std::optional<Millis> backwards_since_;
   double best_along_ = 0;
   double min_along_ = 0;
   bool loop_ = false;        // ends where it starts
   double start_along_ = 0;   // where the rider joined (or was moved to) the route
+  double ridden_m_ = 0;      // forward progress along the route, fix by fix
 };
 
 }  // namespace hog

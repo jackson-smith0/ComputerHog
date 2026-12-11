@@ -24,7 +24,8 @@ struct NavPrompt {
 // from 250 m before it until the tracker moves on (20 m after it), with one beep at 250 m and
 // two at 30 m, each once per turn: cues come in route order, so a cue at or before one that
 // already beeped stays quiet when GPS jitter swaps the next cue back (until the rider goes off
-// course or the wrong way). Off course and wrong way beep twice when raised and win
+// course or the wrong way, or the route position moves back more than 100 m, so cues ridden
+// again beep again). Off course and wrong way beep twice when raised and win
 // over turns. "Back on course" shows for 3 s, the finish for 5 s with one beep.
 class Prompter {
  public:
@@ -43,6 +44,7 @@ class Prompter {
   std::optional<Millis> finish_until_;
   std::optional<double> beeped_far_;   // route distance of the furthest cue that had its 250 m beep
   std::optional<double> beeped_near_;  // ... and its 30 m beeps
+  std::optional<double> last_along_;
 };
 
 }  // namespace hog

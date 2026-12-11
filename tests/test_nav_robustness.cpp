@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -466,4 +467,229 @@ TEST_CASE("robust: a file full of the point tag name does not reserve memory for
   REQUIRE(c.has_value());
   CHECK(c->pts.size() == 3);
   CHECK(alloc::peak() - base < 1024u * 1024);
+}
+
+namespace {
+// A route through `corners` (east, north in metres) with a point every 10 m.
+std::vector<LatLon> through(const std::vector<std::pair<double, double>>& corners) {
+  std::vector<LatLon> v{off(corners[0].first, corners[0].second)};
+  for (std::size_t k = 1; k < corners.size(); ++k) {
+    const auto [x0, y0] = corners[k - 1];
+    const auto [x1, y1] = corners[k];
+    const int n = std::max(1, static_cast<int>(std::lround(std::hypot(x1 - x0, y1 - y0) / 10)));
+    for (int i = 1; i <= n; ++i) v.push_back(off(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n));
+  }
+  return v;
+}
+
+// Deterministic noise: a small LCG and Box-Muller.
+struct Noise {
+  std::uint32_t s;
+  double uniform() {
+    s = s * 1664525u + 1013904223u;
+    return ((s >> 8) + 0.5) / 16777216.0;
+  }
+  double gauss() { return std::sqrt(-2 * std::log(uniform())) * std::cos(2 * kPi * uniform()); }
+};
+
+struct RideResult {
+  double worst_along_error = 0;
+  int wrong_way_fixes = 0;
+  bool finished_early = false;
+  bool finished = false;
+};
+
+// Rides `corners` from start to end at `speed` m/s, one fix a second, with gaussian noise of
+// `pos_sigma` metres on the position and `course_sigma` degrees on the receiver's course (no
+// course at all when `course_sigma` is negative).
+RideResult ride_route(const std::vector<std::pair<double, double>>& corners, double speed, double pos_sigma,
+                      double course_sigma, std::uint32_t seed) {
+  auto c = parse(gpx(through(corners)));
+  REQUIRE(c.has_value());
+  const double length = c->length_m();
+  RouteTracker tr(std::move(*c));
+  Noise n{seed};
+  RideResult r;
+  std::vector<double> at{0};  // distance along the corners to each corner
+  for (std::size_t k = 1; k < corners.size(); ++k)
+    at.push_back(at.back() + std::hypot(corners[k].first - corners[k - 1].first, corners[k].second - corners[k - 1].second));
+  Millis t = 0;
+  for (double along = 0; along <= at.back(); along += speed, t += 1000) {
+    std::size_t k = 1;
+    while (k + 1 < corners.size() && along > at[k]) ++k;
+    const auto [x0, y0] = corners[k - 1];
+    const auto [x1, y1] = corners[k];
+    const double u = (along - at[k - 1]) / (at[k] - at[k - 1]);
+    GnssFix f = fix(t, off(x0 + (x1 - x0) * u + pos_sigma * n.gauss(), y0 + (y1 - y0) * u + pos_sigma * n.gauss()));
+    f.speed_mps = static_cast<float>(speed);
+    if (course_sigma >= 0) {
+      const double b = std::atan2(x1 - x0, y1 - y0) * 180 / kPi + course_sigma * n.gauss();
+      f.course_deg = static_cast<float>(std::fmod(b + 720, 360));
+    }
+    tr.on_fix(f);
+    tr.tick(t);
+    r.worst_along_error = std::max(r.worst_along_error, std::abs(tr.state().along_m - along));
+    if (tr.state().wrong_way) ++r.wrong_way_fixes;
+    if (tr.state().finished && along < 0.9 * length) r.finished_early = true;
+  }
+  r.finished = tr.state().finished;
+  return r;
+}
+
+const std::vector<std::pair<double, double>> kSquareLoop{{0, 0}, {0, 1000}, {1000, 1000}, {1000, 0}, {0, 0}};
+const std::vector<std::pair<double, double>> kOutAndBack{{0, 0}, {0, 2000}, {0, 0}};
+// Five 300 m legs 20 m apart, joined by hairpins.
+const std::vector<std::pair<double, double>> kSwitchbacks{{0, 0}, {300, 0}, {300, 20}, {0, 20}, {0, 40}, {300, 40},
+                                                          {300, 60}, {0, 60}, {0, 80}, {300, 80}};
+// 1 km stick north, a 3 km loop clockwise, back down the stick.
+const std::vector<std::pair<double, double>> kLollipop{{0, 0}, {0, 1000}, {-375, 1000}, {-375, 1750},
+                                                       {375, 1750}, {375, 1000}, {0, 1000}, {0, 0}};
+// A figure 8 crossing itself at (0, 500).
+const std::vector<std::pair<double, double>> kFigure8{{0, 0}, {0, 1000}, {500, 1000}, {500, 500}, {-500, 500},
+                                                      {-500, 0}, {0, 0}};
+}  // namespace
+
+TEST_CASE("robust: noisy riding on routes that pass places twice stays on the right pass") {
+  const struct {
+    const char* name;
+    const std::vector<std::pair<double, double>>* corners;
+  } routes[] = {{"out-and-back", &kOutAndBack}, {"switchbacks", &kSwitchbacks}, {"lollipop", &kLollipop},
+                {"figure 8", &kFigure8}, {"square loop", &kSquareLoop}};
+  for (const auto& route : routes) {
+    for (const double course_sigma : {0.0, 10.0, 25.0, -1.0}) {
+      int off_by_40 = 0, wrong_way = 0, early = 0, unfinished = 0;
+      double worst = 0;
+      for (std::uint32_t seed = 1; seed <= 20; ++seed) {
+        const RideResult r = ride_route(*route.corners, 6, 3, course_sigma, seed);
+        worst = std::max(worst, r.worst_along_error);
+        off_by_40 += r.worst_along_error > 40;
+        wrong_way += r.wrong_way_fixes > 0;
+        early += r.finished_early;
+        unfinished += !r.finished;
+      }
+      const std::string name = route.name;
+      CAPTURE(name);
+      CAPTURE(course_sigma);  // negative: no course from the receiver, heading from travel
+      CAPTURE(worst);
+      CHECK(off_by_40 == 0);
+      CHECK(wrong_way == 0);
+      CHECK(early == 0);
+      CHECK(unfinished == 0);
+    }
+  }
+}
+
+TEST_CASE("robust: one fix facing backwards near the start does not finish the route") {
+  for (const auto* corners : {&kSquareLoop, &kOutAndBack}) {
+    for (const float course : {180.f, 225.f, 135.f}) {
+      CAPTURE(course);
+      auto c = parse(gpx(through(*corners)));
+      REQUIRE(c.has_value());
+      RouteTracker tr(std::move(*c));
+      Millis t = 0;
+      const auto go = [&](double north, float deg, float speed) {
+        GnssFix f = fix(t, off(0, north));
+        f.course_deg = deg;
+        f.speed_mps = speed;
+        tr.on_fix(f);
+        tr.tick(t);
+        t += 1000;
+      };
+      go(0, 0, 3);
+      go(3, 0, 3);
+      go(4, course, 2);  // one bad course 4 m from the start
+      for (int i = 0; i < 20; ++i) go(6 + 3 * i, 0, 3);
+      CHECK_FALSE(tr.state().finished);
+      CHECK(tr.state().along_m == doctest::Approx(63).epsilon(0.2));
+      CHECK_FALSE(tr.state().wrong_way);
+    }
+  }
+}
+
+TEST_CASE("robust: circling in a car park at the start does not finish the route") {
+  for (const auto* corners : {&kSquareLoop, &kOutAndBack}) {
+    auto c = parse(gpx(through(*corners)));
+    REQUIRE(c.has_value());
+    RouteTracker tr(std::move(*c));
+    Millis t = 0;
+    for (int i = 0; i < 120; ++i, t += 1000) {  // 15 m circles at 3 m/s, centred 5 m east of the start
+      const double a = i * 3.0 / 15.0;
+      GnssFix f = fix(t, off(5 + 15 * std::cos(a), 15 * std::sin(a)));
+      f.speed_mps = 3;
+      f.course_deg = static_cast<float>(std::fmod(360 + 360 - a * 180 / kPi, 360));
+      tr.on_fix(f);
+      tr.tick(t);
+      CHECK_FALSE(tr.state().finished);
+    }
+  }
+}
+
+TEST_CASE("robust: turning round on an out-and-back raises wrong way") {
+  for (const bool with_course : {true, false}) {
+    CAPTURE(with_course);
+    RouteTracker tr(out_and_back());
+    OabRide r{tr, with_course};
+    r.ride(0, 1000);
+    for (double d = 1000; d >= 400; d -= 8) {  // turned round at 1000 m, rides back 600 m
+      GnssFix f = fix(r.t, oab_pos(d));
+      if (with_course) f.course_deg = 180.f;
+      tr.on_fix(f);
+      tr.tick(r.t);
+      if (tr.state().wrong_way) ++r.wrong_way_fixes;
+      r.t += 1000;
+      CHECK(tr.state().along_m < 1010);
+    }
+    CHECK(r.wrong_way_fixes > 40);
+  }
+}
+
+TEST_CASE("robust: a loop joined late finishes after one lap") {
+  auto c = parse(gpx(through(kSquareLoop)));
+  REQUIRE(c.has_value());
+  RouteTracker tr(std::move(*c));
+  Millis t = 0;
+  // Joined 3200 m in, 800 m before the start, then round: 3200 -> 4000 -> 0 -> 3200.
+  const auto pos = [](double a) {
+    a = std::fmod(a, 4000);
+    if (a < 1000) return off(0, a);
+    if (a < 2000) return off(a - 1000, 1000);
+    if (a < 3000) return off(1000, 3000 - a);
+    return off(4000 - a, 0);
+  };
+  double done = 0;
+  for (; done <= 4300; done += 8, t += 1000) {
+    tr.on_fix(fix(t, pos(3200 + done)));
+    tr.tick(t);
+    if (tr.state().finished) break;
+  }
+  CHECK(tr.state().finished);
+  CHECK(done >= 3900);
+  CHECK(done <= 4150);
+}
+
+TEST_CASE("robust: a road that zigzags about a straight line has no turn cues") {
+  // 600 m north with the road weaving 21 degrees either side every 25 m, then a real right.
+  for (const int kLeg : {12, 18, 25, 35}) {  // bends closer than the 40 m merge distance
+  CAPTURE(kLeg);
+  std::vector<std::pair<double, double>> corners{{0, 0}, {0, 100}};
+  double x = 0, y = 100;
+  for (int i = 0; i < 600 / kLeg; ++i) {
+    x += (i % 2 ? -1 : 1) * kLeg * std::sin(21 * kPi / 180);
+    y += kLeg * std::cos(21 * kPi / 180);
+    corners.push_back({x, y});
+  }
+  corners.push_back({x, y + 200});
+  corners.push_back({x + 400, y + 200});
+  auto c = parse(gpx(through(corners)));
+  REQUIRE(c.has_value());
+  const auto cues = cues_of(*c);
+  int turns = 0;
+  for (const Cue& q : cues) {
+    if (!is_turn(q.kind)) continue;
+    ++turns;
+    CHECK(q.kind == CueKind::kRight);
+    CHECK(q.dist_m == doctest::Approx(c->length_m() - 400).epsilon(0.03));
+  }
+  CHECK(turns == 1);
+  }
 }

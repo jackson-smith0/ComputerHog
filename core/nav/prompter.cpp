@@ -10,6 +10,7 @@ constexpr double kShowM = 250;
 constexpr double kNearM = 30;
 constexpr Millis kBackMs = 3000;
 constexpr Millis kFinishMs = 5000;
+constexpr double kBackJumpM = 100;  // the route position moving back this far forgets the beeps
 
 // True when the cue at route distance `b` is at or before the furthest cue that beeped.
 bool beeped(const std::optional<double>& upto, double b) { return upto && b < *upto + 1.0; }
@@ -28,12 +29,15 @@ int Prompter::update(const RideSnapshot& s, Millis now) {
   p_ = NavPrompt{};
   if (!s.nav_active) {
     was_off_ = was_wrong_ = was_finished_ = false;
+    last_along_.reset();
     back_until_.reset();
     finish_until_.reset();
     return 0;
   }
   int beeps = 0;
-  if ((s.off_course && !was_off_) || (s.wrong_way && !was_wrong_)) {
+  const bool moved_back = last_along_ && s.route_along_m < *last_along_ - kBackJumpM;
+  last_along_ = s.route_along_m;
+  if ((s.off_course && !was_off_) || (s.wrong_way && !was_wrong_) || moved_back) {
     // The rider may come back to the route before cues that already beeped.
     beeped_far_.reset();
     beeped_near_.reset();
