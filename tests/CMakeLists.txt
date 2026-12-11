@@ -100,7 +100,7 @@ endif()
 if(HOG_BUILD_SIM)
   add_test(NAME readme_screens_current
     COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:hog_sim> -DOUT=${CMAKE_BINARY_DIR}/readme_screens
-            -DDOCS=${PROJECT_SOURCE_DIR}/docs/screens
+            -DDOCS=${PROJECT_SOURCE_DIR}/docs/screens -DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures
             -P ${CMAKE_CURRENT_SOURCE_DIR}/test_readme_screens.cmake)
 endif()
 
@@ -130,4 +130,10 @@ if(HOG_BUILD_SIM AND Python3_FOUND)
     COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:hog_sim> -DDATA=${CMAKE_BINARY_DIR}/sim_record
             -DPYTHON=${Python3_EXECUTABLE} -DCHECK=${CMAKE_CURRENT_SOURCE_DIR}/fit_check.py
             -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sim_record.cmake)
+endif()
+
+if(HOG_BUILD_SIM)
+  add_test(NAME sim_nav
+    COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:hog_sim> -DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sim_nav.cmake)
 endif()

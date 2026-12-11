@@ -3,6 +3,8 @@
 #include <lvgl.h>
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -14,10 +16,13 @@
 #include <vector>
 
 #include "core/io/gpx.hpp"
+#include "core/nav/prompter.hpp"
+#include "core/nav/route_library.hpp"
 #include "core/record/recorder.hpp"
 #include "core/replay/replay.hpp"
 #include "core/ride/ride_engine.hpp"
 #include "core/settings/settings_file.hpp"
+#include "hal/buzzer.hpp"
 #include "hal/input.hpp"
 #include "hal/mem_storage.hpp"
 #include "platform/host/dir_storage.hpp"
@@ -25,6 +30,7 @@
 #include "platform/sim/sdl_input.hpp"
 #include "ui/app.hpp"
 #include "ui/layout.hpp"
+#include "ui/nav_banner.hpp"
 #include "ui/pages_file.hpp"
 
 namespace {
@@ -32,6 +38,9 @@ namespace {
 struct Options {
   std::string replay = HOG_DEFAULT_REPLAY;
   std::string pages_file;
+  std::string route;      // a course file to follow from the start
+  std::string nav_replay; // with --flow: the ride used for the navigation screenshots
+  bool nav_check = false;
   std::string data_dir = "hog_data";
   double rate = 1.0;
   std::optional<hog::ThemeMode> theme;
@@ -47,8 +56,11 @@ void usage() {
   std::fprintf(stderr,
                "usage: hog_sim [--replay file.gpx] [--data-dir dir] [--pages pages.json] [--rate x]\n"
                "               [--theme light|dark]\n"
-               "       hog_sim --headless [--at s1,s2,...] [--flow] --out dir [--scale n]\n"
+               "               [--route course.gpx|tcx|fit]\n"
+               "       hog_sim --headless [--at s1,s2,...] [--flow [--route r --nav-replay ride.gpx]]\n"
+               "               --out dir [--scale n]\n"
                "       hog_sim --headless --record [--data-dir dir]\n"
+               "       hog_sim --headless --nav-check --route course --replay ride.gpx\n"
                "keys: 1 = Power, 2 = Lap, 3 = Start (hold for long press), Esc quits\n");
 }
 
@@ -60,6 +72,12 @@ bool parse_args(int argc, char** argv, Options& o) {
       o.replay = argv[++i];
     } else if (a == "--data-dir" && has_value) {
       o.data_dir = argv[++i];
+    } else if (a == "--route" && has_value) {
+      o.route = argv[++i];
+    } else if (a == "--nav-replay" && has_value) {
+      o.nav_replay = argv[++i];
+    } else if (a == "--nav-check") {
+      o.nav_check = true;
     } else if (a == "--record") {
       o.record = true;
     } else if (a == "--flow") {
@@ -96,7 +114,42 @@ bool parse_args(int argc, char** argv, Options& o) {
       return false;
     }
   }
-  return !o.headless || !o.at.empty() || o.record || o.flow;
+  if (o.nav_check && o.route.empty()) return false;
+  if (!o.nav_replay.empty() && o.route.empty()) return false;
+  return !o.headless || !o.at.empty() || o.record || o.flow || o.nav_check;
+}
+
+std::optional<std::vector<std::uint8_t>> read_file(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return std::nullopt;
+  return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// A course file, printing why it can't be used.
+std::optional<hog::Course> load_route(const std::string& path) {
+  const auto bytes = read_file(path);
+  if (!bytes) {
+    std::fprintf(stderr, "cannot open %s\n", path.c_str());
+    return std::nullopt;
+  }
+  auto c = hog::parse_course(*bytes, std::filesystem::path(path).stem().string());
+  if (!c) std::fprintf(stderr, "%s is not a route (GPX, TCX or FIT course)\n", path.c_str());
+  return c;
+}
+
+// The simulator's beeper prints.
+class ConsoleBuzzer : public hog::Buzzer {
+ public:
+  void beep(int count) override {
+    for (int i = 0; i < count; ++i) std::printf("[beep]");
+    std::printf("\n");
+    std::fflush(stdout);
+  }
+};
+
+std::string lower(std::string s) {
+  for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
 }
 
 bool load_track(const std::string& path, std::vector<hog::TrackPoint>& out) {
@@ -263,7 +316,194 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
   return 0;
 }
 
+// Rides the replay along --route and prints each navigation event. Passes when every cue was
+// announced in order at least 200 m before it, off course and wrong way were each raised once
+// and cleared, and the finish was reached.
+int run_nav_check(const Options& o, std::vector<hog::TrackPoint> track) {
+  auto course = load_route(o.route);
+  if (!course) return 1;
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(std::move(*course));
+  const std::vector<hog::Cue> cues = engine.navigator()->course().cues;  // with computed turns
+  hog::Replay replay{std::move(track)};
+  hog::Prompter prompter;
+  engine.start(0);
+
+  std::vector<std::optional<double>> announced(cues.size());
+  int order_errors = 0, off_raised = 0, off_cleared = 0, wrong_raised = 0, wrong_cleared = 0;
+  bool was_off = false, was_wrong = false, finished = false;
+  std::size_t last_index = 0;
+  for (hog::Millis t = 0;; t += 1000) {
+    replay.advance_to(t, engine);
+    engine.tick(t);
+    const hog::RideSnapshot& s = engine.snapshot();
+    prompter.update(s, t);
+    const hog::NavPrompt& p = prompter.prompt();
+    const double along = s.route_along_m;
+    if (p.alert == hog::NavAlert::kTurn && s.turn_distance_m) {
+      const double at = along + *s.turn_distance_m;
+      std::size_t best = 0;
+      for (std::size_t i = 1; i < cues.size(); ++i) {
+        if (std::fabs(cues[i].dist_m - at) < std::fabs(cues[best].dist_m - at)) best = i;
+      }
+      if (!cues.empty() && !announced[best]) {
+        announced[best] = along;
+        std::printf("%s%s at %.0f m announced at %.0f m\n",
+                    cues[best].kind == hog::CueKind::kFinish ? "" : "turn ",
+                    lower(hog::cue_word(cues[best].kind)).c_str(), cues[best].dist_m, along);
+        if (best < last_index) ++order_errors;
+        last_index = best;
+      }
+    }
+    if (s.off_course != was_off) {
+      std::printf("%s at %.0f m (%.0f m from the route)\n", s.off_course ? "off course" : "back on course",
+                  along, s.off_route_m);
+      (s.off_course ? off_raised : off_cleared)++;
+      was_off = s.off_course;
+    }
+    if (s.wrong_way != was_wrong) {
+      std::printf("%s at %.0f m\n", s.wrong_way ? "wrong way" : "right way again", along);
+      (s.wrong_way ? wrong_raised : wrong_cleared)++;
+      was_wrong = s.wrong_way;
+    }
+    if (s.route_finished && !finished) {
+      std::printf("finished at %.0f m\n", along);
+      finished = true;
+    }
+    if (replay.finished()) break;
+  }
+
+  int problems = order_errors;
+  for (std::size_t i = 0; i < cues.size(); ++i) {
+    if (cues[i].kind == hog::CueKind::kFinish) continue;
+    if (!announced[i]) {
+      std::printf("PROBLEM: %s at %.0f m was never announced\n", hog::cue_word(cues[i].kind), cues[i].dist_m);
+      ++problems;
+    } else if (cues[i].dist_m - *announced[i] < 200) {
+      std::printf("PROBLEM: %s at %.0f m was announced only %.0f m before it\n", hog::cue_word(cues[i].kind),
+                  cues[i].dist_m, cues[i].dist_m - *announced[i]);
+      ++problems;
+    }
+  }
+  if (order_errors) std::printf("PROBLEM: turns were announced out of order\n");
+  if (off_raised != 1 || off_cleared != 1) {
+    std::printf("PROBLEM: off course raised %d and cleared %d times (want 1 and 1)\n", off_raised, off_cleared);
+    ++problems;
+  }
+  if (wrong_raised != 1 || wrong_cleared != 1) {
+    std::printf("PROBLEM: wrong way raised %d and cleared %d times (want 1 and 1)\n", wrong_raised, wrong_cleared);
+    ++problems;
+  }
+  if (!finished) {
+    std::printf("PROBLEM: the finish was never reached\n");
+    ++problems;
+  }
+  return problems == 0 ? 0 : 1;
+}
+
+// Copies `bytes` into the route library under `file`, renaming the route inside XML files.
+void add_route(hog::Storage& st, const std::string& file, std::vector<std::uint8_t> bytes,
+               const std::string& from_name, const std::string& to_name) {
+  std::string text(bytes.begin(), bytes.end());
+  if (const auto at = text.find(">" + from_name + "<"); at != std::string::npos) {
+    text.replace(at + 1, from_name.size(), to_name);
+    bytes.assign(text.begin(), text.end());
+  }
+  st.write_atomic(std::string(hog::RouteLibrary::kDir) + "/" + file, bytes);
+}
+
+// Screenshots of navigation in both themes: the received prompt, the map, the turn banner over
+// a data page, off course, the elevation and climb pages and the route list.
+int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
+  const auto route_bytes = read_file(o.route);
+  std::vector<hog::TrackPoint> ride;
+  if (!route_bytes || !load_track(o.nav_replay.empty() ? o.replay : o.nav_replay, ride)) return 1;
+  const std::filesystem::path dir = std::filesystem::path(o.route).parent_path();
+  const std::string ext = std::filesystem::path(o.route).extension().string();
+  using F = hog::FieldId;
+  std::vector<hog::PageLayout> pages = hog::default_pages();
+  pages.push_back(*hog::make_page("PROFILE", "elevation_2", {F::kDistRemaining, F::kAscentRemaining}));
+  pages.push_back(*hog::make_page("HILL", "climb_2", {F::kClimbRemaining, F::kClimbAscentLeft}));
+
+  for (hog::ThemeMode m : {hog::ThemeMode::kLight, hog::ThemeMode::kDark}) {
+    hog::MemStorage storage;
+    const std::string main_file = "Saturday_hills" + ext;
+    add_route(storage, main_file, *route_bytes, "ComputerHog test route", "Saturday hills");
+    if (auto b = read_file((dir / "nav_loop.gpx").string())) add_route(storage, "Riverside_loop.gpx", *b, "Test loop", "Riverside loop");
+    if (auto b = read_file((dir / "nav_flat_noele.gpx").string())) add_route(storage, "Canal_path.gpx", *b, "Flat no elevation", "Canal path");
+    add_route(storage, "Old_export.gpx", {'<', 'g', 'p', 'x', '>'}, "", "");
+    hog::RouteLibrary library{storage};
+    hog::RideEngine engine{hog::UserProfile{}};
+    hog::Replay replay{ride};
+    hog::App app{engine, m, 0, pages, nullptr, nullptr, &library};
+    auto shot = [&](const char* name) {
+      app.refresh();
+      display.render();
+      const std::string path = o.out + "/" + name + "-" + theme_name(m) + ".png";
+      const bool ok = display.save_png(path, o.scale);
+      if (!ok) std::fprintf(stderr, "failed to write %s\n", path.c_str());
+      return ok;
+    };
+    auto go_to = [&](hog::PageKind kind, int index) {
+      for (int i = 0; i < 16; ++i) {
+        hog::RideScreen& rs = app.ride_screen();
+        if (rs.page_kind() == kind && (index < 0 || rs.page_index() == index)) return;
+        rs.next_page();
+      }
+    };
+
+    app.route_received(std::string(hog::RouteLibrary::kDir) + "/" + main_file);
+    if (!shot("RECEIVED")) return 1;
+    app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // Navigate
+    app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // start the ride
+    if (!engine.navigator()) {
+      std::fprintf(stderr, "the received route was not followed\n");
+      return 1;
+    }
+    bool turn_done = false, off_done = false, climb_done = false;
+    std::optional<hog::Millis> off_since;
+    for (hog::Millis t = 0; !replay.finished(); t += 1000) {
+      replay.advance_to(t, engine);
+      engine.tick(t);
+      app.tick(t);
+      const hog::RideSnapshot& s = engine.snapshot();
+      if (!turn_done && s.next_cue && s.turn_distance_m && *s.turn_distance_m <= 200) {
+        go_to(hog::PageKind::kMap, -1);
+        if (!shot("MAP")) return 1;
+        go_to(hog::PageKind::kData, 1);  // RIDE, with the turn floating over it
+        if (!shot("TURN")) return 1;
+        turn_done = true;
+      }
+      if (s.off_course && !off_since) off_since = t;
+      if (!off_done && off_since && t >= *off_since + 3000) {
+        go_to(hog::PageKind::kData, 1);
+        if (!shot("OFFCOURSE")) return 1;
+        off_done = true;
+      }
+      const hog::Climb* climb = engine.navigator()->current_or_next_climb();
+      if (!climb_done && climb && s.route_along_m >= (climb->start_m + climb->end_m) / 2 && !s.off_course) {
+        go_to(hog::PageKind::kElevation, -1);
+        if (!shot("ELEVATION")) return 1;
+        go_to(hog::PageKind::kClimb, -1);
+        if (!shot("CLIMB")) return 1;
+        go_to(hog::PageKind::kData, 1);
+        climb_done = true;
+      }
+      if (turn_done && off_done && climb_done) break;
+    }
+    if (!(turn_done && off_done && climb_done)) {
+      std::fprintf(stderr, "the navigation ride never reached a turn, off course and a climb\n");
+      return 1;
+    }
+    app.handle({hog::Key::kPower, hog::Press::kLong}, 0);
+    if (!shot("ROUTES")) return 1;
+  }
+  std::printf("wrote 14 navigation screenshots to %s\n", o.out.c_str());
+  return 0;
+}
+
 int run_headless(const Options& o, std::vector<hog::TrackPoint> track) {
+  if (o.nav_check) return run_nav_check(o, std::move(track));
   if (o.record) return run_record(o, std::move(track));
   lv_init();
   hog::HeadlessDisplay display;
@@ -273,7 +513,9 @@ int run_headless(const Options& o, std::vector<hog::TrackPoint> track) {
     const int rc = run_pages(o, track, display);
     if (rc != 0) return rc;
   }
-  return o.flow ? run_flow(o, track, display) : 0;
+  if (!o.flow) return 0;
+  const int rc = run_flow(o, track, display);
+  return rc != 0 || o.route.empty() ? rc : run_nav_flow(o, display);
 }
 
 int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
@@ -291,8 +533,16 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   const hog::ThemeMode theme =
       o.theme.value_or(settings.dark_theme ? hog::ThemeMode::kDark : hog::ThemeMode::kLight);
   hog::RideEngine engine{settings.profile};
+  if (!o.route.empty()) {
+    auto course = load_route(o.route);
+    if (!course) return 1;
+    std::printf("following %s\n", course->name.c_str());
+    engine.set_route(std::move(*course));
+  }
   hog::Replay replay{std::move(track)};
-  hog::App app{engine, theme, settings.utc_offset_min, rider_pages(o), &recorder};
+  ConsoleBuzzer buzzer;
+  hog::RouteLibrary routes{storage};
+  hog::App app{engine, theme, settings.utc_offset_min, rider_pages(o), &recorder, &buzzer, &routes};
   hog::ButtonDecoder buttons;
 
   const Uint32 wall_start = SDL_GetTicks();

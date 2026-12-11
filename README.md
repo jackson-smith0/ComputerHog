@@ -27,6 +27,60 @@ Lap, end of ride and ride summary (laps at 5 and 10 minutes, saved at 15 minutes
 | <img src="docs/screens/LAP-light.png" width="180" alt="Lap banner"> | <img src="docs/screens/END-light.png" width="180" alt="Save, discard or resume prompt"> | <img src="docs/screens/SUMMARY-light.png" width="180" alt="Ride summary"> | <img src="docs/screens/LAPS-light.png" width="180" alt="Ride summary scrolled to the laps"> |
 | <img src="docs/screens/LAP-dark.png" width="180" alt="Lap banner, dark theme"> | <img src="docs/screens/END-dark.png" width="180" alt="Save, discard or resume prompt, dark theme"> | <img src="docs/screens/SUMMARY-dark.png" width="180" alt="Ride summary, dark theme"> | <img src="docs/screens/LAPS-dark.png" width="180" alt="Ride summary scrolled to the laps, dark theme"> |
 
+Navigation, riding the test route (a turn, off course, a climb, the route list and a route sent from the phone):
+
+| Map | Turn | Off course | Route received |
+|---|---|---|---|
+| <img src="docs/screens/MAP-light.png" width="180" alt="Route map 200 m before a right turn"> | <img src="docs/screens/TURN-light.png" width="180" alt="Turn banner floating over the ride page"> | <img src="docs/screens/OFFCOURSE-light.png" width="180" alt="Off course banner with an arrow back to the route"> | <img src="docs/screens/RECEIVED-light.png" width="180" alt="Route received prompt"> |
+| <img src="docs/screens/MAP-dark.png" width="180" alt="Route map, dark theme"> | <img src="docs/screens/TURN-dark.png" width="180" alt="Turn banner, dark theme"> | <img src="docs/screens/OFFCOURSE-dark.png" width="180" alt="Off course banner, dark theme"> | <img src="docs/screens/RECEIVED-dark.png" width="180" alt="Route received prompt, dark theme"> |
+
+| Elevation | Climb | Routes |
+|---|---|---|
+| <img src="docs/screens/ELEVATION-light.png" width="180" alt="Whole route elevation profile"> | <img src="docs/screens/CLIMB-light.png" width="180" alt="Current climb coloured by gradient"> | <img src="docs/screens/ROUTES-light.png" width="180" alt="Route list"> |
+| <img src="docs/screens/ELEVATION-dark.png" width="180" alt="Elevation profile, dark theme"> | <img src="docs/screens/CLIMB-dark.png" width="180" alt="Climb page, dark theme"> | <img src="docs/screens/ROUTES-dark.png" width="180" alt="Route list, dark theme"> |
+
+## Navigation
+
+Export a route from Strava or RideWithGPS as GPX, TCX or FIT and put it in the `routes/` folder (or send it
+from your phone, below). Hold **Power** to open the route list, then pick a route with **Start**. The list
+shows each route's distance and climbing; "Stop navigation" ends the current one.
+
+- **Turns.** TCX and FIT courses and RideWithGPS GPX files with cues carry their own turn list. Strava GPX
+  files have none, so the device finds the turns from the route's shape (left, right, slight, sharp,
+  U-turn), without street names.
+- **Turn prompts float over every page.** 250 m before a turn a banner shows the arrow and distance with one
+  beep, then two beeps at 30 m. When two turns are close it adds "then" and the next arrow. On the map
+  page the turn shows in the map's own strip instead, so the route stays visible.
+- **Off course.** More than 50 m from the route for 5 seconds shows a red banner with the distance and an
+  arrow back to the route. Riding back within 30 m shows "Back on course". Riding the route backwards for
+  100 m shows "Wrong way".
+- **Route pages.** A heading-up map that zooms in near turns and out on long straights, a whole-route
+  elevation profile, and a climb page with the current or next climb coloured by gradient. When a route is
+  loaded and your pages have no map page, one is added first for that ride. Add, move or hide these pages
+  in the page editor like any other.
+- **New fields** for any page: distance to the next turn (TURN), distance left on the route (TO GO),
+  climbing left on the route (ASC LEFT), arrival time at your moving average speed (ARRIVE), distance to the
+  top of the climb (CLIMB LEFT) and climbing left on it (CLIMB GAIN). They show "--" with no route.
+
+## Send routes from your phone
+
+The route sender is a web page that sends a route file to the bike computer over Bluetooth. Download the
+route from the Strava or RideWithGPS app to Files, open the page, tap **Connect**, choose the file, check
+the preview and tap **Send**. The device saves it and asks whether to navigate it now.
+
+<img src="docs/route-sender.png" width="300" alt="The route sender page after sending a route">
+
+- **iPhone:** use the free Bluefy browser from the App Store. Safari and Chrome on iPhone can't use
+  Bluetooth from a web page.
+- **Android or a computer:** use Chrome.
+- **Where:** once GitHub Pages is turned on for this repository (Settings, Pages, Source: GitHub Actions),
+  the page is at `https://jackson-smith0.github.io/ComputerHog/` and the page editor at `/editor/`. Until
+  then, open `tools/route_sender/index.html` from a copy of the repository on a computer.
+
+The phone talks to the device with a small protocol of its own, described in
+[docs/route-transfer-protocol.md](docs/route-transfer-protocol.md). Routes never leave your phone and the
+device. A native iPhone app with a Share button from the Strava and RideWithGPS apps is planned.
+
 ## Recording rides
 
 Rides are saved as FIT files, the format Garmin and Wahoo use, so Strava, TrainingPeaks and
@@ -101,8 +155,23 @@ engine as if GPS and sensors were live. With no `--replay` it plays a built-in 3
 ./build/platform/sim/hog_sim --replay my_ride.gpx --rate 10 --theme dark
 ```
 
+To navigate while replaying, give it a route. The test route and a ride along it (with one wrong turn and
+a stretch the wrong way) are in `tests/fixtures/`; beeps print as `[beep]`:
+
+```bash
+./build/platform/sim/hog_sim --route tests/fixtures/nav_route.gpx --replay tests/fixtures/nav_ride.gpx --rate 10
+```
+
+Routes in the data folder's `routes/` appear in the route list (hold `1`). To check navigation without a
+window, `--nav-check` prints every announcement and alert and fails if a turn was missed:
+
+```bash
+./build/platform/sim/hog_sim --headless --nav-check --route tests/fixtures/nav_route.gpx --replay tests/fixtures/nav_ride.gpx
+```
+
 The simulator keeps its files in a data folder, `hog_data` unless `--data-dir` says otherwise:
-`settings.json`, `pages.json` (from the page editor) and the recorded rides in `rides/`.
+`settings.json`, `pages.json` (from the page editor), routes in `routes/` and the recorded rides in
+`rides/`.
 
 To record the whole test ride without a window, with laps every 10 minutes:
 
@@ -114,14 +183,15 @@ Keys stand in for the three buttons:
 
 | Key | Button | Short press | Long press (hold 1 s) |
 |---|---|---|---|
-| `1` | Power | Next page | Menu (not yet) |
+| `1` | Power | Next page | Route list |
 | `2` | Lap | Lap during a ride, previous page otherwise | Light or dark theme |
 | `3` | Start | Start, pause or resume | End the ride: Save, Discard or Resume |
 
 Swiping left or right with the mouse also changes pages. `Esc` quits.
 
 Headless mode writes PNG screenshots of every page in both themes at the given ride seconds
-(`--flow` adds the lap, end of ride and summary screens):
+(`--flow` adds the lap, end of ride and summary screens, and with `--route` and `--nav-replay` the
+navigation screens):
 
 ```bash
 ./build/platform/sim/hog_sim --headless --at 300,900,1230 --out out/screens

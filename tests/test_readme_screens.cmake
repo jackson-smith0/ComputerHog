@@ -1,8 +1,9 @@
 # Fails when docs/screens/ (shown in the README) no longer matches what the UI renders.
 # Fix by running tools/update_screens.sh and committing docs/screens/.
-# Usage: cmake -DSIM=<hog_sim> -DOUT=<dir> -DDOCS=<repo>/docs/screens -P test_readme_screens.cmake
+# Usage: cmake -DSIM=<hog_sim> -DOUT=<dir> -DDOCS=<repo>/docs/screens -DFIXTURES=<tests/fixtures> -P test_readme_screens.cmake
 file(REMOVE_RECURSE "${OUT}")
-execute_process(COMMAND "${SIM}" --headless --at 900 --flow --scale 2 --out "${OUT}" RESULT_VARIABLE rc
+execute_process(COMMAND "${SIM}" --headless --at 900 --flow --scale 2 --out "${OUT}"
+                        --route "${FIXTURES}/nav_route.gpx" --nav-replay "${FIXTURES}/nav_ride.gpx" RESULT_VARIABLE rc
                 OUTPUT_QUIET)
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "hog_sim exited with ${rc}")

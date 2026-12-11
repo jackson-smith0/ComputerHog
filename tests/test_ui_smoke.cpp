@@ -549,3 +549,28 @@ TEST_CASE("ui: menu during a ride keeps recording") {
   CHECK(engine.navigator() != nullptr);
   CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
 }
+
+TEST_CASE("ui: a route with no elevation says so on the elevation and climb pages") {
+  make_display();
+  using F = hog::FieldId;
+  hog::RideEngine engine{hog::UserProfile{}};
+  auto c = hog::parse_course(navfix::read("nav_flat_noele.gpx"), "Flat");
+  REQUIRE(c.has_value());
+  engine.set_route(std::move(*c));
+  const std::vector<hog::PageLayout> pages{
+      *hog::make_page("UP", "elevation_2", {F::kAscentRemaining, F::kClimbAscentLeft}),
+      *hog::make_page("HILL", "climb_2", {F::kClimbRemaining, F::kClimbAscentLeft})};
+  hog::App app{engine, hog::ThemeMode::kLight, 0, pages};
+  app.refresh();
+  app.ride_screen().next_page();  // past the default MAP page added first
+  REQUIRE(app.ride_screen().page_kind() == hog::PageKind::kElevation);
+  CHECK(app.ride_screen().route_view_message() == "No elevation in this route");
+  lv_refr_now(nullptr);
+  app.ride_screen().next_page();
+  REQUIRE(app.ride_screen().page_kind() == hog::PageKind::kClimb);
+  CHECK(app.ride_screen().route_view_message() == "No elevation in this route");
+  const hog::RideSnapshot& s = engine.snapshot();
+  CHECK(hog::format_field(F::kAscentRemaining, s, hog::Units::kMetric).value == "--");
+  CHECK(hog::format_field(F::kClimbAscentLeft, s, hog::Units::kMetric).value == "--");
+  CHECK(hog::format_field(F::kClimbRemaining, s, hog::Units::kMetric).value == "--");
+}

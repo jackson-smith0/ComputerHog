@@ -252,7 +252,7 @@ ElevationView::ElevationView(lv_obj_t* parent, int w, int h) : RouteView(parent,
 
 void ElevationView::update(const RideSnapshot& s, const Navigator* nav, const Palette& p, Units u) {
   const char* why = nav == nullptr                       ? "No route loaded"
-                    : !nav->course().has_elevation       ? "No elevation in route"
+                    : !nav->course().has_elevation       ? "No elevation in this route"
                                                          : "";
   const bool hidden = show_message(why, p);
   for (lv_obj_t* o : {title_, totals_, chart_->obj()}) lv_obj_set_hidden(o, hidden);
@@ -292,7 +292,10 @@ ClimbView::ClimbView(lv_obj_t* parent, int w, int h) : RouteView(parent, w, h) {
 
 void ClimbView::update(const RideSnapshot& s, const Navigator* nav, const Palette& p, Units u) {
   const Climb* climb = nav != nullptr ? nav->current_or_next_climb() : nullptr;
-  const char* why = nav == nullptr ? "No route loaded" : climb == nullptr ? "No climbs ahead" : "";
+  const char* why = nav == nullptr                     ? "No route loaded"
+                    : !nav->course().has_elevation       ? "No elevation in this route"
+                    : climb == nullptr                   ? "No climbs ahead"
+                                                         : "";
   const bool hidden = show_message(why, p);
   for (lv_obj_t* o : {title_, detail_, chart_->obj()}) lv_obj_set_hidden(o, hidden);
   if (hidden) return;
