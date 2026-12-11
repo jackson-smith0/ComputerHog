@@ -19,6 +19,7 @@ add_library(cjson STATIC ${cjson_SOURCE_DIR}/cJSON.c)
 target_include_directories(cjson SYSTEM PUBLIC ${cjson_SOURCE_DIR})
 
 add_subdirectory(core)
+add_subdirectory(platform/host)
 
 if(HOG_BUILD_SIM)
   find_package(SDL2 QUIET)
