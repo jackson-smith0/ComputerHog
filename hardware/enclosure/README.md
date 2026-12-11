@@ -26,8 +26,9 @@ All sizes are in the parameter block at the top of the script. The script refuse
 
 ### What to print
 
-1. **First, FDM at home in PETG or ASA.** Use 4+ perimeters and 100% infill for the plunger. This is a fit check only: FDM layer lines leak, so do not expect it to pass the water test unless you coat it.
-2. **Then SLS PA12 Black from UpsideParts.** Order 2 sets (base + lid + 2 plungers). This is the one that has to pass.
+1. **Fit check: FDM at BU EPIC** in ASA or PA (H2D) or PETG. Use 4+ walls, and 100% infill for the plunger. FDM layer lines leak, so this print is for fit only.
+2. **Seal iterations: Formlabs resin at EPIC** (Tough 2000 or Rigid). Resin parts are not porous and come out accurate, so a seal failure here points at the design, not the material. Change the design and reprint here until it passes. Resin goes brittle in sunlight, so it is not for real units.
+3. **Final check: SLS PA12 Black from UpsideParts.** Order 2 sets (base + lid + 2 plungers) once the resin box passes. This confirms the real material seals too.
 
 ### Parts to buy for each box
 
@@ -38,7 +39,7 @@ All sizes are in the parameter block at the top of the script. The script refuse
 | Heat-set inserts | M2.5, 4 mm long, x4. Check the hole size in the insert datasheet against `INSERT_HOLE_D` (3.6 mm) |
 | Screws | M2.5 x 8 mm stainless socket head, x4 |
 | Button O-ring | 2.5 mm ID x 1.0 mm cross section, nitrile or silicone, x1 |
-| Lens | 1.0 mm clear polycarbonate, 65.7 x 43.7 mm with 3 mm corner radius (laser cut) |
+| Lens | Test boxes: 1.0 mm cast acrylic, laser cut at EPIC, 65.7 x 43.7 mm with 3 mm corner radius. Real units: 1.0 mm polycarbonate, ordered cut (polycarbonate is banned on EPIC lasers) |
 | Lens tape | 3M VHB 5925 (0.64 mm), cut into a frame 3 mm wide |
 | Vent | Adhesive ePTFE vent sticker, 8-10 mm |
 | 4.2 mm drill bit | To ream the button bore after printing |
@@ -46,7 +47,7 @@ All sizes are in the parameter block at the top of the script. The script refuse
 
 ### Assembly
 
-1. Drill the button bore through with the 4.2 mm bit by hand. Printed holes come out undersized and rough, and the O-ring needs a smooth, exact bore.
+1. Drill the button bore through with the 4.2 mm bit by hand. Printed holes come out undersized and rough, and the O-ring needs a smooth, exact bore. Resin prints may already be close: try the plunger first and ream only if needed.
 2. Press the heat-set inserts in with the soldering iron (about 220 C for PA12). Keep them straight and flush with the top.
 3. Cut the O-ring cord to length so it sits in the groove without stretching. Glue the ends with a tiny drop of super glue, let it cure, and lay it in the groove.
 4. Stick the VHB frame in the lens pocket, then press the lens in firmly for 30 seconds. VHB reaches full strength after 24 hours: wait before water testing.

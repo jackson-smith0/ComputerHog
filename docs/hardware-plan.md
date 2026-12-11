@@ -46,16 +46,39 @@ Assumes ~8-10 hours/week. Full-time would roughly halve it.
 | 0. Setup + skills | 1-4 | Buy tools. Solder 2 practice kits (one through-hole, one SMD). Learn multimeter basics, KiCad intro (Phil's Lab / Contextual Electronics videos), LiPo safety | Clean SMD solder joints; can measure voltage/current safely |
 | 1. Breadboard prototype | 3-10 | Wire Feather + GPS + display + barometer + fuel gauge on breadboard. Firmware: show speed/time/HR, record a track to flash, export to phone over BLE | Desk unit shows live GPS speed and HR. Measured current under 15 mA on the power profiler |
 | 2. Ride prototype | 10-16 | Move to soldered protoboard in a home-printed ASA case (not sealed). Add breadcrumb route display. Ride it | 5 rides recorded with no crash or reset; full battery rundown test gives 25 h or more |
-| 3. Enclosure seal test | 8-12 (parallel) | Claude writes a CadQuery gasket test box (same groove, screws, vent, button plunger, lens). Print FDM, then order 1-2 in SLS PA12 | SLS test box passes 1 m / 30 min with a dry paper towel inside, 3 times |
+| 3. Enclosure seal test | 8-12 (parallel) | Claude writes a CadQuery gasket test box (same groove, screws, vent, button plunger, lens). Fit check on EPIC FDM, seal iterations on EPIC Formlabs resin, then order 1-2 in SLS PA12 | SLS test box passes 1 m / 30 min with a dry paper towel inside, 3 times |
 | 4. Custom PCB v1 | 14-26 | Schematic + layout in KiCad around the module. Get a review (r/PrintedCircuitBoard free, or a paid freelance review $200-400). Order 5 assembled boards from JLCPCB/PCBWay; you solder only battery and pogo connector | Board powers up, every chip talks, firmware runs, current matches breadboard |
-| 5. Enclosure v1 | 20-30 | Shell shaped around the frozen board outline. FDM fit prints, then SLS. Seal the inside of SLS parts with a thin coating | Board, battery, display, buttons fit; passes the IPX7 test |
+| 5. Enclosure v1 | 20-30 | Shell shaped around the frozen board outline. Fit prints at EPIC (FDM/resin), then SLS. Seal the inside of SLS parts with a thin coating | Board, battery, display, buttons fit; passes the IPX7 test |
 | 6. PCB v2 + final enclosure | 26-36 | Fix v1 board mistakes (expect some). Final enclosure revision | Everything in one unit, passes all tests below |
 | 7. Validation | 34-42 | Full test list below, plus 500+ km of real riding | All tests pass on 2 units |
 | 8. Build units | 42-46 | Build 3-5 units, conformal coat boards, document assembly | Units in riders' hands |
 
-**Total: about 10-11 months part-time.**
+**Total: about 10-11 months part-time.** EPIC removes the wait for a printer of your own and makes enclosure turns faster. But personal projects get the lowest priority there, so expect slower queues near the end of semesters.
 
-## Tools to buy (from scratch)
+## Using BU EPIC
+
+EPIC (from its public pages, checked Dec 2026) has Bambu Lab FDM printers (the H2D runs ASA and PA), Formlabs Form 3/Form 4 resin printers, 3 CO2 laser cutters, 2 waterjets, CNC mills and lathes, metrology and injection molding. Its rules shape where each job happens:
+
+| Job | Where | Why |
+|---|---|---|
+| Enclosure fit prints | EPIC FDM (ASA or PA on the H2D, PETG on the others) | Free or cheap, fast turns |
+| Gasket/button/lens seal iterations | EPIC Formlabs (Tough 2000 or Rigid resin) | Resin parts are not porous and hold accurate bores and sealing faces, so they can pass a real water test. Not for final parts: resin goes brittle in sunlight |
+| Final shells | SLS PA12 at UpsideParts | EPIC lists no SLS/MJF printer |
+| Prototype lenses | EPIC laser, cast acrylic | Allowed material. Fine for test boxes |
+| Final lenses | Ordered polycarbonate (SendCutSend/Ponoko) | **Polycarbonate is banned on EPIC lasers.** Acrylic cracks on impact, so it is not for real units |
+| Mount tab, metal brackets (optional) | EPIC waterjet / CNC in aluminum | Stronger than plastic |
+| All electronics, soldering, battery work | Home bench | **EPIC forbids LiPo batteries.** It lists no electronics bench either |
+| Future higher volume | EPIC injection molding | Only worth it past ~50 units |
+
+Before relying on it, confirm with EPIC staff:
+1. Who pays for filament and resin (the pages don't say). You may supply your own resin.
+2. That carrying your own parts home is fine. The rules ban "shipping parts off campus" and "production of multiple items for sale". Building a few units for friends is not for sale, but ask.
+3. Whether gasket silicone and VHB tape can be laser cut there.
+4. Whether another BU space (e.g. BUild Lab or an ECE lab) has an electronics bench with hot air rework and an oscilloscope.
+
+## Tools to buy (home electronics bench)
+
+EPIC covers 3D printing, laser cutting and calipers/metrology, so those are gone from the list. Everything here is for electronics and battery work, which has to happen at home.
 
 | Item | Example | Cost |
 |---|---|---|
@@ -68,13 +91,11 @@ Assumes ~8-10 hours/week. Full-time would roughly halve it.
 | Logic analyzer | 8-channel USB clone | $15 |
 | USB microscope / magnifier | for inspecting SMD joints | $40 |
 | Hand tools + consumables | Tweezers, flux, solder, wick, IPA, strippers, flush cutters, silicone wire, heat shrink, breadboards, jumpers, ESD mat | $100-150 |
-| Digital calipers | | $25 |
-| 3D printer (enclosed, for ASA) | Bambu Lab P1S class | $600-700 |
-| Filament | ASA + PETG, 2-3 spools | $60 |
+| Digital calipers | Handy at home for checking parts | $25 |
 | Heat-set insert tips | for the soldering iron | $20 |
 | LiPo safety | Fire-safe charging bag + small ABC extinguisher | $40 |
 | Water test rig | 1.2 m capped PVC tube or a deep bucket + weights; optional vacuum chamber + pump for fast leak checks | $30-90 |
-| **Tools total** | | **~$1,300-1,700** |
+| **Tools total** | | **~$630-910** (was $1,300-1,700 before EPIC) |
 
 ## Materials and parts
 
@@ -84,8 +105,8 @@ Feather nRF52840 Express x2 ($50), SparkFun MAX-M10S breakout x2 + patch antenna
 **PCB, two spins: ~$700-1,000**
 5 assembled boards per spin incl. parts, setup fees and shipping (~$250-400 per spin), plus modules, displays, antennas, batteries and pogo connectors for ~6 units.
 
-**Enclosure: ~$600-900**
-SLS test boxes + 2-3 enclosure revisions + final shells (~$50-120 per two-piece set; get real quotes at quote.upsideparts.com), silicone O-ring cord kit ($20), laser-cut lenses ($40), 3M VHB 5925 ($20), adhesive ePTFE vents ($30), brass inserts + stainless screws ($20), interior sealing coating ($30), mount tabs ($20), conformal coating MG Chemicals 422B ($25).
+**Enclosure: ~$550-850**
+EPIC filament/resin (budget $50 in case you pay for material), SLS test boxes + 2-3 enclosure revisions + final shells (~$50-120 per two-piece set; get real quotes at quote.upsideparts.com), silicone O-ring cord kit ($20), acrylic for test lenses ($15), polycarbonate final lenses ordered cut ($40), 3M VHB 5925 ($20), adhesive ePTFE vents ($30), brass inserts + stainless screws ($20), interior sealing coating ($30), mount tabs ($20), conformal coating MG Chemicals 422B ($25).
 
 **Testing and misc: ~$100.** Contingency 20%.
 
@@ -93,13 +114,13 @@ SLS test boxes + 2-3 enclosure revisions + final shells (~$50-120 per two-piece 
 
 | Bucket | Cost |
 |---|---|
-| Tools | $1,300-1,700 |
+| Tools | $630-910 |
 | Dev parts | $350-450 |
 | PCB spins | $700-1,000 |
-| Enclosure | $600-900 |
+| Enclosure | $550-850 |
 | Testing/misc | $100 |
-| Contingency (20%) | $600-800 |
-| **Total project** | **~$3,650-4,950** |
+| Contingency (20%) | $470-660 |
+| **Total project** | **~$2,800-3,970** (was $3,650-4,950 before EPIC) |
 | **Per finished unit after development** | **~$150-220** (module $12, GPS $18, antenna $8, display $35, other chips $15, board $15, battery $10, SLS shell $60, seals/lens/vent/screws $15, pogo + cable $14, mount $3) |
 
 ## Reliability and durability details
