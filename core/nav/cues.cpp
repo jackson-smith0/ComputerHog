@@ -1,0 +1,105 @@
+#include "core/nav/cues.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include "core/nav/polyline.hpp"
+
+namespace hog {
+namespace {
+
+constexpr double kSimplifyM = 5;
+constexpr double kWindowM = 30;
+constexpr double kTurnDeg = 35;
+constexpr double kSlightDeg = 60;
+constexpr double kSharpDeg = 135;
+constexpr double kUTurnDeg = 165;
+constexpr double kMergeM = 40;
+constexpr double kPi = 3.14159265358979323846;
+
+struct Line {
+  std::vector<XY> xy;
+  std::vector<double> dist;
+
+  XY at(double d) const {
+    d = std::clamp(d, 0.0, dist.back());
+    const auto it = std::upper_bound(dist.begin(), dist.end(), d);
+    const std::size_t i = it == dist.begin() ? 0 : std::min<std::size_t>(it - dist.begin() - 1, dist.size() - 2);
+    const double seg = dist[i + 1] - dist[i];
+    const double t = seg > 0 ? (d - dist[i]) / seg : 0;
+    return {xy[i].x + (xy[i + 1].x - xy[i].x) * t, xy[i].y + (xy[i + 1].y - xy[i].y) * t};
+  }
+};
+
+double bearing(XY a, XY b) { return std::atan2(b.x - a.x, b.y - a.y) * 180.0 / kPi; }
+
+// Signed turn at the route between distances `from` and `to`: positive is right.
+double turn_deg(const Line& l, double from, double to) {
+  const double before = bearing(l.at(from - kWindowM), l.at(from));
+  const double after = bearing(l.at(to), l.at(to + kWindowM));
+  double d = after - before;
+  while (d > 180) d -= 360;
+  while (d <= -180) d += 360;
+  return d;
+}
+
+CueKind classify(double deg) {
+  const double a = std::abs(deg);
+  const bool right = deg > 0;
+  if (a > kUTurnDeg) return CueKind::kUTurn;
+  if (a > kSharpDeg) return right ? CueKind::kSharpRight : CueKind::kSharpLeft;
+  if (a < kSlightDeg) return right ? CueKind::kSlightRight : CueKind::kSlightLeft;
+  return right ? CueKind::kRight : CueKind::kLeft;
+}
+
+}  // namespace
+
+std::vector<Cue> compute_cues(const std::vector<CoursePoint>& pts) {
+  std::vector<Cue> out;
+  if (pts.size() < 2) return out;
+  const LocalFrame frame(pts.front().pos);
+  Line line;
+  for (const auto& p : pts) {
+    line.xy.push_back(frame.to_xy(p.pos));
+    line.dist.push_back(p.dist_m);
+  }
+  const double length = line.dist.back();
+
+  struct Candidate {
+    double dist;
+    double deg;
+  };
+  std::vector<Candidate> cands;
+  const auto keep = douglas_peucker(line.xy, kSimplifyM);
+  for (std::size_t k = 1; k + 1 < keep.size(); ++k) {
+    const double d = line.dist[keep[k]];
+    // Within one window of either end the bearing is measured over less than 30 m and
+    // jitter reads as a turn.
+    if (d < kWindowM || d > length - kWindowM) continue;
+    const double deg = turn_deg(line, d, d);
+    if (std::abs(deg) >= kTurnDeg) cands.push_back({d, deg});
+  }
+
+  // Merge runs of candidates closer than kMergeM; the combined turn is measured across the run.
+  for (std::size_t i = 0; i < cands.size();) {
+    std::size_t j = i;
+    while (j + 1 < cands.size() && cands[j + 1].dist - cands[j].dist <= kMergeM) ++j;
+    const double deg = j == i ? cands[i].deg : turn_deg(line, cands[i].dist, cands[j].dist);
+    if (std::abs(deg) >= kTurnDeg) {
+      double at = cands[i].dist;
+      if (j > i) at = (cands[i].dist + cands[j].dist) / 2;
+      if (at < length - 1.0) out.push_back({at, classify(deg), {}});
+    }
+    i = j + 1;
+  }
+  out.push_back({length, CueKind::kFinish, {}});
+  return out;
+}
+
+void ensure_cues(Course& c) {
+  if (!c.cues.empty()) return;
+  c.cues = compute_cues(c.pts);
+  c.cues_from_file = false;
+}
+
+}  // namespace hog

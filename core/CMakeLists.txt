@@ -19,6 +19,7 @@ add_library(hog_core STATIC
   nav/course.cpp
   nav/course_xml.cpp
   nav/course_fit.cpp
+  nav/cues.cpp
   replay/replay.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp
   ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp)
