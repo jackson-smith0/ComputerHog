@@ -4,6 +4,7 @@ add_library(hog_core STATIC
   ride/distance.cpp
   ride/stats.cpp
   ride/elevation.cpp
-  sensors/ble_parsers.cpp)
+  sensors/ble_parsers.cpp
+  ride/ride_engine.cpp)
 target_include_directories(hog_core PUBLIC ${PROJECT_SOURCE_DIR})
 hog_set_warnings(hog_core)

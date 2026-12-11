@@ -1,0 +1,121 @@
+#include <doctest/doctest.h>
+
+#include "core/ride/ride_engine.hpp"
+
+using namespace hog;
+
+namespace {
+const LatLon kOrigin{45.0, 7.0};
+
+GnssFix fix_at(Millis t, double north_m) {
+  GnssFix f{};
+  f.t = t;
+  f.valid = true;
+  f.pos = offset_north_m(kOrigin, north_m);
+  f.speed_mps = 8.0f;
+  f.alt_m = 100.f;
+  f.hdop = 0.9f;
+  f.sats = 12;
+  return f;
+}
+
+// Ride `seconds` at 8 m/s from t0 with HR and power; returns the next time.
+Millis ride(RideEngine& e, Millis t0, int seconds, double* north, bool hr = true) {
+  Millis t = t0;
+  for (int i = 0; i < seconds; ++i, t += 1000) {
+    e.on_gnss(fix_at(t, *north));
+    if (hr) e.on_heart_rate({t, 140});
+    e.on_power({t, 200, std::nullopt});
+    e.tick(t);
+    *north += 8.0;
+  }
+  return t;
+}
+}  // namespace
+
+TEST_CASE("idle engine shows no live metrics") {
+  RideEngine e{UserProfile{}};
+  e.tick(0);
+  const auto& s = e.snapshot();
+  CHECK(s.state == RideTimer::State::kIdle);
+  CHECK_FALSE(s.speed_mps.has_value());
+  CHECK_FALSE(s.heart_rate.has_value());
+  CHECK(s.distance_m == 0.0);
+  CHECK_FALSE(s.gps_fix);
+}
+
+TEST_CASE("start, ride 60 s at 8 m/s with HR 140 and 200 W") {
+  RideEngine e{UserProfile{}};
+  e.start(0);
+  double north = 0;
+  ride(e, 0, 61, &north);
+  const auto& s = e.snapshot();
+  CHECK(s.state == RideTimer::State::kRunning);
+  CHECK(s.distance_m == doctest::Approx(480.0).epsilon(1e-6));
+  CHECK(*s.avg_power == 200);
+  CHECK(*s.power_3s == 200);
+  CHECK(*s.power_instant == 200);
+  CHECK(*s.heart_rate == 140);
+  CHECK(*s.hr_zone == 2);
+  CHECK(*s.power_zone == 2);
+  CHECK(*s.speed_mps == doctest::Approx(8.0f));
+  CHECK(*s.avg_speed_mps == doctest::Approx(8.0f));
+  CHECK(s.moving_ms == 60000);
+  CHECK(s.gps_fix);
+  CHECK(s.hr_connected);
+  CHECK(s.power_connected);
+  CHECK(*s.altitude_m == doctest::Approx(100.f));
+}
+
+TEST_CASE("hr strap disconnect shows -- but keeps average") {
+  RideEngine e{UserProfile{}};
+  e.start(0);
+  double north = 0;
+  Millis t = ride(e, 0, 31, &north);
+  t = ride(e, t, 4, &north, false);
+  const auto& s = e.snapshot();
+  CHECK_FALSE(s.heart_rate.has_value());
+  CHECK_FALSE(s.hr_zone.has_value());
+  CHECK_FALSE(s.hr_connected);
+  CHECK(*s.avg_heart_rate == 140);
+}
+
+TEST_CASE("cadence falls back to power meter") {
+  RideEngine e{UserProfile{}};
+  e.start(0);
+  e.on_power({0, 210, 88.f});
+  e.tick(0);
+  CHECK(*e.snapshot().cadence_rpm == doctest::Approx(88.f));
+  e.on_cadence({500, 92.f});
+  e.tick(1000);
+  CHECK(*e.snapshot().cadence_rpm == doctest::Approx(92.f));
+  CHECK(e.snapshot().cadence_connected);
+}
+
+TEST_CASE("utc advances between fixes") {
+  RideEngine e{UserProfile{}};
+  GnssFix f = fix_at(1000, 0);
+  f.utc_s = 1'700'000'000;
+  e.on_gnss(f);
+  e.tick(3500);
+  CHECK(*e.snapshot().utc_s == 1'700'000'002);
+}
+
+TEST_CASE("pause stops distance accumulation") {
+  RideEngine e{UserProfile{}};
+  e.start(0);
+  double north = 0;
+  Millis t = ride(e, 0, 11, &north);
+  e.pause(t);
+  CHECK(e.snapshot().state == RideTimer::State::kPaused);
+  ride(e, t, 10, &north);
+  CHECK(e.snapshot().distance_m == doctest::Approx(80.0).epsilon(1e-6));
+  CHECK_FALSE(e.snapshot().avg_power.value_or(0) != 200);
+}
+
+TEST_CASE("battery passes through") {
+  RideEngine e{UserProfile{}};
+  e.set_battery_pct(76);
+  e.tick(0);
+  CHECK(*e.snapshot().battery_pct == 76);
+}

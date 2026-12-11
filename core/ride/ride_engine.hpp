@@ -1,0 +1,66 @@
+#pragma once
+
+#include <optional>
+
+#include "core/ride/distance.hpp"
+#include "core/ride/elevation.hpp"
+#include "core/ride/inputs.hpp"
+#include "core/ride/profile.hpp"
+#include "core/ride/ride_timer.hpp"
+#include "core/ride/snapshot.hpp"
+#include "core/ride/stats.hpp"
+
+namespace hog {
+
+// Turns raw GNSS and sensor input into ride metrics. Feed inputs as they arrive and call
+// tick() once per second; read the result from snapshot().
+class RideEngine {
+ public:
+  explicit RideEngine(UserProfile profile);
+
+  void on_gnss(const GnssFix& fix);
+  void on_baro(const BaroSample& s);
+  void on_heart_rate(const HeartRateSample& s);
+  void on_power(const PowerSample& s);
+  void on_speed(const SpeedSample& s);
+  void on_cadence(const CadenceSample& s);
+  void set_battery_pct(std::optional<int> pct) { battery_pct_ = pct; }
+
+  void start(Millis now);
+  void pause(Millis now);
+  void resume(Millis now);
+  void stop(Millis now);
+
+  void tick(Millis now);
+
+  const RideSnapshot& snapshot() const { return snap_; }
+  const UserProfile& profile() const { return profile_; }
+
+ private:
+  template <typename T>
+  bool fresh(const std::optional<T>& s, Millis now) const {
+    return s && now - s->t <= kStaleMs;
+  }
+  void rebuild(Millis now);
+
+  UserProfile profile_;
+  RideTimer timer_;
+  DistanceTracker distance_;
+  ElevationTracker elevation_;
+  PowerStats power_;
+  HeartRateStats hr_;
+  CadenceStats cadence_;
+
+  std::optional<GnssFix> last_fix_;
+  std::optional<GnssFix> last_utc_fix_;
+  std::optional<BaroSample> last_baro_;
+  std::optional<HeartRateSample> last_hr_;
+  std::optional<PowerSample> last_power_;
+  std::optional<SpeedSample> last_speed_;
+  std::optional<CadenceSample> last_cadence_;
+  std::optional<int> battery_pct_;
+
+  RideSnapshot snap_;
+};
+
+}  // namespace hog

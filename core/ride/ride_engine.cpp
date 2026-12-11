@@ -1,0 +1,129 @@
+#include "core/ride/ride_engine.hpp"
+
+namespace hog {
+
+RideEngine::RideEngine(UserProfile profile) : profile_(profile), timer_(profile.auto_pause) {}
+
+void RideEngine::on_gnss(const GnssFix& fix) {
+  if (fix.valid) {
+    last_fix_ = fix;
+    if (fix.utc_s) last_utc_fix_ = fix;
+  }
+  elevation_.on_gnss(fix);
+  distance_.on_gnss(fix, timer_.is_recording());
+}
+
+void RideEngine::on_baro(const BaroSample& s) {
+  last_baro_ = s;
+  elevation_.on_baro(s);
+}
+
+void RideEngine::on_heart_rate(const HeartRateSample& s) { last_hr_ = s; }
+void RideEngine::on_power(const PowerSample& s) { last_power_ = s; }
+void RideEngine::on_cadence(const CadenceSample& s) { last_cadence_ = s; }
+
+void RideEngine::on_speed(const SpeedSample& s) {
+  last_speed_ = s;
+  distance_.on_wheel(s, timer_.is_recording());
+}
+
+void RideEngine::start(Millis now) {
+  timer_.start(now);
+  rebuild(now);
+}
+void RideEngine::pause(Millis now) {
+  timer_.pause(now);
+  rebuild(now);
+}
+void RideEngine::resume(Millis now) {
+  timer_.resume(now);
+  rebuild(now);
+}
+void RideEngine::stop(Millis now) {
+  timer_.stop(now);
+  rebuild(now);
+}
+
+void RideEngine::tick(Millis now) {
+  timer_.update(now, distance_.speed_mps(now));
+  const bool rec = timer_.is_recording();
+
+  std::optional<int> watts;
+  if (fresh(last_power_, now)) watts = last_power_->watts;
+  std::optional<int> bpm;
+  if (fresh(last_hr_, now)) bpm = last_hr_->bpm;
+  std::optional<float> rpm;
+  if (fresh(last_cadence_, now)) {
+    rpm = last_cadence_->rpm;
+  } else if (fresh(last_power_, now) && last_power_->cadence_rpm) {
+    rpm = last_power_->cadence_rpm;
+  }
+
+  power_.add_second(watts, rec);
+  hr_.add_second(bpm, rec);
+  cadence_.add_second(rpm, rec);
+  elevation_.on_distance(distance_.distance_m(), rec);
+  rebuild(now);
+}
+
+void RideEngine::rebuild(Millis now) {
+  RideSnapshot s;
+  s.state = timer_.state();
+  s.elapsed_ms = timer_.elapsed_ms(now);
+  s.moving_ms = timer_.moving_ms(now);
+
+  s.speed_mps = distance_.speed_mps(now);
+  s.distance_m = distance_.distance_m();
+  if (s.moving_ms >= 1000) {
+    s.avg_speed_mps = static_cast<float>(s.distance_m / (s.moving_ms / 1000.0));
+  }
+  if (s.state != RideTimer::State::kIdle) s.max_speed_mps = distance_.max_speed_mps();
+
+  s.altitude_m = elevation_.altitude_m();
+  s.grade_pct = elevation_.grade_pct();
+  s.ascent_m = elevation_.ascent_m();
+  s.descent_m = elevation_.descent_m();
+
+  s.hr_connected = fresh(last_hr_, now);
+  if (s.hr_connected) {
+    s.heart_rate = last_hr_->bpm;
+    s.hr_zone = zone_index(last_hr_->bpm, profile_.max_hr, profile_.hr_zone_upper_pct);
+  }
+  s.avg_heart_rate = hr_.average();
+  s.max_heart_rate = hr_.maximum();
+
+  s.power_connected = fresh(last_power_, now);
+  if (s.power_connected) s.power_instant = last_power_->watts < 0 ? 0 : last_power_->watts;
+  s.power_3s = power_.avg_3s();
+  s.power_10s = power_.avg_10s();
+  if (s.power_3s) {
+    s.power_zone = zone_index(*s.power_3s, static_cast<int>(profile_.ftp_w),
+                              profile_.power_zone_upper_pct);
+  }
+  s.avg_power = power_.average();
+  s.max_power = power_.maximum();
+  s.normalized_power = power_.normalized();
+  s.intensity_factor = power_.intensity_factor(profile_.ftp_w);
+  s.tss = power_.tss(profile_.ftp_w);
+  s.kilojoules = power_.kilojoules();
+
+  s.cadence_connected = fresh(last_cadence_, now);
+  if (s.cadence_connected) {
+    s.cadence_rpm = last_cadence_->rpm;
+  } else if (s.power_connected && last_power_->cadence_rpm) {
+    s.cadence_rpm = last_power_->cadence_rpm;
+  }
+  s.avg_cadence = cadence_.average();
+  if (fresh(last_baro_, now) && last_baro_->temp_c) s.temperature_c = last_baro_->temp_c;
+
+  s.speed_connected = fresh(last_speed_, now);
+  s.gps_fix = fresh(last_fix_, now);
+  if (last_utc_fix_) {
+    const Millis since = now - last_utc_fix_->t;
+    s.utc_s = *last_utc_fix_->utc_s + (since >= 0 ? since / 1000 : 0);
+  }
+  s.battery_pct = battery_pct_;
+  snap_ = s;
+}
+
+}  // namespace hog
