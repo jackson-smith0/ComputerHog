@@ -1,2 +1,4 @@
-add_library(hog_core INTERFACE)
-target_include_directories(hog_core INTERFACE ${PROJECT_SOURCE_DIR})
+add_library(hog_core STATIC
+  util/geo.cpp)
+target_include_directories(hog_core PUBLIC ${PROJECT_SOURCE_DIR})
+hog_set_warnings(hog_core)
