@@ -7,10 +7,12 @@
 #include <string>
 #include <vector>
 
+#include "core/nav/prompter.hpp"
 #include "core/ride/profile.hpp"
 #include "core/ride/snapshot.hpp"
 #include "ui/field_view.hpp"
 #include "ui/layout.hpp"
+#include "ui/nav_banner.hpp"
 #include "ui/status_bar.hpp"
 #include "ui/theme.hpp"
 
@@ -36,6 +38,10 @@ class RideScreen {
   void hide_banner();
   bool banner_visible() const;
   std::string banner_text() const;
+  // The floating navigation banner, shown over whichever page is up.
+  void show_nav(const NavPrompt& p, Units units);
+  bool nav_visible() const;
+  std::string nav_text() const;
 
  private:
   struct Page {
@@ -58,6 +64,8 @@ class RideScreen {
   lv_obj_t* root_;
   std::unique_ptr<StatusBar> status_;
   std::vector<Page> pages_;
+  std::unique_ptr<NavBanner> nav_;
+  NavPrompt nav_prompt_;
   lv_obj_t* dots_;
   std::vector<lv_obj_t*> dot_objs_;
   lv_obj_t* chip_;

@@ -47,6 +47,9 @@ RideScreen::RideScreen(std::vector<PageLayout> pages, Units units, int utc_offse
     pages_.push_back(std::move(page));
   }
 
+  // Above the fields, below the status bar items and the lap banner.
+  nav_ = std::make_unique<NavBanner>(root_, 6, kStatusBarH + 6, kScreenW - 12);
+
   dots_ = plain_box(root_);
   lv_obj_set_size(dots_, LV_SIZE_CONTENT, kDot);
   lv_obj_set_flex_flow(dots_, LV_FLEX_FLOW_ROW);
@@ -133,6 +136,7 @@ void RideScreen::set_theme(ThemeMode m) {
   mode_ = m;
   apply_theme_to_frame();
   chip_state_.reset();
+  nav_->show(nav_prompt_, units_, palette(mode_));
   update(last_);
 }
 
@@ -187,6 +191,15 @@ bool RideScreen::banner_visible() const { return !lv_obj_is_hidden(banner_); }
 std::string RideScreen::banner_text() const {
   return std::string(lv_label_get_text(banner_title_)) + " " + lv_label_get_text(banner_value_);
 }
+
+void RideScreen::show_nav(const NavPrompt& p, Units units) {
+  nav_prompt_ = p;
+  nav_->show(p, units, palette(mode_));
+}
+
+bool RideScreen::nav_visible() const { return nav_->visible(); }
+
+std::string RideScreen::nav_text() const { return nav_->text(); }
 
 void RideScreen::update(const RideSnapshot& s) {
   last_ = s;

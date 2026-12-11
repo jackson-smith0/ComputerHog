@@ -5,8 +5,10 @@
 #include <string>
 #include <vector>
 
+#include "core/nav/prompter.hpp"
 #include "core/record/recorder.hpp"
 #include "core/ride/ride_engine.hpp"
+#include "hal/buzzer.hpp"
 #include "hal/input.hpp"
 #include "ui/choice_screen.hpp"
 #include "ui/layout.hpp"
@@ -21,9 +23,10 @@ enum class AppMode { kRide, kEndPrompt, kDiscardConfirm, kSummary };
 // Glue between buttons, the ride engine, the recorder and the screens.
 class App {
  public:
-  // `recorder` may be null (no recording, for tests and screenshots).
+  // `recorder` and `buzzer` may be null (no recording or sound, for tests and screenshots).
   App(RideEngine& engine, ThemeMode initial, int utc_offset_min = 0,
-      std::vector<PageLayout> pages = default_pages(), Recorder* recorder = nullptr);
+      std::vector<PageLayout> pages = default_pages(), Recorder* recorder = nullptr,
+      Buzzer* buzzer = nullptr);
   App(const App&) = delete;
   App& operator=(const App&) = delete;
 
@@ -50,6 +53,8 @@ class App {
   ThemeMode theme_;
   int utc_offset_min_;
   Recorder* recorder_;
+  Buzzer* buzzer_;
+  Prompter prompter_;
   RideScreen screen_;
   AppMode mode_ = AppMode::kRide;
   std::unique_ptr<ChoiceScreen> choice_;

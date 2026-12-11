@@ -100,6 +100,8 @@ std::string format_duration(Millis ms) {
   return buf;
 }
 
+FormattedField format_short_distance(double m, Units units) { return short_distance("", m, units); }
+
 FormattedField format_field(FieldId id, const RideSnapshot& s, Units u, int utc_offset_min) {
   FormattedField f;
   auto power = [&](const char* label, const std::optional<int>& v) {

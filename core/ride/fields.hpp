@@ -42,6 +42,9 @@ FormattedField format_field(FieldId id, const RideSnapshot& s, Units units, int 
 // M:SS below one hour, H:MM:SS from one hour, hours unbounded.
 std::string format_duration(Millis ms);
 
+// A short distance as the TURN field shows it: "250" m, "1.2" km, "800" ft or "0.4" mi.
+FormattedField format_short_distance(double m, Units units);
+
 // Width of the widest expected value in digit widths ('.' and ':' count as half, rounded up).
 int max_value_chars(FieldId id);
 

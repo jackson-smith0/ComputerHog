@@ -13,11 +13,12 @@ enum DiscardOption { kConfirmDiscard, kKeepRide };
 }  // namespace
 
 App::App(RideEngine& engine, ThemeMode initial, int utc_offset_min, std::vector<PageLayout> pages,
-         Recorder* recorder)
+         Recorder* recorder, Buzzer* buzzer)
     : engine_(engine),
       theme_(initial),
       utc_offset_min_(utc_offset_min),
       recorder_(recorder),
+      buzzer_(buzzer),
       screen_(std::move(pages), engine.profile().units, utc_offset_min) {
   screen_.set_theme(theme_);
   lv_screen_load(screen_.root());
@@ -168,6 +169,9 @@ void App::tick(Millis now) {
     screen_.hide_banner();
     banner_until_.reset();
   }
+  const int beeps = prompter_.update(engine_.snapshot(), now);
+  if (beeps > 0 && buzzer_ != nullptr) buzzer_->beep(beeps);
+  screen_.show_nav(prompter_.prompt(), engine_.profile().units);
   refresh();
 }
 

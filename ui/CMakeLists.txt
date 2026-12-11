@@ -15,6 +15,8 @@ if(HOG_BUILD_SIM)
     fonts/fonts.cpp
     field_view.cpp
     status_bar.cpp
+    cue_icon.cpp
+    nav_banner.cpp
     ride_screen.cpp
     choice_screen.cpp
     summary_screen.cpp

@@ -5,7 +5,12 @@
 #include <array>
 #include <cstdint>
 
+#include "core/io/gpx.hpp"
+#include "core/nav/course.hpp"
 #include "core/record/recorder.hpp"
+#include "core/replay/replay.hpp"
+#include "hal/buzzer.hpp"
+#include "nav_fixtures.hpp"
 #include "core/ride/ride_engine.hpp"
 #include "hal/mem_storage.hpp"
 #include "ui/app.hpp"
@@ -13,6 +18,7 @@
 #include "ui/layout.hpp"
 
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -260,4 +266,95 @@ TEST_CASE("lap banner shows the lap number and last lap time for 3 s") {
   CHECK(app.ride_screen().banner_visible());
   t = ride_for(app, engine, 2, t);
   CHECK_FALSE(app.ride_screen().banner_visible());
+}
+
+namespace {
+
+struct FakeBuzzer : hog::Buzzer {
+  std::vector<int> counts;
+  void beep(int count) override { counts.push_back(count); }
+};
+
+hog::Course nav_route() {
+  auto c = hog::parse_course(navfix::read("nav_route.gpx"), "Test route");
+  REQUIRE(c.has_value());
+  return std::move(*c);
+}
+
+// Rides nav_ride.gpx through the engine and app from `from_s` to `to_s`.
+void nav_ride(hog::App& app, hog::RideEngine& engine, hog::Replay& r, int from_s, int to_s) {
+  if (engine.snapshot().state == hog::RideTimer::State::kIdle) {
+    app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
+  }
+  for (int s = from_s; s <= to_s; ++s) {
+    const hog::Millis t = s * 1000LL;
+    r.advance_to(t, engine);
+    engine.tick(t);
+    app.tick(t);
+  }
+}
+
+hog::Replay nav_replay() { return hog::Replay{hog::parse_gpx_track(navfix::read_text("nav_ride.gpx"))}; }
+
+}  // namespace
+
+TEST_CASE("ui: turn banner floats over a data page") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(nav_route());
+  hog::App app{engine, hog::ThemeMode::kDark};
+  hog::Replay r = nav_replay();
+  nav_ride(app, engine, r, 0, 500);  // about 4000 m, 400 m before the first right
+  CHECK_FALSE(app.ride_screen().nav_visible());
+  nav_ride(app, engine, r, 501, 525);  // about 200 m before it
+  CHECK(app.ride_screen().page_index() == 0);
+  CHECK(app.ride_screen().nav_visible());
+  CHECK(app.ride_screen().nav_text().rfind("RIGHT ", 0) == 0);
+  CHECK(app.ride_screen().nav_text().find(" m") != std::string::npos);
+  lv_refr_now(nullptr);
+  nav_ride(app, engine, r, 526, 560);  // well past the turn
+  CHECK_FALSE(app.ride_screen().nav_visible());
+}
+
+TEST_CASE("ui: buzzer gets one then two beeps") {
+  make_display();
+  FakeBuzzer buzzer;
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(nav_route());
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, &buzzer};
+  hog::Replay r = nav_replay();
+  nav_ride(app, engine, r, 0, 560);
+  CHECK(buzzer.counts == std::vector<int>{1, 2});
+}
+
+TEST_CASE("ui: off course banner replaces the turn and clears") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(nav_route());
+  hog::App app{engine, hog::ThemeMode::kLight};
+  hog::Replay r = nav_replay();
+  bool saw_off = false;
+  bool saw_back = false;
+  for (int s = 0; s <= 1100; ++s) {
+    nav_ride(app, engine, r, s, s);
+    const std::string text = app.ride_screen().nav_text();
+    if (app.ride_screen().nav_visible() && text.rfind("OFF COURSE ", 0) == 0) {
+      saw_off = true;
+      lv_refr_now(nullptr);
+    }
+    if (saw_off && app.ride_screen().nav_visible() && text == "BACK ON COURSE") saw_back = true;
+  }
+  CHECK(saw_off);
+  CHECK(saw_back);
+  CHECK_FALSE(engine.snapshot().off_course);
+}
+
+TEST_CASE("ui: no route, no banner") {
+  make_display();
+  FakeBuzzer buzzer;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, &buzzer};
+  ride_for(app, engine, 30);
+  CHECK_FALSE(app.ride_screen().nav_visible());
+  CHECK(buzzer.counts.empty());
 }
