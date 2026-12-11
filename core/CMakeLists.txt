@@ -11,10 +11,11 @@ add_library(hog_core STATIC
   record/fit.cpp
   record/fit_scan.cpp
   record/recorder.cpp
+  settings/settings_file.cpp
   io/gpx.cpp
   replay/replay.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp
   ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp)
 target_include_directories(hog_core PUBLIC ${PROJECT_SOURCE_DIR})
 hog_set_warnings(hog_core)
-target_link_libraries(hog_core PRIVATE tinyxml2::tinyxml2)
+target_link_libraries(hog_core PRIVATE tinyxml2::tinyxml2 cjson)
