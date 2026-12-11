@@ -68,6 +68,11 @@ void RideEngine::close_lap(Millis now, bool session_end) {
                              elevation_.descent_m(), session_end));
 }
 
+LapSummary RideEngine::current_lap() const {
+  return lap_.close(static_cast<int>(laps_.size()), snap_.elapsed_ms, snap_.moving_ms,
+                    snap_.distance_m, snap_.ascent_m, snap_.descent_m, true);
+}
+
 void RideEngine::reset() {
   RideEngine fresh_engine{profile_};
   fresh_engine.last_fix_ = last_fix_;

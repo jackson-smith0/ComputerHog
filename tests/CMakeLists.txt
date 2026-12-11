@@ -16,7 +16,8 @@ add_executable(hog_tests
   test_pages_file.cpp
   test_storage.cpp
   test_lap.cpp
-  test_fit.cpp)
+  test_fit.cpp
+  test_recorder.cpp)
 target_link_libraries(hog_tests PRIVATE hog_core hog_layout hog_host doctest::doctest)
 # Project code builds without exceptions (as on ESP-IDF); REQUIRE then aborts the run on failure.
 target_compile_definitions(hog_tests PRIVATE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS)
@@ -38,6 +39,15 @@ if(Python3_FOUND)
             --expect session.total_ascent=12 --expect session.total_work=600
             --expect file_id.type=activity --expect record.first.altitude=250)
   set_tests_properties(fit_sample_decodes PROPERTIES SKIP_RETURN_CODE 77 FIXTURES_REQUIRED fit_sample)
+  add_test(NAME fit_recorded_ride_decodes
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/fit_check.py ${CMAKE_BINARY_DIR}/recorded_ride.fit
+            --expect count.lap=3 --expect count.session=1 --expect session.num_laps=3
+            --expect session.total_distance=12950 --expect session.sport=cycling)
+  add_test(NAME fit_recovered_ride_decodes
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/fit_check.py ${CMAKE_BINARY_DIR}/recovered_ride.fit
+            --expect count.lap=2 --expect count.session=1 --expect count.activity=1)
+  set_tests_properties(fit_recorded_ride_decodes fit_recovered_ride_decodes PROPERTIES
+    SKIP_RETURN_CODE 77 FIXTURES_REQUIRED fit_sample)
 endif()
 
 if(HOG_BUILD_SIM)

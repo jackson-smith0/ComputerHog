@@ -43,6 +43,8 @@ class RideEngine {
   const UserProfile& profile() const { return profile_; }
   // Closed laps, oldest first. stop() closes the last one.
   const std::vector<LapSummary>& laps() const { return laps_; }
+  // The lap in progress, summarized as if it ended now (marked as the session's last lap).
+  LapSummary current_lap() const;
   // Latest valid GNSS fix, for the recorder.
   const std::optional<GnssFix>& last_fix() const { return last_fix_; }
 
