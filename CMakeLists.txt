@@ -12,6 +12,9 @@ option(HOG_BUILD_SIM "Build the LVGL desktop simulator" ON)
 include(cmake/warnings.cmake)
 include(cmake/deps.cmake)
 
+set(tinyxml2_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(tinyxml2)
+
 add_subdirectory(core)
 
 if(HOG_BUILD_SIM)

@@ -6,6 +6,9 @@ add_library(hog_core STATIC
   ride/elevation.cpp
   sensors/ble_parsers.cpp
   ride/ride_engine.cpp
-  ride/fields.cpp)
+  ride/fields.cpp
+  io/gpx.cpp
+  replay/replay.cpp)
 target_include_directories(hog_core PUBLIC ${PROJECT_SOURCE_DIR})
 hog_set_warnings(hog_core)
+target_link_libraries(hog_core PRIVATE tinyxml2::tinyxml2)
