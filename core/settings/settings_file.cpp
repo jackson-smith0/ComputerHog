@@ -51,6 +51,18 @@ class Reader {
     return true;
   }
 
+  // As number(), and also a whole number (stored as an int: 180.9 must not become 180).
+  bool whole(const char* key, double lo, double hi, double def, double& out) {
+    double v = 0;
+    if (!number(key, lo, hi, def, v)) return false;
+    if (v != std::floor(v)) {
+      errors_.push_back(std::string(key) + ": " + num(v) + " is not a whole number, using " + num(def));
+      return false;
+    }
+    out = v;
+    return true;
+  }
+
   bool choice(const char* key, const char* a, const char* b, bool def_is_b, bool& is_b) {
     const cJSON* item = cJSON_GetObjectItemCaseSensitive(root_, key);
     if (!item) return false;
@@ -139,9 +151,9 @@ SettingsLoad parse_settings_json(std::string_view json) {
   double v = 0;
   if (r.choice("units", "metric", "imperial", false, b)) p.units = b ? Units::kImperial : Units::kMetric;
   if (r.choice("theme", "light", "dark", false, b)) s.dark_theme = b;
-  if (r.number("utc_offset_min", -720, 840, 0, v)) s.utc_offset_min = static_cast<int>(v);
+  if (r.whole("utc_offset_min", -720, 840, 0, v)) s.utc_offset_min = static_cast<int>(v);
   if (r.number("ftp_w", 50, 600, p.ftp_w, v)) p.ftp_w = static_cast<float>(v);
-  if (r.number("max_hr", 100, 230, p.max_hr, v)) p.max_hr = static_cast<int>(v);
+  if (r.whole("max_hr", 100, 230, p.max_hr, v)) p.max_hr = static_cast<int>(v);
   r.rising("hr_zones_pct", 30, 100, p.hr_zone_upper_pct);
   r.rising("power_zones_pct", 30, 250, p.power_zone_upper_pct);
   if (r.number("wheel_mm", 1000, 2500, p.wheel_circumference_m * 1000.0, v)) {
@@ -197,7 +209,9 @@ std::optional<std::string> set_theme_in_settings_json(std::string_view original,
   const cJSON* version = cJSON_GetObjectItemCaseSensitive(root.get(), "version");
   if (!cJSON_IsNumber(version) || version->valuedouble != 1) return std::nullopt;
   cJSON* theme = cJSON_CreateString(dark ? "dark" : "light");
-  if (cJSON_HasObjectItem(root.get(), "theme")) {
+  // Case-sensitive like the replace below: cJSON_HasObjectItem ignores case, so a "Theme" key
+  // made the replace fail and leaked `theme`.
+  if (cJSON_GetObjectItemCaseSensitive(root.get(), "theme") != nullptr) {
     cJSON_ReplaceItemInObjectCaseSensitive(root.get(), "theme", theme);
   } else {
     cJSON_AddItemToObject(root.get(), "theme", theme);

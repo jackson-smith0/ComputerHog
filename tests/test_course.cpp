@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <string>
 
 #include "core/io/gpx.hpp"
 #include "nav_fixtures.hpp"
@@ -124,6 +126,35 @@ TEST_CASE("course: fit course matches the tcx route") {
   CHECK(std::abs(f->length_m() - t->length_m()) < 5);
   CHECK(std::abs(f->total_ascent_m() - t->total_ascent_m()) < 2);
   CHECK(f->cues_from_file);
+  check_route_cues(*f);
+}
+
+TEST_CASE("course: fit course point types follow the FIT profile") {
+  // FIT profile course_point enum (also fitdecode's profile.py).
+  CHECK(cue_kind_from_fit_type(6) == CueKind::kLeft);
+  CHECK(cue_kind_from_fit_type(7) == CueKind::kRight);
+  CHECK(cue_kind_from_fit_type(16) == CueKind::kLeft);   // left_fork
+  CHECK(cue_kind_from_fit_type(17) == CueKind::kRight);  // right_fork
+  CHECK(cue_kind_from_fit_type(19) == CueKind::kSlightLeft);
+  CHECK(cue_kind_from_fit_type(20) == CueKind::kSharpLeft);
+  CHECK(cue_kind_from_fit_type(21) == CueKind::kSlightRight);
+  CHECK(cue_kind_from_fit_type(22) == CueKind::kSharpRight);
+  CHECK(cue_kind_from_fit_type(23) == CueKind::kUTurn);
+  CHECK(cue_kind_from_fit_type(18) == CueKind::kGeneric);  // middle_fork
+  CHECK(cue_kind_from_fit_type(255) == CueKind::kGeneric);
+}
+
+TEST_CASE("course: fit course point kinds come from the type, not only the note") {
+  // Blank the notes that name a direction, so only the type field can give slight and sharp.
+  auto bytes = navfix::read("nav_route.fit");
+  for (const std::string note : {"Slight right", "Sharp left"}) {
+    const auto at = std::search(bytes.begin(), bytes.end(), note.begin(), note.end());
+    REQUIRE(at != bytes.end());
+    std::fill(at, at + static_cast<std::ptrdiff_t>(note.size()), std::uint8_t{0});
+  }
+  // The file CRC no longer matches; the reader must not need it for this check.
+  const auto f = parse_course(bytes, "blank notes");
+  REQUIRE(f.has_value());
   check_route_cues(*f);
 }
 

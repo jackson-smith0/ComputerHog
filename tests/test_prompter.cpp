@@ -143,3 +143,47 @@ TEST_CASE("prompter: cue note is carried") {
   p.update(s, 1000);
   CHECK(p.prompt().note == "Main St");
 }
+
+TEST_CASE("prompter: GPS jitter between two close cues beeps each cue only once") {
+  // Cues at 5000 m and 5040 m. The tracker moves on 20 m after a cue, so jitter around 5020 m
+  // swaps the next cue between them.
+  Prompter p;
+  Millis t = 0;
+  int beeps = 0;
+  for (double along = 4700; along < 5015; along += 5) beeps += p.update(at(along), t += 1000);
+  CHECK(beeps == 3);  // 1 at 250 m, 2 at 30 m
+  for (int i = 0; i < 20; ++i) {
+    const double along = 5018 + (i % 2 ? 4 : -4);
+    const bool past_first = along > 5020;
+    beeps += p.update(past_first ? at(along, 5040, CueKind::kLeft) : at(along), t += 1000);
+  }
+  for (double along = 5025; along < 5060; along += 5) beeps += p.update(at(along, 5040, CueKind::kLeft), t += 1000);
+  // The second cue only shows once the first is 20 m behind, already within 30 m of it: its two
+  // near beeps, once.
+  CHECK(beeps == 5);
+}
+
+TEST_CASE("prompter: after riding the wrong way an earlier cue beeps again") {
+  Prompter p;
+  Millis t = 0;
+  int beeps = 0;
+  for (double along = 4700; along < 5015; along += 10) beeps += p.update(at(along), t += 1000);
+  REQUIRE(beeps == 3);
+  RideSnapshot wrong = at(4800);
+  wrong.wrong_way = true;
+  CHECK(p.update(wrong, t += 1000) == 2);
+  beeps = 0;
+  for (double along = 4790; along < 5015; along += 10) beeps += p.update(at(along), t += 1000);
+  CHECK(beeps == 3);
+}
+
+TEST_CASE("prompter: reset forgets the old route") {
+  Prompter p;
+  RideSnapshot off = at(1000);
+  off.off_course = true;
+  p.update(off, 1000);
+  p.reset();
+  // A new route with the rider on it: no "back on course".
+  p.update(at(100, 9000), 2000);
+  CHECK(p.prompt().alert == NavAlert::kNone);
+}

@@ -14,6 +14,9 @@ Design: [docs/superpowers/specs/2026-12-11-computerhog-design.md](docs/superpowe
 
 The current UI, rendered by the simulator 15 minutes into the built-in test ride (2x scale). These images
 are regenerated with `tools/update_screens.sh`, and CI fails if they no longer match what the UI renders.
+The check compares PNG bytes, which depend on the floating-point maths of the machine that drew them:
+regenerate them on x86-64 Linux, as CI uses. Images made on macOS or an ARM machine can differ by a
+pixel and fail the check.
 
 | RIDE | POWER | CLIMB | TIME |
 |---|---|---|---|

@@ -1,5 +1,6 @@
 #include "core/record/recorder.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -185,10 +186,12 @@ Derived derive(const FitScan& scan) {
     const ClimbTotals climb = climb_totals(alts);
     t.ascent_m = climb.ascent_m;
     t.descent_m = climb.descent_m;
-    const std::size_t n = rs.size() - from;
-    t.moving_ms = static_cast<Millis>(n) * 1000;
-    t.distance_m = rs.back().distance_m - base_distance;
-    if (t.moving_ms >= 1000) t.avg_speed_mps = static_cast<float>(t.distance_m / (n * 1.0));
+    // One record per running second: the timer ran for the 1 s steps between them, counted
+    // from the record before `from` (the previous lap's last), so never longer than elapsed.
+    const std::size_t steps = rs.size() - from - (from == 0 ? 1 : 0);
+    t.moving_ms = static_cast<Millis>(steps) * 1000;
+    t.distance_m = from < rs.size() ? rs.back().distance_m - base_distance : 0;
+    if (steps > 0) t.avg_speed_mps = static_cast<float>(t.distance_m / static_cast<double>(steps));
     if (hr_n) t.avg_heart_rate = static_cast<int>(std::lround(hr_sum / hr_n));
     if (cad_n) t.avg_cadence = static_cast<int>(std::lround(cad_sum / cad_n));
     if (pw_n) t.avg_power = static_cast<int>(std::lround(pw_sum / pw_n));
@@ -196,15 +199,19 @@ Derived derive(const FitScan& scan) {
   };
   summarize(recs, 0, 0, d.totals);
   d.totals.elapsed_ms = (recs.back().unix_s - d.start_unix_s) * 1000;
+  d.totals.moving_ms = std::min(d.totals.moving_ms, d.totals.elapsed_ms);
 
-  const std::size_t from = std::min(scan.records_before_last_lap, recs.size() - 1);
+  // The open lap: the records after the last lap message. When that lap message was the last
+  // thing written, the open lap has no records and starts at the last one.
+  const std::size_t from = std::min(scan.records_before_last_lap, recs.size());
   const double base = from > 0 ? recs[from - 1].distance_m : 0;
   RideSnapshot lap;
   summarize(recs, from, base, lap);
   LapSummary& l = d.last_lap;
   l.index = scan.laps;
-  l.start_elapsed_ms = (recs[from].unix_s - d.start_unix_s) * 1000;
+  l.start_elapsed_ms = (recs[std::min(from, recs.size() - 1)].unix_s - d.start_unix_s) * 1000;
   l.elapsed_ms = d.totals.elapsed_ms - l.start_elapsed_ms;
+  lap.moving_ms = std::min(lap.moving_ms, l.elapsed_ms);
   l.timer_ms = lap.moving_ms;
   l.distance_m = lap.distance_m;
   l.avg_speed_mps = lap.avg_speed_mps;
@@ -255,6 +262,7 @@ void Recorder::open(const RideSnapshot& s) {
   open_ = true;
   st_.remove(kCurrentState);
   st_.remove(kCurrentFit);
+  st_.remove(kSaving);
   pending_ = enc_.header(0);
   append_pending();
   enc_.file_id(anchor_);
@@ -343,7 +351,9 @@ void Recorder::flush(const RideEngine& e) {
   LapSummary open_lap = e.current_lap();
   open_lap.index = static_cast<int>(laps_written_);
   put_lap(w, open_lap);
-  st_.write_atomic(kCurrentState, w.bytes());
+  // A state file that failed to update describes fewer bytes than current.fit holds, and
+  // recovery would cut the file back to them. Without one, recovery rebuilds from the records.
+  if (!st_.write_atomic(kCurrentState, w.bytes())) st_.remove(kCurrentState);
 }
 
 std::optional<std::string> Recorder::close_file(std::vector<std::uint8_t> file,
@@ -354,9 +364,14 @@ std::optional<std::string> Recorder::close_file(std::vector<std::uint8_t> file,
   for (int n = 2; st_.exists(name); ++n) {
     name = "rides/" + base.substr(0, base.size() - 4) + "-" + std::to_string(n) + ".fit";
   }
-  if (!st_.write_atomic(name, file)) return std::nullopt;
+  const bool marked = st_.write_atomic(kSaving, std::vector<std::uint8_t>(name.begin(), name.end()));
+  if (!st_.write_atomic(name, file)) {
+    if (marked) st_.remove(kSaving);
+    return std::nullopt;
+  }
   st_.remove(kCurrentFit);
   st_.remove(kCurrentState);
+  st_.remove(kSaving);
   return name;
 }
 
@@ -393,10 +408,22 @@ std::optional<std::string> Recorder::finish(const RideEngine& e, Millis now) {
 void Recorder::discard() {
   st_.remove(kCurrentFit);
   st_.remove(kCurrentState);
+  st_.remove(kSaving);
   reset();
 }
 
 std::optional<std::string> Recorder::recover() {
+  // Saved already, but power was cut before current.fit was removed: finish the clean-up.
+  if (const auto marker = st_.read(kSaving)) {
+    const std::string name(marker->begin(), marker->end());
+    const auto saved = name.empty() ? std::nullopt : st_.read(name);
+    st_.remove(kSaving);
+    if (saved && fit_scan(*saved).complete) {
+      st_.remove(kCurrentFit);
+      st_.remove(kCurrentState);
+      return name;
+    }
+  }
   if (!st_.exists(kCurrentFit)) {
     st_.remove(kCurrentState);
     return std::nullopt;
@@ -435,7 +462,7 @@ std::optional<std::string> Recorder::recover() {
     last_lap = d.last_lap;
   }
   const std::int64_t end = start + totals.elapsed_ms / 1000;
-  enc.timer_event(end, false, false);
+  if (scan.timer_running) enc.timer_event(end, false, false);  // a paused ride already has its stop
   enc.lap(last_lap, start + last_lap.start_elapsed_ms / 1000, end);
   FitSession session;
   session.start_unix_s = start;

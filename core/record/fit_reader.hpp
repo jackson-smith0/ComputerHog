@@ -37,5 +37,8 @@ struct FitWalk {
 // headers, both byte orders, and skips developer fields. Stops at the first incomplete or
 // unreadable message, so a file cut short reads up to its last whole message.
 FitWalk fit_walk(std::span<const std::uint8_t> file, const std::function<void(const FitMessage&)>& on);
+// The same, but stops before the first message for which `on` returns false (`whole_end` is
+// then the start of that message, and `stopped_early` is set).
+FitWalk fit_walk_until(std::span<const std::uint8_t> file, const std::function<bool(const FitMessage&)>& on);
 
 }  // namespace hog

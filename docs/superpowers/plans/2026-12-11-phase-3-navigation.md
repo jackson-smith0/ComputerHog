@@ -118,7 +118,7 @@ Expected: all pass (the recorder recovery tests still pass after moving the hyst
   FitWalk fit_walk(std::span<const std::uint8_t> file, const std::function<void(const FitMessage&)>& on);
   std::optional<Course> parse_course_fit(std::span<const std::uint8_t> bytes);
   ```
-  Course FIT: `course` (31) field 5 name; `record` (20) fields 0/1 position (semicircles), 2 altitude (scale 5, offset 500), 78 enhanced altitude (same scale) preferred; `course_point` (32) fields 2/3 position, 4 distance (cm), 5 type, 6 name. FIT course point types map: 0 generic, 1 summit, 3 water, 4 food, 5 danger, 6 left, 7 right, 8 straight, 19 sharp left, 20 sharp right, 21 slight left, 22 slight right, 23 u-turn, anything else generic. Cue distance comes from the position snap (FIT distances are kept only when position is missing).
+  Course FIT: `course` (31) field 5 name; `record` (20) fields 0/1 position (semicircles), 2 altitude (scale 5, offset 500), 78 enhanced altitude (same scale) preferred; `course_point` (32) fields 2/3 position, 4 distance (cm), 5 type, 6 name. FIT course point types map: 0 generic, 1 summit, 3 water, 4 food, 5 danger, 6 left, 7 right, 8 straight, 16 left fork (left), 17 right fork (right), 19 slight left, 20 sharp left, 21 slight right, 22 sharp right, 23 u-turn, anything else generic. Cue distance comes from the position snap (FIT distances are kept only when position is missing).
 - The fixture generator gains a tiny FIT writer (header, definitions, CRC) for `nav_route.fit` with the same line and cues, one message using a compressed-timestamp header and one developer field so both paths are exercised.
 
 - [ ] **Step 1: Failing tests**

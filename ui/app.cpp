@@ -1,5 +1,6 @@
 #include "ui/app.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <utility>
 
@@ -63,7 +64,7 @@ void App::handle(ButtonEvent e, Millis now) {
       break;
     case AppMode::kRoutePicker:
     case AppMode::kRouteReceived:
-      handle_route_choice(e);
+      handle_route_choice(e, now);
       break;
     case AppMode::kSummary:
       if (e.press != Press::kShort) break;
@@ -205,25 +206,48 @@ void App::open_route_picker() {
   if (routes_ == nullptr) return;
   const Units u = engine_.profile().units;
   picker_entries_ = routes_->list();
+  const std::size_t total_routes = picker_entries_.size();
   picker_has_stop_ = engine_.navigator() != nullptr;
+  if (picker_entries_.size() > kMaxPickerRoutes) {
+    const auto active = std::find_if(picker_entries_.begin(), picker_entries_.end(),
+                                     [&](const RouteEntry& e) { return e.path == active_route_path_; });
+    if (picker_has_stop_ && active != picker_entries_.end() &&
+        active - picker_entries_.begin() >= static_cast<std::ptrdiff_t>(kMaxPickerRoutes)) {
+      picker_entries_[kMaxPickerRoutes - 1] = *active;
+    }
+    picker_entries_.resize(kMaxPickerRoutes);
+  }
   std::vector<ChoiceOption> options;
   if (picker_has_stop_) options.push_back({"Stop navigation", active_route_name_});
-  for (const RouteEntry& e : picker_entries_) {
+  // Never start on "Stop navigation": one Start press would end it. Start on the route being
+  // followed, or on "Close".
+  int initial = 0;
+  for (std::size_t i = 0; i < picker_entries_.size(); ++i) {
+    const RouteEntry& e = picker_entries_[i];
+    if (picker_has_stop_ && !active_route_path_.empty() && e.path == active_route_path_) {
+      initial = static_cast<int>(options.size());
+    }
     options.push_back({e.name, e.readable ? route_detail(e.length_m, e.ascent_m, u) : "Can't read"});
+  }
+  const bool add_close = picker_entries_.empty() || (picker_has_stop_ && initial == 0);
+  if (add_close) {
+    if (picker_has_stop_) initial = static_cast<int>(options.size());
+    options.push_back({"Close", ""});
   }
   std::string subtitle;
   if (picker_has_stop_) {
     subtitle = "Following " + active_route_name_;
   } else if (picker_entries_.empty()) {
     subtitle = "No routes yet. Send one from your phone.";
-    options.push_back({"Close", ""});
+  } else if (total_routes > picker_entries_.size()) {
+    subtitle = std::to_string(picker_entries_.size()) + " of " + std::to_string(total_routes) + " routes";
   } else {
     subtitle = std::to_string(picker_entries_.size()) +
                (picker_entries_.size() == 1 ? " route" : " routes");
   }
   auto next = std::make_unique<ChoiceScreen>("Routes", subtitle, std::move(options),
                                              picker_has_stop_ ? 0 : -1, theme_,
-                                             "Start chooses    hold Lap to close");
+                                             "Start chooses    hold Lap to close", initial);
   lv_screen_load(next->root());
   choice_ = std::move(next);
   mode_ = AppMode::kRoutePicker;
@@ -244,8 +268,10 @@ void App::open_route_received(const std::string& path) {
   received_path_ = path;
   const std::string subtitle =
       course->name + ", " + route_detail(course->length_m(), course->total_ascent_m(), engine_.profile().units);
-  auto next = std::make_unique<ChoiceScreen>("Route received", subtitle,
-                                             std::vector<std::string>{"Navigate", "Later"}, -1, theme_);
+  const bool riding = engine_.snapshot().state != RideTimer::State::kIdle;
+  auto next = std::make_unique<ChoiceScreen>(
+      "Route received", subtitle, std::vector<ChoiceOption>{{"Navigate", ""}, {"Later", ""}}, -1, theme_,
+      riding ? "Power moves    hold Start chooses" : ChoiceScreen::kDefaultHint, kLater);
   lv_screen_load(next->root());
   choice_ = std::move(next);
   mode_ = AppMode::kRouteReceived;
@@ -255,11 +281,39 @@ bool App::follow(const std::string& path) {
   auto course = routes_ != nullptr ? routes_->load(path) : std::nullopt;
   if (!course) return false;
   active_route_name_ = course->name;
+  active_route_path_ = path;
   engine_.set_route(std::move(*course));
+  prompter_.reset();
   return true;
 }
 
-void App::handle_route_choice(ButtonEvent e) {
+void App::stop_navigation() {
+  engine_.set_route(std::nullopt);
+  active_route_name_.clear();
+  active_route_path_.clear();
+  prompter_.reset();
+}
+
+void App::handle_route_choice(ButtonEvent e, Millis now) {
+  const bool riding = engine_.snapshot().state != RideTimer::State::kIdle;
+  if (mode_ == AppMode::kRouteReceived && riding) {
+    // Mid-ride the question must not take over the ride buttons: a short Start or Lap closes
+    // it as "Later" and pauses or laps as usual. Power moves, a long Start chooses.
+    if (e.press == Press::kShort && (e.key == Key::kStart || e.key == Key::kLap)) {
+      back_to_ride();
+      handle_ride(e, now);
+      return;
+    }
+    if (e.press == Press::kShort) {  // Power
+      choice_->select((choice_->selected() + 1) % choice_->option_count());
+      return;
+    }
+    if (e.key == Key::kStart) {
+      if (choice_->selected() == kNavigate) follow(received_path_);
+    }
+    back_to_ride();  // long Start chose; long Lap or Power closes
+    return;
+  }
   if (e.press == Press::kLong) {
     if (e.key == Key::kLap || e.key == Key::kPower) back_to_ride();
     return;
@@ -279,8 +333,7 @@ void App::handle_route_choice(ButtonEvent e) {
     return;
   }
   if (picker_has_stop_ && pick == 0) {
-    engine_.set_route(std::nullopt);
-    active_route_name_.clear();
+    stop_navigation();
     back_to_ride();
     return;
   }

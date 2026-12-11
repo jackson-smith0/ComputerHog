@@ -126,3 +126,23 @@ TEST_CASE("settings: saving the theme with no file writes the defaults") {
   CHECK(l.settings.dark_theme);
   CHECK(l.settings.profile.ftp_w == doctest::Approx(250));
 }
+
+TEST_CASE("settings: saving the theme beside a key that differs only in case") {
+  const auto out = set_theme_in_settings_json(R"({"version": 1, "Theme": "light"})", true);
+  REQUIRE(out.has_value());
+  const auto l = parse_settings_json(*out);
+  CHECK(l.settings.dark_theme);
+  CHECK(out->find("\"Theme\"") != std::string::npos);  // the rider's own key is left alone
+
+  const auto again = set_theme_in_settings_json(*out, false);
+  REQUIRE(again.has_value());
+  CHECK_FALSE(parse_settings_json(*again).settings.dark_theme);
+}
+
+TEST_CASE("settings: whole-number settings refuse fractions") {
+  const auto l = parse_settings_json(R"({"version": 1, "max_hr": 180.9, "utc_offset_min": 60.5})");
+  CHECK(l.settings.profile.max_hr == 190);
+  CHECK(l.settings.utc_offset_min == 0);
+  CHECK(has_error(l, "max_hr: 180.9 is not a whole number, using 190"));
+  CHECK(l.errors.size() == 2);
+}

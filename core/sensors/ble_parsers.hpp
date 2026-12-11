@@ -32,6 +32,7 @@ class RevolutionTracker {
   std::uint32_t revs_ = 0;
   std::uint16_t time_ = 0;
   Millis last_change_ = 0;
+  Millis last_packet_ = 0;
   std::optional<float> last_rps_;
 };
 

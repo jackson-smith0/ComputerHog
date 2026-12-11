@@ -4,6 +4,7 @@
 
 #include <tinyxml2.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -37,17 +38,25 @@ bool read_digits(std::string_view s, std::size_t pos, std::size_t n, int& out) {
 std::string_view local_name(const tinyxml2::XMLElement* e) { return xml_local_name(e); }
 std::optional<double> text_number(const tinyxml2::XMLElement* e) { return xml_number(e); }
 
+// A whole sensor value (heart rate, cadence, power) from element text. Out-of-range, nan or
+// infinite text gives nothing: casting such a double to int is undefined behaviour.
+std::optional<int> text_int(const tinyxml2::XMLElement* e, double max) {
+  const auto v = xml_number(e);
+  if (!v || !std::isfinite(*v) || *v < 0 || *v > max) return std::nullopt;
+  return static_cast<int>(*v);
+}
+
 void read_extensions(const tinyxml2::XMLElement* e, TrackPoint& p) {
   for (auto* c = e->FirstChildElement(); c != nullptr; c = c->NextSiblingElement()) {
     const auto name = local_name(c);
     if (name == "hr") {
-      if (auto v = text_number(c)) p.hr = static_cast<int>(*v);
+      if (auto v = text_int(c, 255)) p.hr = *v;
     } else if (name == "cad") {
-      if (auto v = text_number(c)) p.cad = static_cast<int>(*v);
+      if (auto v = text_int(c, 255)) p.cad = *v;
     } else if (name == "atemp") {
-      if (auto v = text_number(c)) p.temp_c = static_cast<float>(*v);
+      if (auto v = text_number(c); v && std::abs(*v) < 1000) p.temp_c = static_cast<float>(*v);
     } else if (name == "power") {
-      if (auto v = text_number(c)) p.power = static_cast<int>(*v);
+      if (auto v = text_int(c, 4000)) p.power = *v;
     } else {
       read_extensions(c, p);
     }
@@ -105,7 +114,7 @@ std::vector<TrackPoint> parse_gpx_track(std::string_view xml) {
         if (!t) continue;
         p.utc_s = *t;
         if (const auto* ele = pt->FirstChildElement("ele")) {
-          if (auto v = text_number(ele)) p.ele_m = static_cast<float>(*v);
+          if (auto v = text_number(ele); v && std::abs(*v) < 100000) p.ele_m = static_cast<float>(*v);
         }
         if (const auto* ext = pt->FirstChildElement("extensions")) read_extensions(ext, p);
         out.push_back(p);

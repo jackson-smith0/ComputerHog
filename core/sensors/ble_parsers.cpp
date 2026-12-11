@@ -57,11 +57,17 @@ std::optional<float> RevolutionTracker::update(std::uint32_t revs, std::uint16_t
                                                Millis now, float max_rps,
                                                std::uint32_t* revs_delta_out) {
   *revs_delta_out = 0;
-  if (!primed_) {
+  // No packet for more than 3 s is a dropout, not coasting (a coasting sensor still sends its
+  // unchanged counter). GNSS has filled in the distance meanwhile, so the revolutions from the
+  // gap must not be added again: start again from this packet.
+  const bool gap = primed_ && now - last_packet_ > kStaleMs;
+  last_packet_ = now;
+  if (!primed_ || gap) {
     primed_ = true;
     revs_ = revs;
     time_ = event_time;
     last_change_ = now;
+    last_rps_.reset();
     return std::nullopt;
   }
   const std::uint32_t drevs = (revs - revs_) & revs_mask;
