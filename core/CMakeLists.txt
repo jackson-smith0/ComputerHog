@@ -13,6 +13,11 @@ add_library(hog_core STATIC
   record/recorder.cpp
   settings/settings_file.cpp
   io/gpx.cpp
+  util/climb_totals.cpp
+  nav/polyline.cpp
+  nav/course.cpp
+  nav/course_xml.cpp
+  nav/course_fit.cpp
   replay/replay.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp
   ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp)

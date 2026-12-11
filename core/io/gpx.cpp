@@ -1,5 +1,7 @@
 #include "core/io/gpx.hpp"
 
+#include "core/io/xml_util.hpp"
+
 #include <tinyxml2.h>
 
 #include <cstdint>
@@ -32,21 +34,8 @@ bool read_digits(std::string_view s, std::size_t pos, std::size_t n, int& out) {
   return true;
 }
 
-// Element name without any "prefix:".
-std::string_view local_name(const tinyxml2::XMLElement* e) {
-  std::string_view n = e->Name();
-  const auto colon = n.rfind(':');
-  return colon == std::string_view::npos ? n : n.substr(colon + 1);
-}
-
-std::optional<double> text_number(const tinyxml2::XMLElement* e) {
-  const char* t = e->GetText();
-  if (t == nullptr) return std::nullopt;
-  char* end = nullptr;
-  const double v = std::strtod(t, &end);
-  if (end == t) return std::nullopt;
-  return v;
-}
+std::string_view local_name(const tinyxml2::XMLElement* e) { return xml_local_name(e); }
+std::optional<double> text_number(const tinyxml2::XMLElement* e) { return xml_number(e); }
 
 void read_extensions(const tinyxml2::XMLElement* e, TrackPoint& p) {
   for (auto* c = e->FirstChildElement(); c != nullptr; c = c->NextSiblingElement()) {

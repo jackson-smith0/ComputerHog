@@ -1,0 +1,34 @@
+[
+ {
+  "dist_m": 4400.0,
+  "kind": "right"
+ },
+ {
+  "dist_m": 7400.0,
+  "kind": "left"
+ },
+ {
+  "dist_m": 9900.0,
+  "kind": "slight_right"
+ },
+ {
+  "dist_m": 12400.0,
+  "kind": "sharp_left"
+ },
+ {
+  "dist_m": 14400.0,
+  "kind": "u_turn"
+ },
+ {
+  "dist_m": 14800.0,
+  "kind": "right"
+ },
+ {
+  "dist_m": 17800.0,
+  "kind": "left"
+ },
+ {
+  "dist_m": 21000.0,
+  "kind": "finish"
+ }
+]

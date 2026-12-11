@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "core/record/fit_scan.hpp"
+#include "core/util/climb_totals.hpp"
 
 namespace hog {
 namespace {
@@ -160,7 +161,7 @@ Derived derive(const FitScan& scan) {
                       RideSnapshot& t) {
     double hr_sum = 0, cad_sum = 0, pw_sum = 0, joules = 0;
     int hr_n = 0, cad_n = 0, pw_n = 0;
-    std::optional<float> ref_alt;
+    std::vector<float> alts;
     for (std::size_t i = from; i < rs.size(); ++i) {
       const FitRecord& r = rs[i];
       if (r.hr) {
@@ -179,19 +180,11 @@ Derived derive(const FitScan& scan) {
         t.max_power = std::max(t.max_power.value_or(0), *r.power);
       }
       if (r.speed_mps) t.max_speed_mps = std::max(t.max_speed_mps.value_or(0.f), *r.speed_mps);
-      if (r.alt_m) {
-        // 2 m hysteresis keeps GNSS noise out of the climbing totals.
-        if (!ref_alt) ref_alt = r.alt_m;
-        const float diff = *r.alt_m - *ref_alt;
-        if (diff >= 2.f) {
-          t.ascent_m += diff;
-          ref_alt = r.alt_m;
-        } else if (diff <= -2.f) {
-          t.descent_m -= diff;
-          ref_alt = r.alt_m;
-        }
-      }
+      if (r.alt_m) alts.push_back(*r.alt_m);
     }
+    const ClimbTotals climb = climb_totals(alts);
+    t.ascent_m = climb.ascent_m;
+    t.descent_m = climb.descent_m;
     const std::size_t n = rs.size() - from;
     t.moving_ms = static_cast<Millis>(n) * 1000;
     t.distance_m = rs.back().distance_m - base_distance;
