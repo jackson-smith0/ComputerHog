@@ -1,59 +1,88 @@
-# ComputerHog Custom Hardware: From-Scratch Buildout Plan
+# ComputerHog Custom Hardware: Buildout Plan
 
 ## Context
 
-ComputerHog is open-source bike computer software, currently running on a Geoid 700cc pro. The goal is our own hardware. Targets: **IPX7** (1 m of water for 30 min), **reliability/durability** (vibration, drops, heat, cold, UV), and **10+ hours of battery life**. Scope chosen: ride data, GPS recording, Bluetooth sensors and breadcrumb route navigation. Quantity is a few units for personal use and friends. No tools are owned yet. The builder is very handy but has no formal engineering background, so the plan goes in stages that each teach one skill and end in something that works.
+ComputerHog is open-source bike computer software, currently running on a Geoid 700cc pro. The goal is our own hardware. Targets: **IPX7** (1 m of water for 30 min), **reliability/durability** (vibration, drops, heat, cold, UV), and **10+ hours of battery life**. Scope: ride data, GPS recording, Bluetooth sensors and breadcrumb route navigation on a **color display**. Quantity is a few units for personal use and friends.
 
-## Key design decisions (recommended, one option each)
+Approach: build from **already-made components** (breakout boards wired together) wherever possible, with no custom main circuit board. Printing happens at BU EPIC and UpsideParts, so no personal 3D printer. The builder is very handy but has no formal engineering background, so the plan goes in stages that each teach one skill and end in something that works.
+
+## Why a color memory-in-pixel (MIP) display
+
+Two kinds of color screen fit a bike computer:
+
+| | Bright color TFT (e.g. Newhaven NHD-2.8-CSXP-BREAKOUT, $29) | Color MIP (JDI LPM027M128C, 2.7", 400x240, 8 colors) |
+|---|---|---|
+| Sunlight | 1000 nits backlight, still washes out somewhat | Reflective: more readable the brighter the sun |
+| Power | ~200 mA typical (datasheet), backlight always on | 30 µW at 1 update/s. Backlight 16 mA, only at night |
+| Battery for 10 h | ~4,000-5,000 mAh (two 18650 cells, ~100 g) | 1200 mAh gives 40+ h |
+| Ready to plug in | Yes | No: panel from AliExpress (often sold as a Wahoo replacement screen) plus one small adapter board |
+
+**Choice: color MIP.** This is the display type Wahoo uses. The one custom part in the whole build is a small adapter board for it (connector, backlight switch, pin header), which Claude designs and JLCPCB assembles. The bright TFT stays as the fallback if panels can't be sourced.
+
+## Parts list (per unit)
+
+Everything is off the shelf except the display adapter.
+
+| Block | Part | Price |
+|---|---|---|
+| Main board (BLE, LiPo charger, 2 MB flash, USB bootloader) | Adafruit Feather nRF52840 Express | $25 |
+| GPS | SparkFun MAX-M10S breakout (Qwiic) + small u.FL patch antenna | $57 |
+| Display | JDI LPM027M128C color MIP with backlight (AliExpress) | $35-60 (price varies) |
+| Display adapter | Small board: FPC connector, backlight switch, pin header. JLCPCB assembles 5 at a time | ~$15 |
+| Barometer (altitude, temperature) | Adafruit BMP390 | $11 |
+| Battery gauge | Adafruit MAX17048 | $7 |
+| Auto backlight | Adafruit VEML7700 light sensor | $5 |
+| Battery | 1200 mAh LiPo with protection circuit (Adafruit) | $10 |
+| Charging | 2-pin magnetic pogo connector + cable, wired to the Feather's USB power. Firmware updates and ride sync go over Bluetooth, so no data pins are needed | $8 |
+| Buttons | 3 IP67 tact switches (C&K KSC) behind O-ring sealed plungers | $6 |
+| Wiring | Silicone wire, soldered directly. No plug-in cables: they shake loose | $5 |
+| Enclosure | SLS PA12 Black shell (UpsideParts, get a real quote) | $60-100 |
+| Seals and hardware | O-ring cord, polycarbonate lens, VHB tape, ePTFE vent, heat-set inserts, screws, mount tab | $20 |
+| Conformal coating | Share of a can of MG Chemicals 422B | $3 |
+| **Per unit** | | **~$260-340** |
+
+This is more per unit than a custom circuit board would be (~$150-220), because breakout boards cost more than bare chips. That premium buys skipping the circuit board design, which was the longest and riskiest phase.
+
+## Other design decisions
 
 | Block | Choice | Why |
 |---|---|---|
-| Processor + Bluetooth | Nordic **nRF52840**: Adafruit Feather for prototypes, then a pre-certified module (Raytac MDBT50Q) on our own board | Very low power, mature BLE for HR/power/cadence sensors. A pre-certified module means no RF design work |
-| GPS | **u-blox MAX-M10S** + 25x25 mm patch antenna | About 25 mW while tracking, multi-constellation, breakout boards available |
-| Display | **Sharp Memory LCD 2.7" 400x240** (LS027B7DH01) | Readable in direct sun, draws microwatts. Tradeoff: monochrome, no backlight in v1 (riders use a bar light at night; edge-lit lens is a v2 option) |
-| Altitude | Bosch **BMP390** barometer | Accurate climbing data, tiny power |
-| Storage | 16 MB QSPI flash (W25Q128) on the board | No SD card slot to seal or shake loose. 10 h ride is about 1 MB |
-| Battery | **1000 mAh LiPo** with protection circuit and thermistor (e.g. 503450 size) | Big margin, see power budget |
-| Power chips | TI BQ25180 charger (with cold-charge cutoff), MAX17048 fuel gauge, TPS62840 3.3 V regulator | Safe charging, accurate battery %, almost zero standby drain |
-| Charging/data | **4-pin magnetic pogo connector**, gold plated, potted in epoxy | Fully sealable. No rubber flap to wear out |
-| Buttons | Printed plunger sealed with an O-ring in a bore, pressing an IP67 tact switch (C&K KSC) inside | Two layers of water protection, the approach watches use |
-| Enclosure | Home FDM (ASA) for fit checks, **SLS PA12 Black from UpsideParts** for real units | PA12 is tough and heat/UV tolerant. Avoid PLA, standard resin and carbon-filled plastics (they block GPS) |
-| Sealing | Silicone O-ring cord in a groove + stainless screws into brass heat-set inserts; lens bonded with 3M VHB; adhesive ePTFE vent | Each opening has a defined seal |
-| Lens | 1 mm polycarbonate, laser cut (SendCutSend / Ponoko) | Impact resistant, cheap |
-| Mount | Bonded/screwed quarter-turn tab compatible with common out-front mounts | Uses mounts people already own; a bought tab is stronger than a printed one |
-| Firmware | PlatformIO + Arduino (Adafruit nRF52 core), in this repo | Easiest path for a non-engineer; can move to Zephyr later |
-| CAD/EDA (free) | KiCad (PCB), CadQuery (enclosure, written as code with Claude's help), Onshape free or Fusion personal for visual checks | All free |
+| Enclosure material | SLS PA12 Black for real units | Tough, heat and UV tolerant. Avoid PLA, standard resin and carbon-filled plastics (they block GPS) |
+| Sealing | Silicone O-ring cord in a groove, stainless screws into brass heat-set inserts, lens bonded with 3M VHB, adhesive ePTFE vent | Each opening has a defined seal (see `hardware/enclosure/`) |
+| Lens | 1 mm polycarbonate, ordered cut (SendCutSend / Ponoko) | Impact resistant |
+| Mount | Bought quarter-turn tab screwed/bonded to the back, compatible with common out-front mounts | Stronger than a printed tab |
+| Firmware | PlatformIO + Arduino (Adafruit nRF52 core), in this repo | Easiest path for a non-engineer |
+| CAD (free) | CadQuery for the enclosure (written as code with Claude), KiCad for the adapter board | All free |
 
-### Power budget (why 10 h is safe)
+## Power budget (why 10 h is safe)
 
 | Load | Average current |
 |---|---|
-| nRF52840 running + BLE to 3 sensors | ~2 mA |
+| Feather nRF52840 + BLE to 3 sensors (incl. the board's own idle draw) | ~3 mA |
 | GPS tracking at 1 Hz | ~9 mA |
-| Memory LCD updating 1x/s | ~0.05 mA |
-| Barometer, flash writes, fuel gauge | ~0.2 mA |
-| Regulator and leakage | ~0.1 mA |
-| **Total** | **~11-12 mA** |
+| Color MIP display, 1 update/s | ~0.01 mA |
+| Barometer, gauge, light sensor | ~0.3 mA |
+| **Daytime total** | **~12-13 mA** |
+| Backlight at night (auto-dimmed) | +5-16 mA |
 
-1000 mAh / 12 mA = ~80 h on paper. Cut that in half for cold weather, battery aging and imperfect firmware and it is still ~40 h. The real risk to battery life is firmware that never sleeps, which is why a power profiler is on the tool list and power is measured at every stage.
+1200 mAh / 13 mA = ~90 h on paper. Halve it for cold, battery aging and imperfect firmware and it is still ~45 h. With the backlight on all night it is still ~20 h. The real risk is firmware that never sleeps, which is why a power profiler is on the tool list and power is measured at every stage.
 
 ## Phases, exit criteria and timeline
 
-Assumes ~8-10 hours/week. Full-time would roughly halve it.
+Assumes ~8-10 hours/week.
 
 | Phase | Weeks | Work | Exit criteria |
 |---|---|---|---|
-| 0. Setup + skills | 1-4 | Buy tools. Solder 2 practice kits (one through-hole, one SMD). Learn multimeter basics, KiCad intro (Phil's Lab / Contextual Electronics videos), LiPo safety | Clean SMD solder joints; can measure voltage/current safely |
-| 1. Breadboard prototype | 3-10 | Wire Feather + GPS + display + barometer + fuel gauge on breadboard. Firmware: show speed/time/HR, record a track to flash, export to phone over BLE | Desk unit shows live GPS speed and HR. Measured current under 15 mA on the power profiler |
-| 2. Ride prototype | 10-16 | Move to soldered protoboard in a home-printed ASA case (not sealed). Add breadcrumb route display. Ride it | 5 rides recorded with no crash or reset; full battery rundown test gives 25 h or more |
-| 3. Enclosure seal test | 8-12 (parallel) | Claude writes a CadQuery gasket test box (same groove, screws, vent, button plunger, lens). Fit check on EPIC FDM, seal iterations on EPIC Formlabs resin, then order 1-2 in SLS PA12 | SLS test box passes 1 m / 30 min with a dry paper towel inside, 3 times |
-| 4. Custom PCB v1 | 14-26 | Schematic + layout in KiCad around the module. Get a review (r/PrintedCircuitBoard free, or a paid freelance review $200-400). Order 5 assembled boards from JLCPCB/PCBWay; you solder only battery and pogo connector | Board powers up, every chip talks, firmware runs, current matches breadboard |
-| 5. Enclosure v1 | 20-30 | Shell shaped around the frozen board outline. Fit prints at EPIC (FDM/resin), then SLS. Seal the inside of SLS parts with a thin coating | Board, battery, display, buttons fit; passes the IPX7 test |
-| 6. PCB v2 + final enclosure | 26-36 | Fix v1 board mistakes (expect some). Final enclosure revision | Everything in one unit, passes all tests below |
-| 7. Validation | 34-42 | Full test list below, plus 500+ km of real riding | All tests pass on 2 units |
-| 8. Build units | 42-46 | Build 3-5 units, conformal coat boards, document assembly | Units in riders' hands |
+| 0. Setup + skills | 1-3 | Buy tools. Through-hole soldering practice kit. Multimeter basics, LiPo safety. Order 2 display panels right away (AliExpress shipping is slow) | Clean solder joints; can measure voltage and current safely |
+| 1. Display adapter | 1-6 | Claude designs the adapter in KiCad; you review it and order assembled boards from JLCPCB; test it with the panel | Panel shows a color test pattern driven by the Feather |
+| 2. Breadboard electronics | 2-8 | Feather + GPS + sensors + battery on a breadboard. Firmware: speed, time, heart rate over BLE, record a ride to flash, sync to phone | Live data on the screen; under 15 mA on the power profiler |
+| 3. Seal test | 4-10 | Gasket test box: fit print on EPIC FDM, seal iterations on EPIC Formlabs resin, then 1-2 in SLS PA12 | SLS box passes 1 m / 30 min with a dry paper towel inside, 3 times |
+| 4. Ride prototype | 8-14 | Soldered build in an EPIC-printed case (not sealed). Breadcrumb navigation. Ride it | 5 rides with no crash or reset; full battery rundown gives 25 h or more |
+| 5. Enclosure v1 | 12-20 | Shell shaped around the measured real parts, with a printed internal tray that holds the boards | Everything fits; passes the IPX7 test |
+| 6. Final enclosure + validation | 20-30 | Fix what v1 showed. Full test list below, plus 500+ km of real riding | All tests pass on 2 units |
+| 7. Build units | 28-32 | Build 3-5 units, conformal coat, document assembly | Units in riders' hands |
 
-**Total: about 10-11 months part-time.** EPIC removes the wait for a printer of your own and makes enclosure turns faster. But personal projects get the lowest priority there, so expect slower queues near the end of semesters.
+**Total: about 7-8 months part-time.** EPIC gives personal projects the lowest priority, so expect slower print queues near the end of semesters.
 
 ## Using BU EPIC
 
@@ -61,77 +90,69 @@ EPIC (from its public pages, checked Dec 2026) has Bambu Lab FDM printers (the H
 
 | Job | Where | Why |
 |---|---|---|
-| Enclosure fit prints | EPIC FDM (ASA or PA on the H2D, PETG on the others) | Free or cheap, fast turns |
+| Enclosure fit prints, ride prototype case, internal trays | EPIC FDM (ASA or PA on the H2D, PETG on the others) | Free or cheap, fast turns |
 | Gasket/button/lens seal iterations | EPIC Formlabs (Tough 2000 or Rigid resin) | Resin parts are not porous and hold accurate bores and sealing faces, so they can pass a real water test. Not for final parts: resin goes brittle in sunlight |
 | Final shells | SLS PA12 at UpsideParts | EPIC lists no SLS/MJF printer |
 | Prototype lenses | EPIC laser, cast acrylic | Allowed material. Fine for test boxes |
 | Final lenses | Ordered polycarbonate (SendCutSend/Ponoko) | **Polycarbonate is banned on EPIC lasers.** Acrylic cracks on impact, so it is not for real units |
 | Mount tab, metal brackets (optional) | EPIC waterjet / CNC in aluminum | Stronger than plastic |
 | All electronics, soldering, battery work | Home bench | **EPIC forbids LiPo batteries.** It lists no electronics bench either |
-| Future higher volume | EPIC injection molding | Only worth it past ~50 units |
 
 Before relying on it, confirm with EPIC staff:
 1. Who pays for filament and resin (the pages don't say). You may supply your own resin.
 2. That carrying your own parts home is fine. The rules ban "shipping parts off campus" and "production of multiple items for sale". Building a few units for friends is not for sale, but ask.
 3. Whether gasket silicone and VHB tape can be laser cut there.
-4. Whether another BU space (e.g. BUild Lab or an ECE lab) has an electronics bench with hot air rework and an oscilloscope.
+4. Whether another BU space (e.g. BUild Lab or an ECE lab) has soldering stations you could use instead of buying your own.
 
-## Tools to buy (home electronics bench)
+## Tools to buy (home bench only)
 
-EPIC covers 3D printing, laser cutting and calipers/metrology, so those are gone from the list. Everything here is for electronics and battery work, which has to happen at home.
+EPIC covers printing, laser cutting and metrology. Because the build uses ready-made boards and JLCPCB places the tiny parts on the adapter, there is no fine surface-mount soldering. So the hot air station, microscope, bench power supply (the PPK2 doubles as an adjustable supply) and debugger (the Feather programs over USB) are no longer needed.
 
 | Item | Example | Cost |
 |---|---|---|
-| Soldering iron + stand + tips | Pinecil v2 kit, or Hakko FX-888D | $40-110 |
-| Hot air rework station | 858D-class | $60-100 |
-| Multimeter | Auto-ranging, true RMS | $40-60 |
-| Bench power supply | 30 V / 5 A adjustable with current limit | $60-100 |
-| Power profiler | Nordic PPK2 (key for battery life) | $100 |
-| SWD debugger | SEGGER J-Link EDU Mini (non-commercial use) | $60 |
-| Logic analyzer | 8-channel USB clone | $15 |
-| USB microscope / magnifier | for inspecting SMD joints | $40 |
-| Hand tools + consumables | Tweezers, flux, solder, wick, IPA, strippers, flush cutters, silicone wire, heat shrink, breadboards, jumpers, ESD mat | $100-150 |
-| Digital calipers | Handy at home for checking parts | $25 |
-| Heat-set insert tips | for the soldering iron | $20 |
+| Soldering iron + stand + tips (also presses heat-set inserts) | Pinecil v2 kit | $40-60 |
+| Heat-set insert tips | for the iron | $20 |
+| Multimeter | Auto-ranging | $40-60 |
+| Power profiler + adjustable supply | Nordic PPK2 (key for battery life) | $100 |
+| Logic analyzer | 8-channel USB clone, for display debugging | $15 |
+| Hand tools + consumables | Solder, flux, wick, strippers, flush cutters, tweezers, silicone wire, heat shrink, breadboard, jumpers, helping hands | $70-100 |
+| Digital calipers | for measuring parts to design the enclosure around | $25 |
 | LiPo safety | Fire-safe charging bag + small ABC extinguisher | $40 |
-| Water test rig | 1.2 m capped PVC tube or a deep bucket + weights; optional vacuum chamber + pump for fast leak checks | $30-90 |
-| **Tools total** | | **~$630-910** (was $1,300-1,700 before EPIC) |
+| Water test rig | 1.2 m capped PVC tube or a deep bucket + weights | $30-60 |
+| **Tools total** | | **~$380-480** |
 
-## Materials and parts
+## Cost summary
 
-**Phase 1-2 dev parts (2 sets): ~$350-450**
-Feather nRF52840 Express x2 ($50), SparkFun MAX-M10S breakout x2 + patch antennas ($120), Adafruit Sharp 2.7" display breakout x2 ($90), BMP390 x2 ($22), MAX17048 x2 ($14), SPI flash breakout ($10), 1000 mAh LiPos x3 ($35), buttons/protoboard/wire ($30). Add a BLE heart rate strap and speed/cadence sensor (~$90) if not already owned.
-
-**PCB, two spins: ~$700-1,000**
-5 assembled boards per spin incl. parts, setup fees and shipping (~$250-400 per spin), plus modules, displays, antennas, batteries and pogo connectors for ~6 units.
-
-**Enclosure: ~$550-850**
-EPIC filament/resin (budget $50 in case you pay for material), SLS test boxes + 2-3 enclosure revisions + final shells (~$50-120 per two-piece set; get real quotes at quote.upsideparts.com), silicone O-ring cord kit ($20), acrylic for test lenses ($15), polycarbonate final lenses ordered cut ($40), 3M VHB 5925 ($20), adhesive ePTFE vents ($30), brass inserts + stainless screws ($20), interior sealing coating ($30), mount tabs ($20), conformal coating MG Chemicals 422B ($25).
-
-**Testing and misc: ~$100.** Contingency 20%.
-
-### Cost summary
-
-| Bucket | Cost |
+| One-time development | Cost |
 |---|---|
-| Tools | $630-910 |
-| Dev parts | $350-450 |
-| PCB spins | $700-1,000 |
-| Enclosure | $550-850 |
-| Testing/misc | $100 |
-| Contingency (20%) | $470-660 |
-| **Total project** | **~$2,800-3,970** (was $3,650-4,950 before EPIC) |
-| **Per finished unit after development** | **~$150-220** (module $12, GPS $18, antenna $8, display $35, other chips $15, board $15, battery $10, SLS shell $60, seals/lens/vent/screws $15, pogo + cable $14, mount $3) |
+| Tools | $380-480 |
+| Prototype electronics set (Feather, GPS, 2 display panels in case one is bad, sensors, battery, breadboard) | $230-280 |
+| Display adapter boards, 2 runs of 5 assembled boards | $120-200 |
+| Enclosure development (EPIC material, 2 SLS test boxes, 2 SLS enclosure revisions, test lenses and seal supplies) | $350-500 |
+| Testing and misc | $100 |
+| Contingency (20%) | $240-310 |
+| **Development total** | **~$1,420-1,870** |
+| **Per finished unit** | **~$260-340** |
+| **Project total with 3 units** | **~$2,200-2,900** |
+| **Project total with 5 units** | **~$2,720-3,570** |
+| Add if not already owned: BLE heart rate strap + speed/cadence sensor | ~$90 |
+
+All prices are estimates from Dec 2026 listings. The display panel price is the least certain.
 
 ## Reliability and durability details
 
-- **Wet charging pins:** pins exposed to water with voltage on them corrode fast. Pins are charge-input only, behind a diode, so battery voltage never sits on them. TVS diodes on every pin for static.
-- **Cold:** charger blocks charging below 0 C (thermistor). Size battery for -30% capacity in cold.
-- **Heat:** black case in sun can pass 60 C. PA12 handles it; charger stops above 45 C.
-- **Vibration:** no loose connectors. Battery soldered or locking connector, held with foam pad and VHB. Heavy parts glued.
-- **Second line of defense:** conformal coat the board, so a small leak does not kill it.
+- **Vibration:** every connection soldered, no plug-in cables. Silicone or hot glue strain relief on every joint. Boards screwed to a printed internal tray; battery held with a foam pad and VHB.
+- **Wet charging pins:** pins exposed to water with voltage on them corrode fast. The pogo pins carry charge power only, and the Feather's input diode keeps battery voltage off them when unplugged. A TVS diode across them handles static.
+- **Cold:** the Feather's charger has no temperature sensor, so charge indoors and never below 0 C. Firmware warns using the barometer's temperature reading. Battery is sized for -30% capacity in cold.
+- **Heat:** a black case in sun can pass 60 C. PA12 handles it.
+- **Second line of defense:** conformal coat all boards (except the display face and connectors), so a small leak does not kill the unit.
 - **GPS antenna:** facing up at the top of the case, away from the battery and screws.
-- **Drop/impact:** recessed lens edge, rounded corners, 2.5 mm walls.
+- **Drop/impact:** recessed lens edge, rounded corners, thick walls.
+
+## Risks
+
+- **Display panel sourcing:** AliExpress price, genuineness and backlight cable variants. Mitigation: buy 2 early and test before designing the final enclosure around them. Fallback: the Newhaven bright TFT with a 2x 18650 battery.
+- **Display adapter:** the one custom part. Mitigation: it is small and simple, JLCPCB assembles it, Claude designs it and you review it.
 
 ## Validation tests (pass on 2 units)
 
@@ -146,22 +167,22 @@ EPIC filament/resin (budget $50 in case you pay for material), SLS test boxes + 
 
 ## Regulatory note
 
-Pre-certified radio modules plus building fewer than 5 units for personal use (not for sale) falls under FCC hobby rules (Part 15.23) in the US. If this ever becomes a product, FCC/CE testing and injection molding would be a separate plan.
+The Feather's radio is a pre-certified module. Building fewer than 5 units for personal use (not for sale) falls under FCC hobby rules (Part 15.23) in the US. If this ever becomes a product, FCC/CE testing and injection molding would be a separate plan.
 
 ## Where Claude helps
 
-Firmware (all of it, in this repo), CadQuery enclosure scripts with STEP/STL exports, schematic and layout review checklists, BOM building, power budget math, test procedures and troubleshooting during bring-up. You do the purchasing, soldering, printing, assembly and testing.
+Firmware (all of it, in this repo), the display adapter board design, CadQuery enclosure scripts with STEP/STL exports, wiring diagrams, BOM building, power budget math, test procedures and troubleshooting. You do the purchasing, soldering, printing, assembly and testing.
 
 ## Repo layout
 
 - `docs/hardware-plan.md`: this plan, kept as a living document
 - `hardware/enclosure/`: CadQuery scripts + exported STEP/STL (first: `gasket_test_box.py`)
-- `hardware/pcb/`: KiCad project (Phase 4)
+- `hardware/display-adapter/`: KiCad project for the display adapter (Phase 1)
 - `hardware/bom/`: parts lists with links and prices
-- `firmware/`: PlatformIO project (Phase 1)
+- `firmware/`: PlatformIO project (Phase 2)
 
 ## Status
 
 - [x] Plan written
 - [x] Gasket test box CAD (`hardware/enclosure/`), ready to print
-- [ ] Phase 0: tools and skills
+- [ ] Phase 0: tools and skills, order display panels

@@ -71,6 +71,6 @@ If it fails, look for the wet spot on the towel. It usually points straight at t
 - Button O-ring squeeze: 20% radial.
 - Screws are outside the gasket line, so their holes never connect to the inside.
 - Lens pocket depth 1.7 mm = 1.0 mm lens + 0.64 mm VHB, so the lens sits just below the surface and is protected from scratches.
-- Window 60 x 37 mm suits the Sharp LS027B7DH01 2.7" display (active area 58.8 x 35.3 mm).
+- Window 60 x 37 mm is sized for a 2.7" 400x240 panel (about 58.8 x 35.3 mm active area), which fits the planned JDI LPM027M128C color display. Confirm the active area against the panel's datasheet when it arrives and adjust `WINDOW_L` / `WINDOW_W` if needed.
 
 Not in this test box yet: the charging pogo connector. It gets added once the exact connector is chosen.

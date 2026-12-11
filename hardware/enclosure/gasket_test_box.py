@@ -56,7 +56,8 @@ SCREW_CLEAR_D = 2.9     # through hole in lid
 SCREW_HEAD_D = 5.0      # counterbore for M2.5 socket head (4.5 mm head)
 SCREW_HEAD_DEPTH = 2.6
 
-# Lens (Sharp LS027B7DH01 2.7" memory LCD: active area 58.8 x 35.3)
+# Lens. Window sized for a 2.7" 400x240 panel (about 58.8 x 35.3 active),
+# planned: JDI LPM027M128C color MIP. Confirm against its datasheet.
 WINDOW_L = 60.0         # see-through opening
 WINDOW_W = 37.0
 LENS_L = 66.0           # lens pocket (lens cut ~0.3 mm smaller)
