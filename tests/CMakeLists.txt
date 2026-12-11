@@ -14,7 +14,8 @@ add_executable(hog_tests
   test_input.cpp
   test_layout.cpp
   test_pages_file.cpp
-  test_storage.cpp)
+  test_storage.cpp
+  test_lap.cpp)
 target_link_libraries(hog_tests PRIVATE hog_core hog_layout hog_host doctest::doctest)
 # Project code builds without exceptions (as on ESP-IDF); REQUIRE then aborts the run on failure.
 target_compile_definitions(hog_tests PRIVATE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS)

@@ -128,7 +128,7 @@ TEST_CASE("field keys are unique and round-trip") {
     CHECK_FALSE(std::string(field_name(id)).empty());
     CHECK_FALSE(std::string(field_group(id)).empty());
   }
-  CHECK(keys.size() == 27);
+  CHECK(keys.size() == 34);
   CHECK(field_key(FieldId::kSpeed) == "speed");
   CHECK(field_key(FieldId::kPower3s) == "power_3s");
   CHECK(field_key(FieldId::kHeartRate) == "heart_rate");

@@ -1,10 +1,12 @@
 #pragma once
 
 #include <optional>
+#include <vector>
 
 #include "core/ride/distance.hpp"
 #include "core/ride/elevation.hpp"
 #include "core/ride/inputs.hpp"
+#include "core/ride/lap.hpp"
 #include "core/ride/profile.hpp"
 #include "core/ride/ride_timer.hpp"
 #include "core/ride/snapshot.hpp"
@@ -30,11 +32,19 @@ class RideEngine {
   void pause(Millis now);
   void resume(Millis now);
   void stop(Millis now);
+  // Closes the current lap and starts the next. Ignored unless a ride is in progress.
+  void lap(Millis now);
+  // Back to a fresh idle ride. Keeps the profile and the latest sensor readings.
+  void reset();
 
   void tick(Millis now);
 
   const RideSnapshot& snapshot() const { return snap_; }
   const UserProfile& profile() const { return profile_; }
+  // Closed laps, oldest first. stop() closes the last one.
+  const std::vector<LapSummary>& laps() const { return laps_; }
+  // Latest valid GNSS fix, for the recorder.
+  const std::optional<GnssFix>& last_fix() const { return last_fix_; }
 
  private:
   template <typename T>
@@ -42,6 +52,7 @@ class RideEngine {
     return s && now - s->t <= kStaleMs;
   }
   void rebuild(Millis now);
+  void close_lap(Millis now, bool session_end);
 
   UserProfile profile_;
   RideTimer timer_;
@@ -59,6 +70,9 @@ class RideEngine {
   std::optional<SpeedSample> last_speed_;
   std::optional<CadenceSample> last_cadence_;
   std::optional<int> battery_pct_;
+
+  LapAccumulator lap_;
+  std::vector<LapSummary> laps_;
 
   RideSnapshot snap_;
 };

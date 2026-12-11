@@ -33,6 +33,8 @@ void RideEngine::on_speed(const SpeedSample& s) {
 
 void RideEngine::start(Millis now) {
   timer_.start(now);
+  lap_.begin(timer_.elapsed_ms(now), timer_.moving_ms(now), distance_.distance_m(),
+             elevation_.ascent_m(), elevation_.descent_m());
   rebuild(now);
 }
 void RideEngine::pause(Millis now) {
@@ -44,8 +46,40 @@ void RideEngine::resume(Millis now) {
   rebuild(now);
 }
 void RideEngine::stop(Millis now) {
+  const bool in_ride = timer_.state() != RideTimer::State::kIdle &&
+                       timer_.state() != RideTimer::State::kStopped;
   timer_.stop(now);
+  if (in_ride) close_lap(now, true);
   rebuild(now);
+}
+
+void RideEngine::lap(Millis now) {
+  const auto st = timer_.state();
+  if (st == RideTimer::State::kIdle || st == RideTimer::State::kStopped) return;
+  close_lap(now, false);
+  lap_.begin(timer_.elapsed_ms(now), timer_.moving_ms(now), distance_.distance_m(),
+             elevation_.ascent_m(), elevation_.descent_m());
+  rebuild(now);
+}
+
+void RideEngine::close_lap(Millis now, bool session_end) {
+  laps_.push_back(lap_.close(static_cast<int>(laps_.size()), timer_.elapsed_ms(now),
+                             timer_.moving_ms(now), distance_.distance_m(), elevation_.ascent_m(),
+                             elevation_.descent_m(), session_end));
+}
+
+void RideEngine::reset() {
+  RideEngine fresh_engine{profile_};
+  fresh_engine.last_fix_ = last_fix_;
+  fresh_engine.last_utc_fix_ = last_utc_fix_;
+  fresh_engine.last_baro_ = last_baro_;
+  fresh_engine.last_hr_ = last_hr_;
+  fresh_engine.last_power_ = last_power_;
+  fresh_engine.last_speed_ = last_speed_;
+  fresh_engine.last_cadence_ = last_cadence_;
+  fresh_engine.battery_pct_ = battery_pct_;
+  fresh_engine.snap_ = RideSnapshot{};
+  *this = std::move(fresh_engine);
 }
 
 void RideEngine::tick(Millis now) {
@@ -67,6 +101,7 @@ void RideEngine::tick(Millis now) {
   hr_.add_second(bpm, rec);
   cadence_.add_second(rpm, rec);
   elevation_.on_distance(distance_.distance_m(), rec);
+  if (rec) lap_.add_second(distance_.speed_mps(now), bpm, rpm, watts);
   rebuild(now);
 }
 
@@ -127,6 +162,20 @@ void RideEngine::rebuild(Millis now) {
     s.utc_s = *last_utc_fix_->utc_s + (since >= 0 ? since / 1000 : 0);
   }
   s.battery_pct = battery_pct_;
+
+  if (s.state != RideTimer::State::kIdle) {
+    const bool open = s.state != RideTimer::State::kStopped;
+    s.lap_number = static_cast<int>(laps_.size()) + (open ? 1 : 0);
+    if (open) {
+      s.lap_ms = lap_.timer_ms(s.moving_ms);
+      s.lap_distance_m = lap_.distance_m(s.distance_m);
+      s.lap_avg_speed_mps = lap_.avg_speed_mps(s.moving_ms, s.distance_m);
+      s.lap_avg_power = lap_.avg_power();
+      s.lap_avg_heart_rate = lap_.avg_hr();
+    }
+    const std::size_t closed = open ? laps_.size() : (laps_.empty() ? 0 : laps_.size() - 1);
+    if (closed > 0) s.last_lap_ms = laps_[closed - 1].timer_ms;
+  }
   snap_ = s;
 }
 

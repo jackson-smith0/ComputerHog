@@ -40,6 +40,8 @@ void App::handle(ButtonEvent e, Millis now) {
       screen_.set_theme(theme_);
       break;
     case Action::kLap:
+      engine_.lap(now);
+      break;
     case Action::kMenu:
     case Action::kNone:
       break;

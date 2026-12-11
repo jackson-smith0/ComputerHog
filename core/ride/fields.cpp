@@ -166,6 +166,30 @@ FormattedField format_field(FieldId id, const RideSnapshot& s, Units u, int utc_
     case FieldId::kBattery:
       f = make("BATT", int_or_none(s.battery_pct), "%");
       break;
+    case FieldId::kLapNumber:
+      f = make("LAP", s.lap_number > 0 ? std::to_string(s.lap_number) : std::string(kNone), "");
+      break;
+    case FieldId::kLapTime:
+      f = make("LAP TIME", s.lap_number > 0 ? format_duration(s.lap_ms) : std::string(kNone), "");
+      break;
+    case FieldId::kLapDistance: {
+      const double d = u == Units::kMetric ? s.lap_distance_m / 1000.0 : s.lap_distance_m / kMetersPerMile;
+      f = make("LAP DIST", s.lap_number > 0 ? fmt(d < 100.0 ? "%.2f" : "%.1f", d) : std::string(kNone),
+               u == Units::kMetric ? "km" : "mi");
+      break;
+    }
+    case FieldId::kLapAvgSpeed:
+      f = make("LAP SPD", speed_value(s.lap_avg_speed_mps, u), speed_unit(u));
+      break;
+    case FieldId::kLapAvgPower:
+      power("LAP PWR", s.lap_avg_power);
+      break;
+    case FieldId::kLapAvgHeartRate:
+      f = make("LAP HR", int_or_none(s.lap_avg_heart_rate), "bpm");
+      break;
+    case FieldId::kLastLapTime:
+      f = make("LAST LAP", s.last_lap_ms ? format_duration(*s.last_lap_ms) : std::string(kNone), "");
+      break;
   }
   return f;
 }
@@ -181,7 +205,18 @@ int max_value_chars(FieldId id) {
     case FieldId::kMovingTime:
     case FieldId::kElapsedTime:
     case FieldId::kTimeOfDay:
+    case FieldId::kLapTime:
+    case FieldId::kLastLapTime:
       return 6;
+    case FieldId::kLapNumber:
+      return 3;
+    case FieldId::kLapDistance:
+      return 5;
+    case FieldId::kLapAvgSpeed:
+    case FieldId::kLapAvgPower:
+      return 4;
+    case FieldId::kLapAvgHeartRate:
+      return 3;
     case FieldId::kPower3s:
     case FieldId::kPower10s:
     case FieldId::kPower:
@@ -228,6 +263,7 @@ constexpr std::string_view kHrG = "Heart rate";
 constexpr std::string_view kPowerG = "Power";
 constexpr std::string_view kCadG = "Cadence";
 constexpr std::string_view kDevG = "Device";
+constexpr std::string_view kLapG = "Laps";
 
 constexpr FieldInfo kFields[] = {
     {FieldId::kSpeed, "speed", "Speed", kSpeedG},
@@ -257,6 +293,13 @@ constexpr FieldInfo kFields[] = {
     {FieldId::kAvgCadence, "avg_cadence", "Average cadence", kCadG},
     {FieldId::kTemperature, "temperature", "Temperature", kDevG},
     {FieldId::kBattery, "battery", "Battery", kDevG},
+    {FieldId::kLapNumber, "lap_number", "Lap number", kLapG},
+    {FieldId::kLapTime, "lap_time", "Lap time", kLapG},
+    {FieldId::kLapDistance, "lap_distance", "Lap distance", kLapG},
+    {FieldId::kLapAvgSpeed, "lap_avg_speed", "Lap average speed", kLapG},
+    {FieldId::kLapAvgPower, "lap_avg_power", "Lap average power", kLapG},
+    {FieldId::kLapAvgHeartRate, "lap_avg_heart_rate", "Lap average heart rate", kLapG},
+    {FieldId::kLastLapTime, "last_lap_time", "Last lap time", kLapG},
 };
 static_assert(sizeof kFields / sizeof kFields[0] == kFieldCount, "every FieldId needs an entry");
 

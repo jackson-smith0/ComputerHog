@@ -13,10 +13,11 @@ enum class FieldId {
   kSpeed, kAvgSpeed, kMaxSpeed, kDistance, kMovingTime, kElapsedTime, kTimeOfDay,
   kAltitude, kAscent, kDescent, kGrade, kHeartRate, kAvgHeartRate, kMaxHeartRate,
   kPower3s, kPower10s, kPower, kAvgPower, kMaxPower, kNormalizedPower, kIntensityFactor,
-  kTss, kKilojoules, kCadence, kAvgCadence, kTemperature, kBattery
+  kTss, kKilojoules, kCadence, kAvgCadence, kTemperature, kBattery,
+  kLapNumber, kLapTime, kLapDistance, kLapAvgSpeed, kLapAvgPower, kLapAvgHeartRate, kLastLapTime
 };
 
-inline constexpr int kFieldCount = static_cast<int>(FieldId::kBattery) + 1;
+inline constexpr int kFieldCount = static_cast<int>(FieldId::kLastLapTime) + 1;
 
 // Stable key used in pages.json. Never change a key once shipped.
 std::string_view field_key(FieldId id);

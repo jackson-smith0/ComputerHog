@@ -5,6 +5,7 @@ add_library(hog_core STATIC
   ride/stats.cpp
   ride/elevation.cpp
   sensors/ble_parsers.cpp
+  ride/lap.cpp
   ride/ride_engine.cpp
   ride/fields.cpp
   io/gpx.cpp

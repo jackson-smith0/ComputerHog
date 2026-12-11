@@ -128,3 +128,16 @@ TEST_CASE("the state chip sits in the status bar and replaces the page dots") {
   CHECK(lv_obj_is_hidden(chip));
   CHECK_FALSE(lv_obj_is_hidden(dots));
 }
+
+TEST_CASE("the Lap button closes a lap during a ride only") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.handle({hog::Key::kLap, hog::Press::kShort}, 0);  // idle: page change, no lap
+  CHECK(engine.laps().empty());
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
+  engine.tick(1000);
+  app.handle({hog::Key::kLap, hog::Press::kShort}, 1000);
+  CHECK(engine.laps().size() == 1);
+  CHECK(engine.snapshot().lap_number == 2);
+}

@@ -51,6 +51,15 @@ struct RideSnapshot {
   bool speed_connected = false;
   bool cadence_connected = false;
   std::optional<int> battery_pct;
+
+  // Current lap (0 before the ride starts). Lap time is timer time, like the ride's moving time.
+  int lap_number = 0;
+  Millis lap_ms = 0;
+  double lap_distance_m = 0;
+  std::optional<float> lap_avg_speed_mps;
+  std::optional<int> lap_avg_power;
+  std::optional<int> lap_avg_heart_rate;
+  std::optional<Millis> last_lap_ms;
 };
 
 }  // namespace hog
