@@ -19,3 +19,11 @@ target_compile_definitions(hog_tests PRIVATE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WI
 target_compile_definitions(hog_tests PRIVATE HOG_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 hog_set_warnings(hog_tests)
 add_test(NAME hog_tests COMMAND hog_tests)
+
+if(HOG_BUILD_SIM)
+  add_executable(hog_ui_smoke test_ui_smoke.cpp)
+  target_link_libraries(hog_ui_smoke PRIVATE hog_ui doctest::doctest)
+  target_compile_definitions(hog_ui_smoke PRIVATE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS)
+  hog_set_warnings(hog_ui_smoke)
+  add_test(NAME hog_ui_smoke COMMAND hog_ui_smoke)
+endif()

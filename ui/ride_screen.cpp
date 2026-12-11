@@ -1,0 +1,168 @@
+#include "ui/ride_screen.hpp"
+
+#include <utility>
+
+#include "ui/fonts/fonts.hpp"
+
+namespace hog {
+namespace {
+
+constexpr int kScreenW = 240;
+constexpr int kScreenH = 320;
+constexpr int kGap = 2;
+constexpr int kDot = 6;
+
+lv_obj_t* plain_box(lv_obj_t* parent) {
+  lv_obj_t* o = lv_obj_create(parent);
+  lv_obj_remove_style_all(o);
+  lv_obj_set_scrollable(o, false);
+  return o;
+}
+
+}  // namespace
+
+RideScreen::RideScreen(std::vector<PageLayout> pages, Units units, int utc_offset_min)
+    : layouts_(std::move(pages)), units_(units), utc_offset_min_(utc_offset_min) {
+  root_ = lv_obj_create(nullptr);
+  lv_obj_remove_style_all(root_);
+  lv_obj_set_scrollable(root_, false);
+  lv_obj_set_size(root_, kScreenW, kScreenH);
+  lv_obj_set_style_bg_opa(root_, LV_OPA_COVER, 0);
+
+  status_ = std::make_unique<StatusBar>(root_);
+
+  const int page_h = kScreenH - kStatusBarH;
+  for (const PageLayout& layout : layouts_) {
+    Page page;
+    page.container = plain_box(root_);
+    lv_obj_set_pos(page.container, 0, kStatusBarH);
+    lv_obj_set_size(page.container, kScreenW, page_h);
+    lv_obj_set_style_bg_opa(page.container, LV_OPA_COVER, 0);  // shows through the gaps
+    lv_obj_set_clickable(page.container, true);
+    lv_obj_add_event_cb(page.container, on_gesture, LV_EVENT_GESTURE, this);
+    for (const CellRect& rect : compute_cells(layout, kScreenW, page_h, kGap)) {
+      page.fields.push_back(std::make_unique<FieldView>(page.container, rect));
+      page.ids.push_back(rect.field);
+    }
+    pages_.push_back(std::move(page));
+  }
+
+  dots_ = plain_box(root_);
+  lv_obj_set_size(dots_, LV_SIZE_CONTENT, kDot);
+  lv_obj_set_flex_flow(dots_, LV_FLEX_FLOW_ROW);
+  lv_obj_set_style_pad_column(dots_, 4, 0);
+  lv_obj_align(dots_, LV_ALIGN_BOTTOM_MID, 0, -6);
+  for (std::size_t i = 0; i < pages_.size(); ++i) {
+    lv_obj_t* d = plain_box(dots_);
+    lv_obj_set_size(d, kDot, kDot);
+    lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+    dot_objs_.push_back(d);
+  }
+
+  chip_ = lv_label_create(root_);
+  lv_obj_set_style_text_font(chip_, &hog_text_14, 0);
+  lv_obj_set_style_text_letter_space(chip_, 1, 0);
+  lv_obj_set_style_bg_opa(chip_, LV_OPA_COVER, 0);
+  lv_obj_set_style_radius(chip_, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_pad_hor(chip_, 12, 0);
+  lv_obj_set_style_pad_ver(chip_, 4, 0);
+  lv_obj_align(chip_, LV_ALIGN_BOTTOM_MID, 0, -20);
+  lv_label_set_text(chip_, "");
+
+  show_page(0);
+  set_theme(mode_);
+}
+
+RideScreen::~RideScreen() {
+  if (root_ != nullptr) lv_obj_delete(root_);
+}
+
+void RideScreen::on_gesture(lv_event_t* e) {
+  auto* self = static_cast<RideScreen*>(lv_event_get_user_data(e));
+  const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
+  if (dir == LV_DIR_LEFT) self->next_page();
+  if (dir == LV_DIR_RIGHT) self->prev_page();
+}
+
+void RideScreen::show_page(int index) {
+  page_ = index;
+  for (std::size_t i = 0; i < pages_.size(); ++i) {
+    if (static_cast<int>(i) == page_) {
+      lv_obj_set_hidden(pages_[i].container, false);
+    } else {
+      lv_obj_set_hidden(pages_[i].container, true);
+    }
+  }
+  apply_theme_to_frame();
+  update(last_);
+}
+
+void RideScreen::next_page() {
+  if (pages_.empty()) return;
+  show_page((page_ + 1) % static_cast<int>(pages_.size()));
+}
+
+void RideScreen::prev_page() {
+  if (pages_.empty()) return;
+  const int n = static_cast<int>(pages_.size());
+  show_page((page_ + n - 1) % n);
+}
+
+void RideScreen::set_theme(ThemeMode m) {
+  mode_ = m;
+  apply_theme_to_frame();
+  chip_state_.reset();
+  update(last_);
+}
+
+void RideScreen::apply_theme_to_frame() {
+  const Palette& p = palette(mode_);
+  lv_obj_set_style_bg_color(root_, p.bg, 0);
+  for (const Page& page : pages_) lv_obj_set_style_bg_color(page.container, p.divider, 0);
+  for (std::size_t i = 0; i < dot_objs_.size(); ++i) {
+    const bool active = static_cast<int>(i) == page_;
+    lv_obj_set_style_bg_color(dot_objs_[i], active ? p.text : p.text_muted, 0);
+    lv_obj_set_style_bg_opa(dot_objs_[i], active ? LV_OPA_COVER : LV_OPA_50, 0);
+  }
+}
+
+void RideScreen::apply_chip(RideTimer::State state) {
+  if (chip_state_ == state) return;
+  chip_state_ = state;
+  const Palette& p = palette(mode_);
+  using S = RideTimer::State;
+  const char* text = "";
+  lv_color_t bg = p.accent;
+  lv_color_t fg = lv_color_hex(0xFFFFFF);
+  switch (state) {
+    case S::kIdle: text = "PRESS START"; break;
+    case S::kPaused: text = "PAUSED"; bg = p.paused; fg = lv_color_hex(0x0B0D10); break;
+    case S::kAutoPaused: text = "AUTO PAUSE"; bg = p.paused; fg = lv_color_hex(0x0B0D10); break;
+    case S::kStopped: text = "SAVED"; bg = p.text_muted; break;
+    case S::kRunning: break;
+  }
+  if (state == S::kRunning) {
+    lv_obj_set_hidden(chip_, true);
+    return;
+  }
+  lv_label_set_text(chip_, text);
+  lv_obj_set_style_bg_color(chip_, bg, 0);
+  lv_obj_set_style_text_color(chip_, fg, 0);
+  lv_obj_set_hidden(chip_, false);
+}
+
+void RideScreen::update(const RideSnapshot& s) {
+  last_ = s;
+  const Palette& p = palette(mode_);
+  status_->set(s, utc_offset_min_, p);
+  if (!pages_.empty()) {
+    Page& page = pages_[page_];
+    for (std::size_t i = 0; i < page.fields.size(); ++i) {
+      page.fields[i]->set(format_field(page.ids[i], s, units_, utc_offset_min_), p);
+    }
+  }
+  apply_chip(s.state);
+}
+
+}  // namespace hog
