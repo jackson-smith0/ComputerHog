@@ -82,15 +82,32 @@
     });
   }
 
+  // One handler for every device, so picking the same device again does not add another.
+  function onDisconnected(event) {
+    // A late event from a device left behind by Reconnect, or one already connected again.
+    if (event.target !== state.device || event.target.gatt.connected) return;
+    state.control = state.data = null;
+    setStatus('device-status', 'Disconnected', 'bad');
+    refreshButtons();
+  }
+
+  // Reconnect: stop listening to the old connection and close it before making a new one, so
+  // notifications are not handled twice.
+  function dropConnection() {
+    if (state.control) state.control.removeEventListener('characteristicvaluechanged', onNotification);
+    const old = state.device;
+    Object.assign(state, { device: null, control: null, data: null });
+    waiters = [];
+    unclaimedError = null;
+    if (old && old.gatt.connected) old.gatt.disconnect();
+  }
+
   async function connect() {
     setStatus('device-status', 'Looking for the device...', 'muted');
     try {
       const device = await navigator.bluetooth.requestDevice({ filters: [{ services: [P.SERVICE] }] });
-      device.addEventListener('gattserverdisconnected', () => {
-        state.control = state.data = null;
-        setStatus('device-status', 'Disconnected', 'bad');
-        refreshButtons();
-      });
+      dropConnection();
+      device.addEventListener('gattserverdisconnected', onDisconnected);
       const server = await device.gatt.connect();
       const service = await server.getPrimaryService(P.SERVICE);
       const control = await service.getCharacteristic(P.CONTROL);
@@ -112,10 +129,13 @@
     refreshButtons();
     $('result').hidden = true;
     setProgress(0);
+    // Waits left by an earlier send that failed part way must not take this send's answers.
+    waiters = [];
     unclaimedError = null;
     try {
       if (bytes.length > P.MAX_FILE_BYTES) throw { explain: P.ERRORS[1] };
       const ready = waitFor((m) => m.type === 'ready');
+      ready.catch(() => {});  // handled when awaited below; the start write may throw first
       await state.control.writeValueWithResponse(P.startFrame({
         size: bytes.length, crc: P.crc32(bytes), format: state.route.format, name: state.route.name,
       }));
@@ -134,11 +154,13 @@
         setProgress((crosses ? acked : sent) / bytes.length * 0.98);
       }
       const done = waitFor((m) => m.type === 'done', 20000);
+      done.catch(() => {});  // likewise, if the end write throws
       await state.control.writeValueWithResponse(P.endFrame());
       const result = await done;
       setProgress(1);
       showResult('Saved as ' + result.name + '. The device asks whether to navigate it now.', false);
     } catch (e) {
+      waiters = [];
       setProgress(0);
       showResult((e && e.explain) || 'Sending failed. Reconnect and try again.', true);
       if (state.control && !(e && e.type === 'error')) {
