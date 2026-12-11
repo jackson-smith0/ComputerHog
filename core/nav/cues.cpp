@@ -1,6 +1,7 @@
 #include "core/nav/cues.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <cmath>
 
 #include "core/nav/polyline.hpp"
@@ -92,15 +93,38 @@ std::vector<Cue> compute_cues(const std::vector<CoursePoint>& pts) {
     // the rider turns. In a long chain, a run is a turn only if the road keeps a new direction,
     // measured over kMergeSpanM either side, and turns more than slightly: a zigzag that weaves
     // about a straight line cues nothing.
+    // Two neighbouring runs can both see one real turn in their 80 m windows: of neighbours
+    // turning the same way, only the one at the sharpest bend is kept. In a long chain the cue
+    // goes at the run's sharpest bend that way.
+    std::optional<double> last_peak;  // the previous run's cue in this chain, if it had one
     for (std::size_t i = chain; i <= chain_end;) {
       std::size_t j = i;
       while (j < chain_end && cands[j + 1].dist - cands[i].dist <= kMergeSpanM) ++j;
       const double deg = long_chain ? turn_deg(line, cands[i].dist, cands[j].dist, kMergeSpanM)
                                     : (j == i ? cands[i].deg : turn_deg(line, cands[i].dist, cands[j].dist));
-      if (std::abs(deg) >= (long_chain ? kSlightDeg : kTurnDeg)) {
-        double at = cands[i].dist;
-        if (j > i) at = (cands[i].dist + cands[j].dist) / 2;
-        if (at < length - 1.0) out.push_back({at, classify(deg), {}});
+      double at = cands[i].dist;
+      if (j > i) at = (cands[i].dist + cands[j].dist) / 2;
+      double peak = deg;
+      if (long_chain) {
+        std::size_t k_best = i;
+        for (std::size_t k = i; k <= j; ++k) {
+          if ((cands[k].deg > 0) == (deg > 0) && std::abs(cands[k].deg) > std::abs(cands[k_best].deg)) k_best = k;
+        }
+        at = cands[k_best].dist;
+        peak = cands[k_best].deg;
+      }
+      if (std::abs(deg) >= (long_chain ? kSlightDeg : kTurnDeg) && at < length - 1.0) {
+        if (last_peak && (*last_peak > 0) == (deg > 0)) {
+          if (std::abs(peak) > std::abs(*last_peak)) {
+            out.back() = {at, classify(deg), {}};
+            last_peak = peak;
+          }
+        } else {
+          out.push_back({at, classify(deg), {}});
+          last_peak = peak;
+        }
+      } else {
+        last_peak.reset();
       }
       i = j + 1;
     }
