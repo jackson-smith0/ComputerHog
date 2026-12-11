@@ -433,3 +433,37 @@ TEST_CASE("robust: joining a loop 200 m before its start does not finish it") {
   CHECK_FALSE(wrong);
   CHECK(tr.state().finished);
 }
+
+TEST_CASE("robust: XML nested past 64 levels is refused, not followed") {
+  std::string s = "<?xml version=\"1.0\"?><gpx>";
+  for (int i = 0; i < 100000; ++i) s += "<a>";
+  for (int i = 0; i < 100000; ++i) s += "</a>";
+  s += "</gpx>";
+  alloc::reset_peak();
+  const std::size_t base = alloc::live();
+  CHECK_FALSE(parse(s).has_value());
+  CHECK(alloc::peak() - base < 64u * 1024);
+
+  // 60 levels is still read (a GPX extension can nest a few).
+  std::string ok = gpx(straight(3, 10));
+  std::string deep;
+  for (int i = 0; i < 55; ++i) deep += "<x>";
+  for (int i = 0; i < 55; ++i) deep += "</x>";
+  ok.insert(ok.find("<trk>"), "<extensions>" + deep + "</extensions>");
+  CHECK(parse(ok).has_value());
+}
+
+TEST_CASE("robust: a file full of the point tag name does not reserve memory for it") {
+  // 6 MB of "trkpt" in a comment, and a three-point track.
+  std::string s = gpx(straight(3, 10));
+  std::string junk = "<!--";
+  for (int i = 0; i < 1'000'000; ++i) junk += "trkpt ";
+  junk += "-->";
+  s.insert(s.find("<trk>"), junk);
+  alloc::reset_peak();
+  const std::size_t base = alloc::live();
+  const auto c = parse(s);
+  REQUIRE(c.has_value());
+  CHECK(c->pts.size() == 3);
+  CHECK(alloc::peak() - base < 1024u * 1024);
+}

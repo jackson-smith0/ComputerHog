@@ -15,6 +15,8 @@ namespace hog {
 // After a ride: totals in a grid, then a lap table. Power and Lap scroll, Start closes it.
 class SummaryScreen {
  public:
+  // Laps listed at most; the rest are counted in one line.
+  static constexpr std::size_t kMaxLapRows = 40;
   SummaryScreen(const std::string& title, const std::string& subtitle, const RideSnapshot& totals,
                 const std::vector<LapSummary>& laps, Units units, ThemeMode mode);
   ~SummaryScreen();

@@ -49,6 +49,9 @@ class App {
   // still pause and lap (and close it), Power moves the highlight and only a long Start
   // chooses.
   void route_received(const std::string& path);
+  // Routes listed in the picker at most (three LVGL objects each); the one being followed is
+  // always among them.
+  static constexpr std::size_t kMaxPickerRoutes = 40;
   const std::string& active_route_name() const { return active_route_name_; }
   // Names a route given to the engine directly (not from the route list), for the picker.
   void set_active_route_name(std::string name) { active_route_name_ = std::move(name); }

@@ -66,6 +66,7 @@ std::optional<std::string_view> XmlTag::attr(std::string_view name) const {
 
 bool xml_scan(std::string_view doc, XmlHandler& h) {
   std::vector<std::string_view> path;
+  path.reserve(kXmlMaxDepth);
   bool had_root = false;
   std::size_t i = 0;
   const std::size_t n = doc.size();
@@ -122,6 +123,7 @@ bool xml_scan(std::string_view doc, XmlHandler& h) {
       if (k == 0) return false;
       if (path.empty() && had_root) return false;  // a second root element
       had_root = true;
+      if (path.size() >= kXmlMaxDepth) return false;
       path.push_back(local(inside.substr(0, k)));
       h.start(path, XmlTag(inside.substr(k)));
       if (empty) {

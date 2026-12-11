@@ -1,5 +1,6 @@
 #include "ui/app.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <utility>
 
@@ -205,7 +206,17 @@ void App::open_route_picker() {
   if (routes_ == nullptr) return;
   const Units u = engine_.profile().units;
   picker_entries_ = routes_->list();
+  const std::size_t total_routes = picker_entries_.size();
   picker_has_stop_ = engine_.navigator() != nullptr;
+  if (picker_entries_.size() > kMaxPickerRoutes) {
+    const auto active = std::find_if(picker_entries_.begin(), picker_entries_.end(),
+                                     [&](const RouteEntry& e) { return e.path == active_route_path_; });
+    if (picker_has_stop_ && active != picker_entries_.end() &&
+        active - picker_entries_.begin() >= static_cast<std::ptrdiff_t>(kMaxPickerRoutes)) {
+      picker_entries_[kMaxPickerRoutes - 1] = *active;
+    }
+    picker_entries_.resize(kMaxPickerRoutes);
+  }
   std::vector<ChoiceOption> options;
   if (picker_has_stop_) options.push_back({"Stop navigation", active_route_name_});
   // Never start on "Stop navigation": one Start press would end it. Start on the route being
@@ -228,6 +239,8 @@ void App::open_route_picker() {
     subtitle = "Following " + active_route_name_;
   } else if (picker_entries_.empty()) {
     subtitle = "No routes yet. Send one from your phone.";
+  } else if (total_routes > picker_entries_.size()) {
+    subtitle = std::to_string(picker_entries_.size()) + " of " + std::to_string(total_routes) + " routes";
   } else {
     subtitle = std::to_string(picker_entries_.size()) +
                (picker_entries_.size() == 1 ? " route" : " routes");

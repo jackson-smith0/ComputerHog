@@ -79,3 +79,27 @@ TEST_CASE("malformed xml gives empty vector") {
   CHECK(hog::parse_gpx_track("").empty());
   CHECK(hog::parse_gpx_track("<notgpx/>").empty());
 }
+
+TEST_CASE("out-of-range extension numbers are ignored, not cast") {
+  const char* xml = R"(<?xml version="1.0"?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1">
+ <trk><trkseg>
+  <trkpt lat="1.5" lon="2.5"><ele>1e300</ele><time>2026-06-14T07:00:00Z</time>
+   <extensions><hr>1e300</hr><cad>nan</cad><power>-inf</power><atemp>inf</atemp></extensions></trkpt>
+  <trkpt lat="1.6" lon="2.6"><ele>12.5</ele><time>2026-06-14T07:00:01Z</time>
+   <extensions><hr>150.7</hr><cad>90</cad><power>250</power><atemp>21</atemp></extensions></trkpt>
+ </trkseg></trk>
+</gpx>)";
+  auto pts = hog::parse_gpx_track(xml);
+  REQUIRE(pts.size() == 2);
+  CHECK_FALSE(pts[0].ele_m.has_value());
+  CHECK_FALSE(pts[0].hr.has_value());
+  CHECK_FALSE(pts[0].cad.has_value());
+  CHECK_FALSE(pts[0].power.has_value());
+  CHECK_FALSE(pts[0].temp_c.has_value());
+  CHECK(pts[1].ele_m == doctest::Approx(12.5f));
+  CHECK(pts[1].hr == 150);
+  CHECK(pts[1].cad == 90);
+  CHECK(pts[1].power == 250);
+  CHECK(pts[1].temp_c == doctest::Approx(21.f));
+}

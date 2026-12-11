@@ -676,3 +676,57 @@ TEST_CASE("ui: route picker for a route not in the list starts on Close") {
   CHECK(app.mode() == hog::AppMode::kRide);
   CHECK(engine.navigator() != nullptr);  // still navigating
 }
+
+namespace {
+std::size_t count_objects(lv_obj_t* o) {
+  std::size_t n = 1;
+  for (std::uint32_t i = 0; i < lv_obj_get_child_count(o); ++i) n += count_objects(lv_obj_get_child(o, static_cast<std::int32_t>(i)));
+  return n;
+}
+}  // namespace
+
+TEST_CASE("ui: a summary with hundreds of laps lists a bounded number of them") {
+  make_display();
+  std::vector<hog::LapSummary> laps(300);
+  for (std::size_t i = 0; i < laps.size(); ++i) {
+    laps[i].index = static_cast<int>(i);
+    laps[i].timer_ms = 60000;
+    laps[i].distance_m = 500;
+  }
+  hog::RideSnapshot totals;
+  hog::SummaryScreen few("Ride saved", "", totals, std::vector<hog::LapSummary>(laps.begin(), laps.begin() + 40),
+                         hog::Units::kMetric, hog::ThemeMode::kDark);
+  hog::SummaryScreen many("Ride saved", "", totals, laps, hog::Units::kMetric, hog::ThemeMode::kDark);
+  CHECK(count_objects(many.root()) == count_objects(few.root()) + 1);  // and the "more laps" line
+}
+
+TEST_CASE("ui: the route picker lists at most 40 routes, always with the one followed") {
+  make_display();
+  hog::MemStorage st;
+  for (int i = 0; i < 60; ++i) {
+    char name[32];
+    std::snprintf(name, sizeof name, "routes/r%02d.gpx", i);
+    put_route(st, name, "nav_flat_noele.gpx");
+  }
+  put_route(st, "routes/a.gpx", "nav_loop.gpx");  // "Test loop": sorts after every "Flat ..."
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
+  CHECK(app.choice_screen()->option_count() == 40);
+  CHECK(app.choice_screen()->subtitle() == "40 of 61 routes");
+  for (int i = 0; i < 40; ++i) CHECK(app.choice_screen()->option_text(i) != "Test loop");
+  press(app, hog::Key::kLap, hog::Press::kLong);
+  // Follow the last route by name (sent from the phone), then open the picker again: it is
+  // listed, in the last place shown, and highlighted.
+  app.route_received("routes/a.gpx");
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.active_route_name() == "Test loop");
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  const hog::ChoiceScreen* picker = app.choice_screen();
+  CHECK(picker->option_count() == 41);  // "Stop navigation" and 40 routes
+  CHECK(picker->selected() == 40);
+  CHECK(picker->option_text(40) == "Test loop");
+}

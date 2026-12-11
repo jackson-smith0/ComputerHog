@@ -1,5 +1,7 @@
 #include "ui/summary_screen.hpp"
 
+#include <algorithm>
+
 #include <cstdio>
 
 #include "core/ride/fields.hpp"
@@ -109,11 +111,20 @@ SummaryScreen::SummaryScreen(const std::string& title, const std::string& subtit
   cell(content_, &hog_text_12, p.text_muted, dist_unit, 112, y, 56);
   cell(content_, &hog_text_12, p.text_muted, "AVG W", 168, y, 60);
   y += 18;
-  for (const LapSummary& l : laps) {
+  // Four labels a lap: a long interval session must not run the 256 KB LVGL heap out, so only
+  // the first laps are listed. Every lap is in the saved FIT file.
+  const std::size_t shown = std::min(laps.size(), kMaxLapRows);
+  for (std::size_t i = 0; i < shown; ++i) {
+    const LapSummary& l = laps[i];
     lv_obj_set_pos(text(content_, &hog_text_14, p.text, std::to_string(l.index + 1)), kMargin, y);
     cell(content_, &hog_text_14, p.text, format_duration(l.timer_ms), 52, y, 60);
     cell(content_, &hog_text_14, p.text, distance_text(l.distance_m, units), 112, y, 56);
     cell(content_, &hog_text_14, p.text, l.avg_power ? std::to_string(*l.avg_power) : "--", 168, y, 60);
+    y += kLapRowH;
+  }
+  if (laps.size() > shown) {
+    const std::string more = "and " + std::to_string(laps.size() - shown) + " more laps in the ride file";
+    lv_obj_set_pos(text(content_, &hog_text_12, p.text_muted, more), kMargin, y + 2);
     y += kLapRowH;
   }
   // Bottom padding so the last lap can scroll clear of the hint bar.
