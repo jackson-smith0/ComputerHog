@@ -30,12 +30,13 @@ struct Options {
   bool headless = false;
   std::vector<int> at;
   std::string out = "out/screens";
+  int scale = 1;
 };
 
 void usage() {
   std::fprintf(stderr,
                "usage: hog_sim [--replay file.gpx] [--rate x] [--theme light|dark]\n"
-               "               [--headless --at s1,s2,... --out dir]\n"
+               "               [--headless --at s1,s2,... --out dir [--scale n]]\n"
                "keys: 1 = Power, 2 = Lap, 3 = Start (hold for long press), Esc quits\n");
 }
 
@@ -66,6 +67,9 @@ bool parse_args(int argc, char** argv, Options& o) {
         if (item.empty()) return false;
         o.at.push_back(std::atoi(item.c_str()));
       }
+    } else if (a == "--scale" && has_value) {
+      o.scale = std::atoi(argv[++i]);
+      if (o.scale < 1 || o.scale > 8) return false;
     } else if (a == "--out" && has_value) {
       o.out = argv[++i];
     } else {
@@ -126,7 +130,7 @@ int run_headless(const Options& o, std::vector<hog::TrackPoint> track) {
         display.render();
         const std::string path =
             o.out + "/" + pages[p].name + "-" + theme_name(m) + "-" + std::to_string(target) + "s.png";
-        if (!display.save_png(path)) {
+        if (!display.save_png(path, o.scale)) {
           std::fprintf(stderr, "failed to write %s\n", path.c_str());
           return 1;
         }

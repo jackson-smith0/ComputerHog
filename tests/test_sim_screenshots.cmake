@@ -25,3 +25,16 @@ foreach(page RIDE POWER CLIMB TIME)
   endforeach()
 endforeach()
 message(STATUS "24 screenshots in ${OUT}")
+
+# --scale 2 doubles the image with nearest-neighbour pixels: PNG IHDR width/height 480x640.
+set(scaled "${OUT}/scaled")
+execute_process(
+  COMMAND "${SIM}" --headless --at 900 --scale 2 --out "${scaled}"
+  RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "hog_sim --scale 2 exited with ${rc}")
+endif()
+file(READ "${scaled}/RIDE-light-900s.png" ihdr OFFSET 16 LIMIT 8 HEX)
+if(NOT ihdr STREQUAL "000001e000000280")
+  message(FATAL_ERROR "expected a 480x640 PNG, IHDR size bytes ${ihdr}")
+endif()

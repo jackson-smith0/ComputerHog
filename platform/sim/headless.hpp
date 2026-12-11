@@ -14,7 +14,8 @@ class HeadlessDisplay {
  public:
   HeadlessDisplay();
   void render();
-  bool save_png(const std::string& path) const;
+  // scale > 1 enlarges with nearest-neighbour pixels, for crisp images in docs.
+  bool save_png(const std::string& path, int scale = 1) const;
 
  private:
   static void flush(lv_display_t* disp, const lv_area_t* area, std::uint8_t* px);

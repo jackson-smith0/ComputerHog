@@ -10,6 +10,16 @@ developed and tested without the device.
 
 Design: [docs/superpowers/specs/2026-12-11-computerhog-design.md](docs/superpowers/specs/2026-12-11-computerhog-design.md)
 
+## Screens
+
+Rendered by the simulator 15 minutes into the built-in test ride (2x scale).
+
+<p>
+  <img src="docs/screens/RIDE-light-900s.png" width="240" alt="Ride page, light theme">
+  <img src="docs/screens/RIDE-dark-900s.png" width="240" alt="Ride page, dark theme">
+  <img src="docs/screens/CLIMB-light-900s.png" width="240" alt="Climb page, light theme">
+</p>
+
 ## Build and test (host)
 
 Requires CMake 3.24+, Ninja and a C++20 compiler. The simulator also needs SDL2 (`libsdl2-dev`).

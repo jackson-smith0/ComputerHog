@@ -39,16 +39,22 @@ void HeadlessDisplay::render() {
   lv_refr_now(disp_);
 }
 
-bool HeadlessDisplay::save_png(const std::string& path) const {
-  std::vector<std::uint8_t> rgb(kW * kH * 3);
-  for (int i = 0; i < kW * kH; ++i) {
-    const std::uint16_t c = fb_[i];
-    const unsigned r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
-    rgb[i * 3 + 0] = static_cast<std::uint8_t>((r * 527 + 23) >> 6);
-    rgb[i * 3 + 1] = static_cast<std::uint8_t>((g * 259 + 33) >> 6);
-    rgb[i * 3 + 2] = static_cast<std::uint8_t>((b * 527 + 23) >> 6);
+bool HeadlessDisplay::save_png(const std::string& path, int scale) const {
+  if (scale < 1) scale = 1;
+  const int w = kW * scale;
+  const int h = kH * scale;
+  std::vector<std::uint8_t> rgb(static_cast<std::size_t>(w) * h * 3);
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      const std::uint16_t c = fb_[(y / scale) * kW + x / scale];
+      const unsigned r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
+      std::uint8_t* out = &rgb[(static_cast<std::size_t>(y) * w + x) * 3];
+      out[0] = static_cast<std::uint8_t>((r * 527 + 23) >> 6);
+      out[1] = static_cast<std::uint8_t>((g * 259 + 33) >> 6);
+      out[2] = static_cast<std::uint8_t>((b * 527 + 23) >> 6);
+    }
   }
-  return stbi_write_png(path.c_str(), kW, kH, 3, rgb.data(), kW * 3) != 0;
+  return stbi_write_png(path.c_str(), w, h, 3, rgb.data(), w * 3) != 0;
 }
 
 }  // namespace hog
