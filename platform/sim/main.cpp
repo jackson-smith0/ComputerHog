@@ -454,6 +454,7 @@ int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
 
     app.route_received(std::string(hog::RouteLibrary::kDir) + "/" + main_file);
     if (!shot("RECEIVED")) return 1;
+    app.handle({hog::Key::kLap, hog::Press::kShort}, 0);    // up from "Later" to "Navigate"
     app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // Navigate
     app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // start the ride
     if (!engine.navigator()) {
@@ -533,16 +534,19 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   const hog::ThemeMode theme =
       o.theme.value_or(settings.dark_theme ? hog::ThemeMode::kDark : hog::ThemeMode::kLight);
   hog::RideEngine engine{settings.profile};
+  std::string route_name;
   if (!o.route.empty()) {
     auto course = load_route(o.route);
     if (!course) return 1;
     std::printf("following %s\n", course->name.c_str());
+    route_name = course->name;
     engine.set_route(std::move(*course));
   }
   hog::Replay replay{std::move(track)};
   ConsoleBuzzer buzzer;
   hog::RouteLibrary routes{storage};
   hog::App app{engine, theme, settings.utc_offset_min, rider_pages(o), &recorder, &buzzer, &routes};
+  app.set_active_route_name(route_name);
   hog::ButtonDecoder buttons;
 
   const Uint32 wall_start = SDL_GetTicks();

@@ -24,9 +24,10 @@ class ChoiceScreen {
   // `alert_option` (or -1) is drawn in the alert colour when highlighted.
   ChoiceScreen(const std::string& title, const std::string& subtitle,
                std::vector<std::string> options, int alert_option, ThemeMode mode);
+  // `initial` is the option highlighted at first.
   ChoiceScreen(const std::string& title, const std::string& subtitle,
                std::vector<ChoiceOption> options, int alert_option, ThemeMode mode,
-               const std::string& hint = kDefaultHint);
+               const std::string& hint = kDefaultHint, int initial = 0);
   ~ChoiceScreen();
   ChoiceScreen(const ChoiceScreen&) = delete;
   ChoiceScreen& operator=(const ChoiceScreen&) = delete;
@@ -34,6 +35,8 @@ class ChoiceScreen {
   lv_obj_t* root() const { return root_; }
   // Moves the highlight by `delta`, stopping at the first and last option.
   void move(int delta);
+  // Highlights option `i` (clamped to the list).
+  void select(int i);
   int selected() const { return selected_; }
   int option_count() const { return static_cast<int>(options_.size()); }
   const std::string& option_text(int i) const { return options_[static_cast<std::size_t>(i)].text; }

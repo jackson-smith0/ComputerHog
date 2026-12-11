@@ -22,13 +22,17 @@ struct NavPrompt {
 
 // Decides from successive snapshots what the banner shows and when to beep. A turn shows
 // from 250 m before it until the tracker moves on (20 m after it), with one beep at 250 m and
-// two at 30 m, each once per turn. Off course and wrong way beep twice when raised and win
+// two at 30 m, each once per turn: cues come in route order, so a cue at or before one that
+// already beeped stays quiet when GPS jitter swaps the next cue back (until the rider goes off
+// course or the wrong way). Off course and wrong way beep twice when raised and win
 // over turns. "Back on course" shows for 3 s, the finish for 5 s with one beep.
 class Prompter {
  public:
   // Returns how many beeps to sound now (0, 1 or 2).
   int update(const RideSnapshot& s, Millis now);
   const NavPrompt& prompt() const { return p_; }
+  // Forgets everything, for a new route.
+  void reset() { *this = Prompter{}; }
 
  private:
   NavPrompt p_;
@@ -37,7 +41,7 @@ class Prompter {
   bool was_finished_ = false;
   std::optional<Millis> back_until_;
   std::optional<Millis> finish_until_;
-  std::optional<double> beeped_far_;   // route distance of the cue that had its 250 m beep
+  std::optional<double> beeped_far_;   // route distance of the furthest cue that had its 250 m beep
   std::optional<double> beeped_near_;  // ... and its 30 m beeps
 };
 

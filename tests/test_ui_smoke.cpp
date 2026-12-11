@@ -488,7 +488,9 @@ TEST_CASE("ui: stop navigation clears the route") {
   REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
   REQUIRE(app.choice_screen()->option_count() == 2);
   CHECK(app.choice_screen()->option_text(0) == "Stop navigation");
+  CHECK(app.choice_screen()->selected() == 1);  // the route being followed, not "Stop"
   lv_refr_now(nullptr);
+  press(app, hog::Key::kLap);  // up to "Stop navigation"
   press(app, hog::Key::kStart);
   CHECK(app.mode() == hog::AppMode::kRide);
   CHECK(engine.navigator() == nullptr);
@@ -515,13 +517,14 @@ TEST_CASE("ui: route received prompt Navigate and Later") {
   CHECK(app.choice_screen()->option_text(0) == "Navigate");
   CHECK(app.choice_screen()->option_text(1) == "Later");
   CHECK(app.choice_screen()->subtitle().find("21.0 km") != std::string::npos);
+  CHECK(app.choice_screen()->selected() == 1);  // "Later" until the rider picks "Navigate"
   lv_refr_now(nullptr);
-  press(app, hog::Key::kPower);
   press(app, hog::Key::kStart);  // Later
   CHECK(app.mode() == hog::AppMode::kRide);
   CHECK(engine.navigator() == nullptr);
 
   app.route_received("routes/sent.tcx");
+  press(app, hog::Key::kLap);    // up to "Navigate"
   press(app, hog::Key::kStart);  // Navigate
   CHECK(app.mode() == hog::AppMode::kRide);
   REQUIRE(engine.navigator() != nullptr);
@@ -604,4 +607,72 @@ TEST_CASE("ui: a route received during a ride goes away by itself as Later") {
   home.route_received("routes/sent.tcx");
   for (hog::Millis t = 0; t <= 30000; t += 1000) home.tick(t);
   CHECK(home.mode() == hog::AppMode::kRouteReceived);
+}
+
+TEST_CASE("ui: a route received mid-ride does not take over Start and Lap") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  press(app, hog::Key::kStart);  // follow loop.gpx, the only route so far
+  put_route(st, "routes/sent.tcx", "nav_route_cues.tcx");
+  REQUIRE(engine.navigator() != nullptr);
+  REQUIRE_FALSE(engine.navigator()->course().cues_from_file);
+  press(app, hog::Key::kStart, hog::Press::kShort, 0);  // riding
+  engine.tick(1000);
+  app.tick(1000);
+
+  // Start pauses as usual and closes the question as "Later": the route followed is kept.
+  app.route_received("routes/sent.tcx");
+  REQUIRE(app.mode() == hog::AppMode::kRouteReceived);
+  press(app, hog::Key::kStart, hog::Press::kShort, 2000);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kPaused);
+  CHECK_FALSE(engine.navigator()->course().cues_from_file);  // still loop.gpx
+  press(app, hog::Key::kStart, hog::Press::kShort, 3000);  // resume
+  REQUIRE(engine.snapshot().state == hog::RideTimer::State::kRunning);
+
+  // Lap closes a lap.
+  app.route_received("routes/sent.tcx");
+  const int lap = engine.snapshot().lap_number;
+  press(app, hog::Key::kLap, hog::Press::kShort, 4000);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().lap_number == lap + 1);
+  CHECK_FALSE(engine.navigator()->course().cues_from_file);
+
+  // Power moves to "Navigate" and only a long Start takes it.
+  app.route_received("routes/sent.tcx");
+  press(app, hog::Key::kPower, hog::Press::kShort, 5000);
+  CHECK(app.choice_screen()->selected() == 0);
+  press(app, hog::Key::kStart, hog::Press::kLong, 6000);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);  // not an end-ride prompt
+  REQUIRE(engine.navigator() != nullptr);
+  CHECK(engine.navigator()->course().cues_from_file);  // the TCX, not the GPX followed before
+}
+
+TEST_CASE("ui: route picker for a route not in the list starts on Close") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  auto c = hog::parse_course(navfix::read("nav_flat_noele.gpx"), "Flat");
+  REQUIRE(c.has_value());
+  engine.set_route(std::move(*c));
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  app.set_active_route_name("Flat");
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
+  const hog::ChoiceScreen* picker = app.choice_screen();
+  REQUIRE(picker->option_count() == 3);
+  CHECK(picker->option_detail(0) == "Flat");
+  CHECK(picker->option_text(2) == "Close");
+  CHECK(picker->selected() == 2);
+  press(app, hog::Key::kStart);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() != nullptr);  // still navigating
 }
