@@ -89,6 +89,7 @@ void RideEngine::reset() {
 
 void RideEngine::tick(Millis now) {
   timer_.update(now, distance_.speed_mps(now));
+  lap_.clamp_start(timer_.moving_ms(now));
   const bool rec = timer_.is_recording();
 
   std::optional<int> watts;

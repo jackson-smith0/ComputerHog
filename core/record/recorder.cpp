@@ -248,11 +248,13 @@ void Recorder::reset() {
   last_record_s_ = -1;
   last_sync_ = 0;
   fit_bytes_ = 0;
+  pending_.clear();
 }
 
 void Recorder::open(const RideSnapshot& s) {
-  // A file left by an earlier crash must not be overwritten.
-  if (st_.exists(kCurrentFit)) recover();
+  // A file left by an earlier crash or failed save must not be overwritten. If it cannot be
+  // closed now, keep it under another name.
+  if (st_.exists(kCurrentFit) && !recover() && st_.exists(kCurrentFit)) set_aside();
   reset();
   std::optional<std::int64_t> utc = s.utc_s;
   if (!utc && clock_) utc = clock_();
@@ -260,9 +262,8 @@ void Recorder::open(const RideSnapshot& s) {
   open_ = true;
   st_.remove(kCurrentState);
   st_.remove(kCurrentFit);
-  const auto h = enc_.header(0);
-  st_.append(kCurrentFit, h);
-  fit_bytes_ = h.size();
+  pending_ = enc_.header(0);
+  append_pending();
   enc_.file_id(anchor_);
   enc_.timer_event(anchor_, true, false);
   prev_ = State::kRunning;
@@ -314,13 +315,33 @@ void Recorder::on_tick(const RideEngine& e, Millis now) {
   }
 }
 
+void Recorder::set_aside() {
+  std::string base;
+  for (int n = 1;; ++n) {
+    base = "rides/unrecovered-" + std::to_string(n);
+    if (!st_.exists(base + ".fit")) break;
+  }
+  st_.rename(kCurrentFit, base + ".fit");
+  if (st_.exists(kCurrentState)) st_.rename(kCurrentState, base + ".state");
+}
+
+bool Recorder::append_pending() {
+  if (pending_.empty()) return true;
+  if (!st_.append(kCurrentFit, pending_)) {
+    // Drop any part that was written so the retry starts on a message boundary.
+    st_.truncate(kCurrentFit, fit_bytes_);
+    return false;
+  }
+  fit_bytes_ += pending_.size();
+  pending_.clear();
+  return true;
+}
+
 void Recorder::flush(const RideEngine& e) {
   const auto bytes = enc_.take();
-  if (!bytes.empty()) {
-    st_.append(kCurrentFit, bytes);
-    fit_bytes_ += bytes.size();
-  }
-  st_.sync(kCurrentFit);
+  pending_.insert(pending_.end(), bytes.begin(), bytes.end());
+  // The state file must only describe bytes that are really in current.fit.
+  if (!append_pending() || !st_.sync(kCurrentFit)) return;
   StateWriter w;
   w.put("fit_bytes", static_cast<double>(fit_bytes_));
   w.put("anchor", static_cast<double>(anchor_));
@@ -343,7 +364,6 @@ std::optional<std::string> Recorder::close_file(std::vector<std::uint8_t> file,
   if (!st_.write_atomic(name, file)) return std::nullopt;
   st_.remove(kCurrentFit);
   st_.remove(kCurrentState);
-  reset();
   return name;
 }
 
@@ -351,6 +371,8 @@ std::optional<std::string> Recorder::finish(const RideEngine& e, Millis now) {
   (void)now;
   if (!open_) return std::nullopt;
   const RideSnapshot& s = e.snapshot();
+  // Journal everything up to the stop first, so a failed save below can still be recovered.
+  flush(e);
   const std::int64_t end = unix_at(s.elapsed_ms);
   if (prev_ == State::kRunning) enc_.timer_event(end, false, false);
   write_new_laps(e, true);
@@ -363,10 +385,16 @@ std::optional<std::string> Recorder::finish(const RideEngine& e, Millis now) {
   enc_.session(session, static_cast<int>(laps_written_));
   enc_.activity(end, s.moving_ms);
   const auto tail = enc_.take();
-  st_.append(kCurrentFit, tail);
   auto file = st_.read(kCurrentFit);
-  if (!file) return std::nullopt;
-  return close_file(std::move(*file), anchor_);
+  std::optional<std::string> saved;
+  if (file && file->size() >= fit_bytes_) {
+    file->resize(fit_bytes_);
+    file->insert(file->end(), pending_.begin(), pending_.end());
+    file->insert(file->end(), tail.begin(), tail.end());
+    saved = close_file(std::move(*file), anchor_);
+  }
+  reset();
+  return saved;
 }
 
 void Recorder::discard() {
@@ -396,7 +424,6 @@ std::optional<std::string> Recorder::recover() {
   }
   file->resize(scan.whole_end);
 
-  reset();
   FitEncoder enc;
   RideSnapshot totals;
   LapSummary last_lap;

@@ -98,3 +98,31 @@ TEST_CASE("settings: a partial file keeps defaults for the rest") {
   CHECK(l.settings.profile.ftp_w == doctest::Approx(300));
   CHECK(l.settings.profile.max_hr == 190);
 }
+
+TEST_CASE("settings: saving the theme keeps everything else in the file") {
+  const auto out = set_theme_in_settings_json(
+      R"({"version": 1, "ftp_w": "abc", "colour": "red", "max_hr": 180, "theme": "light"})", true);
+  REQUIRE(out.has_value());
+  const auto l = parse_settings_json(*out);
+  CHECK(l.settings.dark_theme);
+  CHECK(l.settings.profile.max_hr == 180);
+  // The rider's mistakes stay for them to fix; they are not replaced by defaults.
+  CHECK(out->find("\"colour\"") != std::string::npos);
+  CHECK(out->find("\"abc\"") != std::string::npos);
+  CHECK(has_error(l, "unknown setting \"colour\" ignored"));
+}
+
+TEST_CASE("settings: the theme is not saved over a file that cannot be read") {
+  CHECK_FALSE(set_theme_in_settings_json("{ftp_w: 250", true).has_value());
+  CHECK_FALSE(set_theme_in_settings_json(R"({"version": 2, "ftp_w": 300})", true).has_value());
+  CHECK_FALSE(set_theme_in_settings_json("[1, 2]", true).has_value());
+}
+
+TEST_CASE("settings: saving the theme with no file writes the defaults") {
+  const auto out = set_theme_in_settings_json("", true);
+  REQUIRE(out.has_value());
+  const auto l = parse_settings_json(*out);
+  CHECK(l.errors.empty());
+  CHECK(l.settings.dark_theme);
+  CHECK(l.settings.profile.ftp_w == doctest::Approx(250));
+}

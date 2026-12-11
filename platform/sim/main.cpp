@@ -319,9 +319,14 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   // Keep the theme the rider chose with a long press of Lap.
   const bool dark = app.theme() == hog::ThemeMode::kDark;
   if (dark != settings.dark_theme) {
-    settings.dark_theme = dark;
-    const std::string text = hog::write_settings_json(settings);
-    storage.write_atomic("settings.json", std::vector<std::uint8_t>(text.begin(), text.end()));
+    const auto bytes = storage.read("settings.json");
+    const std::string original = bytes ? std::string(bytes->begin(), bytes->end()) : std::string();
+    if (const auto text = hog::set_theme_in_settings_json(original, dark)) {
+      storage.write_atomic("settings.json", std::vector<std::uint8_t>(text->begin(), text->end()));
+    } else {
+      std::fprintf(stderr, "%s/settings.json: not saving the theme over a file that has errors\n",
+                   o.data_dir.c_str());
+    }
   }
   return 0;
 }

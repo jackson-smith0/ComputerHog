@@ -28,7 +28,8 @@ class Recorder {
   // Call once per second after RideEngine::tick (and after lap()). Opens the file on the
   // first tick of a ride.
   void on_tick(const RideEngine& engine, Millis now);
-  // Call after RideEngine::stop. Returns the saved file's path.
+  // Call after RideEngine::stop. Returns the saved file's path. If saving fails the ride
+  // stays in rides/current.fit and is recovered before the next ride starts.
   std::optional<std::string> finish(const RideEngine& engine, Millis now);
   // Deletes the ride in progress.
   void discard();
@@ -44,6 +45,8 @@ class Recorder {
   void open(const RideSnapshot& s);
   void write_new_laps(const RideEngine& e, bool include_session_end);
   void flush(const RideEngine& e);
+  bool append_pending();
+  void set_aside();
   std::optional<std::string> close_file(std::vector<std::uint8_t> file, std::int64_t start_unix_s);
   void reset();
 
@@ -56,7 +59,8 @@ class Recorder {
   RideTimer::State prev_ = RideTimer::State::kIdle;
   std::int64_t last_record_s_ = -1;
   Millis last_sync_ = 0;
-  std::size_t fit_bytes_ = 0;
+  std::size_t fit_bytes_ = 0;             // bytes of current.fit known to be whole messages
+  std::vector<std::uint8_t> pending_;  // encoded but not yet appended (retried after a failure)
 };
 
 }  // namespace hog

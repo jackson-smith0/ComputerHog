@@ -208,3 +208,123 @@ TEST_CASE("recorder: a second ride with the same start second gets its own name"
   }
   CHECK(st.list("rides") == std::vector<std::string>{"2023-11-14-221320-2.fit", "2023-11-14-221320.fit"});
 }
+
+namespace {
+
+// Storage that can be told to fail saves (write_atomic outside current.*) or appends.
+class FlakyStorage : public MemStorage {
+ public:
+  bool fail_saves = false;
+  bool fail_appends = false;
+  bool append(std::string_view path, std::span<const std::uint8_t> data) override {
+    if (fail_appends) {
+      // A failed write may still leave some bytes behind.
+      MemStorage::append(path, data.first(data.size() / 2));
+      return false;
+    }
+    return MemStorage::append(path, data);
+  }
+  bool write_atomic(std::string_view path, std::span<const std::uint8_t> data) override {
+    if (fail_saves && path.find("current") == std::string_view::npos) return false;
+    return MemStorage::write_atomic(path, data);
+  }
+};
+
+std::vector<std::string> fit_files(Storage& st) {
+  std::vector<std::string> out;
+  for (const auto& n : st.list("rides")) {
+    if (n.size() > 4 && n.substr(n.size() - 4) == ".fit") out.push_back("rides/" + n);
+  }
+  return out;
+}
+
+int moving_s(const RideEngine& e) { return static_cast<int>(e.snapshot().moving_ms / 1000); }
+
+}  // namespace
+
+TEST_CASE("recorder: a failed save never mixes into the next ride") {
+  FlakyStorage st;
+  Recorder rec{st, no_clock};
+  {
+    RideEngine e{UserProfile{}};
+    Replay r{load_synthetic()};
+    ride(e, rec, r, 900);
+    e.stop(900000);
+    st.fail_saves = true;
+    CHECK_FALSE(rec.finish(e, 900000).has_value());
+    CHECK_FALSE(rec.active());
+    CHECK(st.exists(Recorder::kCurrentFit));  // kept so the ride can still be recovered
+  }
+  st.fail_saves = false;
+  RideEngine e{UserProfile{}};
+  Replay r{load_synthetic()};
+  ride(e, rec, r, 500);
+  e.stop(500000);
+  REQUIRE(rec.finish(e, 500000).has_value());
+  CHECK_FALSE(st.exists(Recorder::kCurrentFit));
+  const auto files = fit_files(st);
+  REQUIRE(files.size() == 2);
+  int sessions = 0;
+  for (const auto& f : files) {
+    const auto bytes = st.read(f);
+    REQUIRE(bytes.has_value());
+    CHECK(fit_crc(*bytes) == 0);
+    const FitScan scan = fit_scan(*bytes);
+    CHECK(scan.complete);
+    CHECK(scan.sessions == 1);
+    CHECK(scan.timer_starts >= 1);
+    CHECK(scan.records.size() <= 905);  // never both rides in one file
+    sessions += scan.sessions;
+  }
+  CHECK(sessions == 2);
+}
+
+TEST_CASE("recorder: a ride that cannot be recovered is set aside, not deleted") {
+  FlakyStorage st;
+  Recorder rec{st, no_clock};
+  {
+    RideEngine e{UserProfile{}};
+    Replay r{load_synthetic()};
+    ride(e, rec, r, 300);
+  }
+  // Power cut, then the next ride starts while saves still fail.
+  st.power_cut();
+  Recorder rec2{st, no_clock};
+  st.fail_saves = true;
+  RideEngine e{UserProfile{}};
+  Replay r{load_synthetic()};
+  ride(e, rec2, r, 200);
+  CHECK(st.exists("rides/unrecovered-1.fit"));
+  st.fail_saves = false;
+  e.stop(200000);
+  const auto path = rec2.finish(e, 200000);
+  REQUIRE(path.has_value());
+  const FitScan scan = fit_scan(*st.read(*path));
+  CHECK(scan.complete);
+  CHECK(scan.records.size() <= 205);
+}
+
+TEST_CASE("recorder: failed appends are retried and lose no records") {
+  FlakyStorage st;
+  Recorder rec{st, no_clock};
+  RideEngine e{UserProfile{}};
+  Replay r{load_synthetic()};
+  e.start(0);
+  for (int s = 0; s <= 600; ++s) {
+    const Millis t = s * 1000LL;
+    st.fail_appends = s >= 100 && s < 140;
+    r.advance_to(t, e);
+    e.tick(t);
+    rec.on_tick(e, t);
+  }
+  e.stop(600000);
+  const auto path = rec.finish(e, 600000);
+  REQUIRE(path.has_value());
+  const auto bytes = st.read(*path);
+  CHECK(fit_crc(*bytes) == 0);
+  const FitScan scan = fit_scan(*bytes);
+  CHECK(scan.complete);
+  const int extra = static_cast<int>(scan.records.size()) - moving_s(e);
+  CHECK(extra >= 0);
+  CHECK(extra <= 5);
+}

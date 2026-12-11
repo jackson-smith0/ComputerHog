@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 
@@ -33,7 +34,10 @@ class LapAccumulator {
   void add_second(std::optional<float> speed_mps, std::optional<int> bpm, std::optional<float> rpm,
                   std::optional<int> watts);
 
-  Millis timer_ms(Millis moving_ms) const { return moving_ms - start_moving_; }
+  Millis timer_ms(Millis moving_ms) const { return std::max<Millis>(0, moving_ms - start_moving_); }
+  // Auto-pause back-dates moving time by its delay. A lap that began inside that window starts
+  // where moving time now ends, so its timer never goes negative.
+  void clamp_start(Millis moving_ms) { start_moving_ = std::min(start_moving_, moving_ms); }
   double distance_m(double total_m) const { return total_m - start_distance_; }
   std::optional<float> avg_speed_mps(Millis moving_ms, double total_m) const;
   std::optional<int> avg_power() const { return avg(power_sum_, power_n_); }

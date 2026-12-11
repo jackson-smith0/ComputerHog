@@ -186,4 +186,27 @@ std::string write_settings_json(const Settings& s) {
   return out + "\n";
 }
 
+std::optional<std::string> set_theme_in_settings_json(std::string_view original, bool dark) {
+  if (original.find_first_not_of(" \t\r\n") == std::string_view::npos) {
+    Settings s;
+    s.dark_theme = dark;
+    return write_settings_json(s);
+  }
+  Json root{cJSON_ParseWithLength(original.data(), original.size())};
+  if (!root || !cJSON_IsObject(root.get())) return std::nullopt;
+  const cJSON* version = cJSON_GetObjectItemCaseSensitive(root.get(), "version");
+  if (!cJSON_IsNumber(version) || version->valuedouble != 1) return std::nullopt;
+  cJSON* theme = cJSON_CreateString(dark ? "dark" : "light");
+  if (cJSON_HasObjectItem(root.get(), "theme")) {
+    cJSON_ReplaceItemInObjectCaseSensitive(root.get(), "theme", theme);
+  } else {
+    cJSON_AddItemToObject(root.get(), "theme", theme);
+  }
+  char* text = cJSON_Print(root.get());
+  if (!text) return std::nullopt;
+  std::string out = text;
+  cJSON_free(text);
+  return out + "\n";
+}
+
 }  // namespace hog
