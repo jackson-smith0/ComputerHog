@@ -4,6 +4,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "core/ride/profile.hpp"
@@ -30,6 +31,11 @@ class RideScreen {
   void prev_page();
   int page_index() const { return page_; }
   void update(const RideSnapshot& s);
+  // A large overlay, for example "LAP 2" with the previous lap's time.
+  void show_banner(const std::string& title, const std::string& value);
+  void hide_banner();
+  bool banner_visible() const;
+  std::string banner_text() const;
 
  private:
   struct Page {
@@ -55,6 +61,9 @@ class RideScreen {
   lv_obj_t* dots_;
   std::vector<lv_obj_t*> dot_objs_;
   lv_obj_t* chip_;
+  lv_obj_t* banner_;
+  lv_obj_t* banner_title_;
+  lv_obj_t* banner_value_;
   std::optional<RideTimer::State> chip_state_;
   RideSnapshot last_;
 };

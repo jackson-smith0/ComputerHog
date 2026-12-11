@@ -227,30 +227,13 @@ Derived derive(const FitScan& scan) {
   return d;
 }
 
-// Days since 1970-01-01 to civil date (Howard Hinnant's algorithm).
-void civil(std::int64_t days, int& y, int& m, int& d) {
-  days += 719468;
-  const std::int64_t era = (days >= 0 ? days : days - 146096) / 146097;
-  const std::int64_t doe = days - era * 146097;
-  const std::int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-  const std::int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-  const std::int64_t mp = (5 * doy + 2) / 153;
-  d = static_cast<int>(doy - (153 * mp + 2) / 5 + 1);
-  m = static_cast<int>(mp < 10 ? mp + 3 : mp - 9);
-  y = static_cast<int>(yoe + era * 400 + (m <= 2 ? 1 : 0));
-}
-
 }  // namespace
 
 std::string fit_file_name(std::int64_t unix_s) {
-  const std::int64_t days = (unix_s >= 0 ? unix_s : unix_s - 86399) / 86400;
-  const std::int64_t sod = unix_s - days * 86400;
-  int y, m, d;
-  civil(days, y, m, d);
+  const CivilTime c = civil_from_unix(unix_s);
   char buf[40];
-  std::snprintf(buf, sizeof buf, "%04d-%02d-%02d-%02d%02d%02d.fit", y, m, d,
-                static_cast<int>(sod / 3600), static_cast<int>(sod / 60 % 60),
-                static_cast<int>(sod % 60));
+  std::snprintf(buf, sizeof buf, "%04d-%02d-%02d-%02d%02d%02d.fit", c.year, c.month, c.day, c.hour,
+                c.minute, c.second);
   return buf;
 }
 

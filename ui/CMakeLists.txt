@@ -16,6 +16,8 @@ if(HOG_BUILD_SIM)
     field_view.cpp
     status_bar.cpp
     ride_screen.cpp
+    choice_screen.cpp
+    summary_screen.cpp
     app.cpp)
   target_link_libraries(hog_ui PUBLIC hog_layout hog_core hog_fonts lvgl)
   hog_set_warnings(hog_ui)

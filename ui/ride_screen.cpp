@@ -73,6 +73,23 @@ RideScreen::RideScreen(std::vector<PageLayout> pages, Units units, int utc_offse
   lv_obj_align(chip_, LV_ALIGN_TOP_MID, 0, 1);
   lv_label_set_text(chip_, "");
 
+  banner_ = plain_box(root_);
+  lv_obj_set_size(banner_, kScreenW - 24, 64);
+  lv_obj_align(banner_, LV_ALIGN_CENTER, 0, kStatusBarH / 2);
+  lv_obj_set_style_radius(banner_, 14, 0);
+  lv_obj_set_style_bg_opa(banner_, LV_OPA_COVER, 0);
+  lv_obj_set_style_shadow_width(banner_, 16, 0);
+  lv_obj_set_style_shadow_opa(banner_, LV_OPA_40, 0);
+  banner_title_ = lv_label_create(banner_);
+  lv_obj_set_style_text_font(banner_title_, &hog_text_18, 0);
+  lv_obj_set_style_text_color(banner_title_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_align(banner_title_, LV_ALIGN_LEFT_MID, 16, 0);
+  banner_value_ = lv_label_create(banner_);
+  lv_obj_set_style_text_font(banner_value_, &hog_num_44, 0);
+  lv_obj_set_style_text_color(banner_value_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_align(banner_value_, LV_ALIGN_RIGHT_MID, -16, 2);
+  lv_obj_set_hidden(banner_, true);
+
   show_page(0);
   set_theme(mode_);
 }
@@ -122,6 +139,7 @@ void RideScreen::set_theme(ThemeMode m) {
 void RideScreen::apply_theme_to_frame() {
   const Palette& p = palette(mode_);
   lv_obj_set_style_bg_color(root_, p.bg, 0);
+  lv_obj_set_style_bg_color(banner_, p.accent, 0);
   for (const Page& page : pages_) lv_obj_set_style_bg_color(page.container, p.divider, 0);
   for (std::size_t i = 0; i < dot_objs_.size(); ++i) {
     const bool active = static_cast<int>(i) == page_;
@@ -154,6 +172,20 @@ void RideScreen::apply_chip(RideTimer::State state) {
   lv_obj_set_style_bg_color(chip_, bg, 0);
   lv_obj_set_style_text_color(chip_, fg, 0);
   lv_obj_set_hidden(chip_, false);
+}
+
+void RideScreen::show_banner(const std::string& title, const std::string& value) {
+  lv_label_set_text(banner_title_, title.c_str());
+  lv_label_set_text(banner_value_, value.c_str());
+  lv_obj_set_hidden(banner_, false);
+}
+
+void RideScreen::hide_banner() { lv_obj_set_hidden(banner_, true); }
+
+bool RideScreen::banner_visible() const { return !lv_obj_is_hidden(banner_); }
+
+std::string RideScreen::banner_text() const {
+  return std::string(lv_label_get_text(banner_title_)) + " " + lv_label_get_text(banner_value_);
 }
 
 void RideScreen::update(const RideSnapshot& s) {
