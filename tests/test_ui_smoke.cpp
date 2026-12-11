@@ -7,6 +7,7 @@
 
 #include "core/io/gpx.hpp"
 #include "core/nav/course.hpp"
+#include "core/nav/route_library.hpp"
 #include "core/record/recorder.hpp"
 #include "core/replay/replay.hpp"
 #include "hal/buzzer.hpp"
@@ -427,4 +428,124 @@ TEST_CASE("ui: default map page is shown first when a route loads") {
   app.tick(1000);
   CHECK(app.ride_screen().page_count() == 4);
   CHECK(app.ride_screen().page_kind() == hog::PageKind::kData);
+}
+
+namespace {
+
+void put_route(hog::MemStorage& st, const std::string& path, const std::string& fixture) {
+  const auto bytes = navfix::read(fixture);
+  REQUIRE(st.append(path, bytes));
+}
+
+void press(hog::App& app, hog::Key k, hog::Press p = hog::Press::kShort, hog::Millis t = 0) {
+  app.handle({k, p}, t);
+}
+
+}  // namespace
+
+TEST_CASE("ui: menu opens the route picker and Start loads the route") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  REQUIRE(st.append("routes/broken.gpx", std::vector<std::uint8_t>{'x'}));
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
+  const hog::ChoiceScreen* picker = app.choice_screen();
+  REQUIRE(picker != nullptr);
+  REQUIRE(picker->option_count() == 2);
+  CHECK(picker->option_text(0) == "broken");
+  CHECK(picker->option_detail(0) == "Can't read");
+  CHECK(picker->option_text(1) == "ComputerHog test route");
+  CHECK(picker->option_detail(1) == "21.0 km, 115 m");  // 2 m hysteresis drops 1 m
+  lv_refr_now(nullptr);
+
+  press(app, hog::Key::kStart);  // the unreadable one: nothing happens
+  CHECK(app.mode() == hog::AppMode::kRoutePicker);
+  CHECK(engine.navigator() == nullptr);
+  press(app, hog::Key::kPower);
+  press(app, hog::Key::kStart);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  REQUIRE(engine.navigator() != nullptr);
+  CHECK(app.active_route_name() == "ComputerHog test route");
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
+}
+
+TEST_CASE("ui: stop navigation clears the route") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kLight, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  press(app, hog::Key::kStart);
+  REQUIRE(engine.navigator() != nullptr);
+
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
+  REQUIRE(app.choice_screen()->option_count() == 2);
+  CHECK(app.choice_screen()->option_text(0) == "Stop navigation");
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kStart);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() == nullptr);
+  CHECK(app.active_route_name().empty());
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kData);
+
+  // A long Lap press closes the picker without changing anything.
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  press(app, hog::Key::kLap, hog::Press::kLong);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(app.theme() == hog::ThemeMode::kLight);
+}
+
+TEST_CASE("ui: route received prompt Navigate and Later") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/sent.tcx", "nav_route_cues.tcx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  app.route_received("routes/sent.tcx");
+  REQUIRE(app.mode() == hog::AppMode::kRouteReceived);
+  REQUIRE(app.choice_screen()->option_count() == 2);
+  CHECK(app.choice_screen()->option_text(0) == "Navigate");
+  CHECK(app.choice_screen()->option_text(1) == "Later");
+  CHECK(app.choice_screen()->subtitle().find("21.0 km") != std::string::npos);
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kPower);
+  press(app, hog::Key::kStart);  // Later
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() == nullptr);
+
+  app.route_received("routes/sent.tcx");
+  press(app, hog::Key::kStart);  // Navigate
+  CHECK(app.mode() == hog::AppMode::kRide);
+  REQUIRE(engine.navigator() != nullptr);
+  CHECK(engine.navigator()->course().cues_from_file);
+}
+
+TEST_CASE("ui: menu during a ride keeps recording") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::Recorder rec{st, test_clock};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), &rec, nullptr, &lib};
+  hog::Millis t = ride_for(app, engine, 15);
+  const std::size_t before = st.read(hog::Recorder::kCurrentFit).value_or(std::vector<std::uint8_t>{}).size();
+  press(app, hog::Key::kPower, hog::Press::kLong, t);
+  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
+  t = ride_for(app, engine, 25, t);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+  CHECK(st.read(hog::Recorder::kCurrentFit).value_or(std::vector<std::uint8_t>{}).size() > before);
+  CHECK(app.mode() == hog::AppMode::kRoutePicker);
+  press(app, hog::Key::kStart, hog::Press::kShort, t);  // the route, mid-ride
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() != nullptr);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
 }

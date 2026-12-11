@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "core/nav/prompter.hpp"
+#include "core/nav/route_library.hpp"
 #include "core/record/recorder.hpp"
 #include "core/ride/ride_engine.hpp"
 #include "hal/buzzer.hpp"
@@ -18,15 +19,16 @@
 
 namespace hog {
 
-enum class AppMode { kRide, kEndPrompt, kDiscardConfirm, kSummary };
+enum class AppMode { kRide, kEndPrompt, kDiscardConfirm, kSummary, kRoutePicker, kRouteReceived };
 
 // Glue between buttons, the ride engine, the recorder and the screens.
 class App {
  public:
-  // `recorder` and `buzzer` may be null (no recording or sound, for tests and screenshots).
+  // `recorder`, `buzzer` and `routes` may be null (no recording, sound or route list, for
+  // tests and screenshots).
   App(RideEngine& engine, ThemeMode initial, int utc_offset_min = 0,
       std::vector<PageLayout> pages = default_pages(), Recorder* recorder = nullptr,
-      Buzzer* buzzer = nullptr);
+      Buzzer* buzzer = nullptr, RouteLibrary* routes = nullptr);
   App(const App&) = delete;
   App& operator=(const App&) = delete;
 
@@ -39,6 +41,12 @@ class App {
   ThemeMode theme() const { return theme_; }
   AppMode mode() const { return mode_; }
   std::string summary_title() const { return summary_ ? summary_->title() : std::string(); }
+  // The question or list on screen, if any.
+  const ChoiceScreen* choice_screen() const { return choice_.get(); }
+  // A route file just arrived (from the phone): asks "Navigate" or "Later". Shown at once
+  // during a ride (it keeps recording underneath); waits while another question is up.
+  void route_received(const std::string& path);
+  const std::string& active_route_name() const { return active_route_name_; }
 
  private:
   void handle_ride(ButtonEvent e, Millis now);
@@ -48,6 +56,10 @@ class App {
   void save(Millis now);
   void discard(Millis now);
   void back_to_ride();
+  void open_route_picker();
+  void open_route_received(const std::string& path);
+  void handle_route_choice(ButtonEvent e);
+  bool follow(const std::string& path);
 
   RideEngine& engine_;
   ThemeMode theme_;
@@ -55,6 +67,12 @@ class App {
   Recorder* recorder_;
   Buzzer* buzzer_;
   Prompter prompter_;
+  RouteLibrary* routes_;
+  std::vector<RouteEntry> picker_entries_;
+  bool picker_has_stop_ = false;
+  std::string received_path_;
+  std::optional<std::string> pending_received_;
+  std::string active_route_name_;
   RideScreen screen_;
   AppMode mode_ = AppMode::kRide;
   std::unique_ptr<ChoiceScreen> choice_;

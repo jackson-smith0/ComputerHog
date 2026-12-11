@@ -1,5 +1,6 @@
 #include "ui/app.hpp"
 
+#include <cstdio>
 #include <utility>
 
 namespace hog {
@@ -9,16 +10,41 @@ constexpr Millis kBannerMs = 3000;
 
 enum EndOption { kSaveOption, kDiscardOption, kResumeOption };
 enum DiscardOption { kConfirmDiscard, kKeepRide };
+enum ReceivedOption { kNavigate, kLater };
+
+constexpr double kMetersPerMile = 1609.344;
+constexpr double kFeetPerMeter = 3.2808399;
+
+// "82.4 km, 1240 m", or just the distance when the route has no climbing.
+std::string route_detail(double length_m, float ascent_m, Units u) {
+  char buf[48];
+  if (u == Units::kMetric) {
+    std::snprintf(buf, sizeof buf, "%.1f km", length_m / 1000);
+  } else {
+    std::snprintf(buf, sizeof buf, "%.1f mi", length_m / kMetersPerMile);
+  }
+  std::string out = buf;
+  if (ascent_m > 0) {
+    if (u == Units::kMetric) {
+      std::snprintf(buf, sizeof buf, ", %.0f m", ascent_m);
+    } else {
+      std::snprintf(buf, sizeof buf, ", %.0f ft", ascent_m * kFeetPerMeter);
+    }
+    out += buf;
+  }
+  return out;
+}
 
 }  // namespace
 
 App::App(RideEngine& engine, ThemeMode initial, int utc_offset_min, std::vector<PageLayout> pages,
-         Recorder* recorder, Buzzer* buzzer)
+         Recorder* recorder, Buzzer* buzzer, RouteLibrary* routes)
     : engine_(engine),
       theme_(initial),
       utc_offset_min_(utc_offset_min),
       recorder_(recorder),
       buzzer_(buzzer),
+      routes_(routes),
       screen_(std::move(pages), engine.profile().units, utc_offset_min) {
   screen_.set_nav_source(&engine_);
   screen_.set_theme(theme_);
@@ -34,6 +60,10 @@ void App::handle(ButtonEvent e, Millis now) {
     case AppMode::kEndPrompt:
     case AppMode::kDiscardConfirm:
       handle_choice(e, now);
+      break;
+    case AppMode::kRoutePicker:
+    case AppMode::kRouteReceived:
+      handle_route_choice(e);
       break;
     case AppMode::kSummary:
       if (e.press != Press::kShort) break;
@@ -85,6 +115,8 @@ void App::handle_ride(ButtonEvent e, Millis now) {
       break;
     }
     case Action::kMenu:
+      open_route_picker();
+      break;
     case Action::kNone:
       break;
   }
@@ -162,6 +194,104 @@ void App::back_to_ride() {
   screen_.hide_banner();
   banner_until_.reset();
   mode_ = AppMode::kRide;
+  if (pending_received_) {
+    const std::string path = *pending_received_;
+    pending_received_.reset();
+    open_route_received(path);
+  }
+}
+
+void App::open_route_picker() {
+  if (routes_ == nullptr) return;
+  const Units u = engine_.profile().units;
+  picker_entries_ = routes_->list();
+  picker_has_stop_ = engine_.navigator() != nullptr;
+  std::vector<ChoiceOption> options;
+  if (picker_has_stop_) options.push_back({"Stop navigation", active_route_name_});
+  for (const RouteEntry& e : picker_entries_) {
+    options.push_back({e.name, e.readable ? route_detail(e.length_m, e.ascent_m, u) : "Can't read"});
+  }
+  std::string subtitle;
+  if (picker_has_stop_) {
+    subtitle = "Following " + active_route_name_;
+  } else if (picker_entries_.empty()) {
+    subtitle = "No routes yet. Send one from your phone.";
+    options.push_back({"Close", ""});
+  } else {
+    subtitle = std::to_string(picker_entries_.size()) +
+               (picker_entries_.size() == 1 ? " route" : " routes");
+  }
+  auto next = std::make_unique<ChoiceScreen>("Routes", subtitle, std::move(options),
+                                             picker_has_stop_ ? 0 : -1, theme_,
+                                             "Start chooses    hold Lap to close");
+  lv_screen_load(next->root());
+  choice_ = std::move(next);
+  mode_ = AppMode::kRoutePicker;
+}
+
+void App::route_received(const std::string& path) {
+  if (mode_ != AppMode::kRide && mode_ != AppMode::kRoutePicker) {
+    pending_received_ = path;
+    return;
+  }
+  open_route_received(path);
+}
+
+void App::open_route_received(const std::string& path) {
+  if (routes_ == nullptr) return;
+  const auto course = routes_->load(path);
+  if (!course) return;
+  received_path_ = path;
+  const std::string subtitle =
+      course->name + ", " + route_detail(course->length_m(), course->total_ascent_m(), engine_.profile().units);
+  auto next = std::make_unique<ChoiceScreen>("Route received", subtitle,
+                                             std::vector<std::string>{"Navigate", "Later"}, -1, theme_);
+  lv_screen_load(next->root());
+  choice_ = std::move(next);
+  mode_ = AppMode::kRouteReceived;
+}
+
+bool App::follow(const std::string& path) {
+  auto course = routes_ != nullptr ? routes_->load(path) : std::nullopt;
+  if (!course) return false;
+  active_route_name_ = course->name;
+  engine_.set_route(std::move(*course));
+  return true;
+}
+
+void App::handle_route_choice(ButtonEvent e) {
+  if (e.press == Press::kLong) {
+    if (e.key == Key::kLap || e.key == Key::kPower) back_to_ride();
+    return;
+  }
+  if (e.key == Key::kPower) {
+    choice_->move(1);
+    return;
+  }
+  if (e.key == Key::kLap) {
+    choice_->move(-1);
+    return;
+  }
+  const int pick = choice_->selected();
+  if (mode_ == AppMode::kRouteReceived) {
+    if (pick == kNavigate) follow(received_path_);
+    back_to_ride();
+    return;
+  }
+  if (picker_has_stop_ && pick == 0) {
+    engine_.set_route(std::nullopt);
+    active_route_name_.clear();
+    back_to_ride();
+    return;
+  }
+  const int index = pick - (picker_has_stop_ ? 1 : 0);
+  if (index < 0 || index >= static_cast<int>(picker_entries_.size())) {
+    back_to_ride();  // "Close"
+    return;
+  }
+  const RouteEntry& entry = picker_entries_[static_cast<std::size_t>(index)];
+  if (!entry.readable || !follow(entry.path)) return;
+  back_to_ride();
 }
 
 void App::tick(Millis now) {
