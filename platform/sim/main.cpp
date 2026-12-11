@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -13,9 +14,13 @@
 #include <vector>
 
 #include "core/io/gpx.hpp"
+#include "core/record/recorder.hpp"
 #include "core/replay/replay.hpp"
 #include "core/ride/ride_engine.hpp"
+#include "core/settings/settings_file.hpp"
 #include "hal/input.hpp"
+#include "hal/mem_storage.hpp"
+#include "platform/host/dir_storage.hpp"
 #include "platform/sim/headless.hpp"
 #include "platform/sim/sdl_input.hpp"
 #include "ui/app.hpp"
@@ -27,9 +32,12 @@ namespace {
 struct Options {
   std::string replay = HOG_DEFAULT_REPLAY;
   std::string pages_file;
+  std::string data_dir = "hog_data";
   double rate = 1.0;
-  hog::ThemeMode theme = hog::ThemeMode::kLight;
+  std::optional<hog::ThemeMode> theme;
   bool headless = false;
+  bool record = false;
+  bool flow = false;
   std::vector<int> at;
   std::string out = "out/screens";
   int scale = 1;
@@ -37,8 +45,10 @@ struct Options {
 
 void usage() {
   std::fprintf(stderr,
-               "usage: hog_sim [--replay file.gpx] [--pages pages.json] [--rate x] [--theme light|dark]\n"
-               "               [--headless --at s1,s2,... --out dir [--scale n]]\n"
+               "usage: hog_sim [--replay file.gpx] [--data-dir dir] [--pages pages.json] [--rate x]\n"
+               "               [--theme light|dark]\n"
+               "       hog_sim --headless [--at s1,s2,...] [--flow] --out dir [--scale n]\n"
+               "       hog_sim --headless --record [--data-dir dir]\n"
                "keys: 1 = Power, 2 = Lap, 3 = Start (hold for long press), Esc quits\n");
 }
 
@@ -48,6 +58,12 @@ bool parse_args(int argc, char** argv, Options& o) {
     const bool has_value = i + 1 < argc;
     if (a == "--replay" && has_value) {
       o.replay = argv[++i];
+    } else if (a == "--data-dir" && has_value) {
+      o.data_dir = argv[++i];
+    } else if (a == "--record") {
+      o.record = true;
+    } else if (a == "--flow") {
+      o.flow = true;
     } else if (a == "--pages" && has_value) {
       o.pages_file = argv[++i];
     } else if (a == "--rate" && has_value) {
@@ -80,7 +96,7 @@ bool parse_args(int argc, char** argv, Options& o) {
       return false;
     }
   }
-  return !o.headless || !o.at.empty();
+  return !o.headless || !o.at.empty() || o.record || o.flow;
 }
 
 bool load_track(const std::string& path, std::vector<hog::TrackPoint>& out) {
@@ -101,7 +117,7 @@ bool load_track(const std::string& path, std::vector<hog::TrackPoint>& out) {
 
 // Reads the rider's pages, printing any problems; falls back to the default pages.
 std::vector<hog::PageLayout> load_pages(const std::string& path) {
-  if (path.empty()) return hog::default_pages();
+  if (path.empty() || !std::filesystem::exists(path)) return hog::default_pages();
   std::ifstream in(path, std::ios::binary);
   if (!in) {
     std::fprintf(stderr, "cannot open %s: using the default pages\n", path.c_str());
@@ -114,15 +130,65 @@ std::vector<hog::PageLayout> load_pages(const std::string& path) {
   return std::move(load.pages);
 }
 
-const char* theme_name(hog::ThemeMode m) { return m == hog::ThemeMode::kLight ? "light" : "dark"; }
+std::optional<std::int64_t> host_utc() { return static_cast<std::int64_t>(std::time(nullptr)); }
 
-int run_headless(const Options& o, std::vector<hog::TrackPoint> track) {
+// Settings from <data-dir>/settings.json, printing any problems.
+hog::Settings load_settings(hog::Storage& st, const std::string& dir) {
+  const auto bytes = st.read("settings.json");
+  const std::string text = bytes ? std::string(bytes->begin(), bytes->end()) : std::string();
+  hog::SettingsLoad load = hog::parse_settings_json(text);
+  for (const std::string& e : load.errors) {
+    std::fprintf(stderr, "%s/settings.json: %s\n", dir.c_str(), e.c_str());
+  }
+  return load.settings;
+}
+
+// The rider's pages: --pages if given, else <data-dir>/pages.json if present.
+std::vector<hog::PageLayout> rider_pages(const Options& o) {
+  if (!o.pages_file.empty()) return load_pages(o.pages_file);
+  return load_pages((std::filesystem::path(o.data_dir) / "pages.json").string());
+}
+
+// Rides the whole replay, pressing Lap every 10 minutes, then saves it.
+int run_record(const Options& o, std::vector<hog::TrackPoint> track) {
   lv_init();
   hog::HeadlessDisplay display;
+  hog::DirStorage storage{o.data_dir};
+  const hog::Settings settings = load_settings(storage, o.data_dir);
+  hog::RideEngine engine{settings.profile};
+  hog::Replay replay{std::move(track)};
+  hog::Recorder recorder{storage, host_utc};
+  if (auto p = recorder.recover()) std::printf("recovered an unfinished ride: %s/%s\n", o.data_dir.c_str(), p->c_str());
+  hog::App app{engine, hog::ThemeMode::kLight, settings.utc_offset_min, hog::default_pages(), &recorder};
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
+  hog::Millis t = 0;
+  for (;; t += 1000) {
+    replay.advance_to(t, engine);
+    engine.tick(t);
+    if (replay.finished()) break;
+    if (t > 0 && t % 600000 == 0) app.handle({hog::Key::kLap, hog::Press::kShort}, t);
+    app.tick(t);
+  }
+  app.tick(t);
+  app.handle({hog::Key::kStart, hog::Press::kLong}, t);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // Save ride
+  const auto files = storage.list("rides");
+  if (app.summary_title() != "Ride saved" || files.empty()) {
+    std::fprintf(stderr, "ride was not saved\n");
+    return 1;
+  }
+  std::printf("saved %zu laps to %s/rides/%s\n", engine.laps().size(), o.data_dir.c_str(),
+              files.back().c_str());
+  return 0;
+}
+
+const char* theme_name(hog::ThemeMode m) { return m == hog::ThemeMode::kLight ? "light" : "dark"; }
+
+int run_pages(const Options& o, std::vector<hog::TrackPoint> track, hog::HeadlessDisplay& display) {
   hog::RideEngine engine{hog::UserProfile{}};
   hog::Replay replay{std::move(track)};
   const auto pages = load_pages(o.pages_file);
-  hog::App app{engine, o.theme, 0, pages};
+  hog::App app{engine, o.theme.value_or(hog::ThemeMode::kLight), 0, pages};
 
   std::error_code ec;
   std::filesystem::create_directories(o.out, ec);
@@ -160,6 +226,56 @@ int run_headless(const Options& o, std::vector<hog::TrackPoint> track) {
   return 0;
 }
 
+// Screenshots of the lap banner, the save prompt and the ride summary, in both themes.
+int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::HeadlessDisplay& display) {
+  for (hog::ThemeMode m : {hog::ThemeMode::kLight, hog::ThemeMode::kDark}) {
+    hog::MemStorage storage;
+    hog::Recorder recorder{storage, nullptr};
+    hog::RideEngine engine{hog::UserProfile{}};
+    hog::Replay replay{track};
+    hog::App app{engine, m, 0, hog::default_pages(), &recorder};
+    app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
+    auto shot = [&](const char* name) {
+      display.render();
+      const std::string path = o.out + "/" + name + "-" + theme_name(m) + ".png";
+      const bool ok = display.save_png(path, o.scale);
+      if (!ok) std::fprintf(stderr, "failed to write %s\n", path.c_str());
+      return ok;
+    };
+    // Laps at 5 and 10 minutes; the banner is captured 2 s after the second one.
+    const hog::Millis end = 900000;
+    for (hog::Millis t = 0; t <= end; t += 1000) {
+      replay.advance_to(t, engine);
+      engine.tick(t);
+      if (t == 300000 || t == 600000) app.handle({hog::Key::kLap, hog::Press::kShort}, t);
+      app.tick(t);
+      if (t == 602000 && !shot("LAP")) return 1;
+    }
+    const hog::Millis t = end;
+    app.handle({hog::Key::kStart, hog::Press::kLong}, t);
+    if (!shot("END")) return 1;
+    app.handle({hog::Key::kStart, hog::Press::kShort}, t);
+    if (!shot("SUMMARY")) return 1;
+    app.handle({hog::Key::kPower, hog::Press::kShort}, t);
+    if (!shot("LAPS")) return 1;
+  }
+  std::printf("wrote 8 flow screenshots to %s\n", o.out.c_str());
+  return 0;
+}
+
+int run_headless(const Options& o, std::vector<hog::TrackPoint> track) {
+  if (o.record) return run_record(o, std::move(track));
+  lv_init();
+  hog::HeadlessDisplay display;
+  std::error_code ec;
+  std::filesystem::create_directories(o.out, ec);
+  if (!o.at.empty()) {
+    const int rc = run_pages(o, track, display);
+    if (rc != 0) return rc;
+  }
+  return o.flow ? run_flow(o, track, display) : 0;
+}
+
 int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   lv_init();
   lv_display_t* disp = lv_sdl_window_create(240, 320);
@@ -168,10 +284,15 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   lv_sdl_mouse_create();
   hog::sdl_input_install();
 
-  hog::RideEngine engine{hog::UserProfile{}};
+  hog::DirStorage storage{o.data_dir};
+  hog::Settings settings = load_settings(storage, o.data_dir);
+  hog::Recorder recorder{storage, host_utc};
+  if (auto p = recorder.recover()) std::printf("recovered an unfinished ride: %s/%s\n", o.data_dir.c_str(), p->c_str());
+  const hog::ThemeMode theme =
+      o.theme.value_or(settings.dark_theme ? hog::ThemeMode::kDark : hog::ThemeMode::kLight);
+  hog::RideEngine engine{settings.profile};
   hog::Replay replay{std::move(track)};
-  hog::App app{engine, o.theme, 0, load_pages(o.pages_file)};
-  app.ride_screen().set_theme(o.theme);
+  hog::App app{engine, theme, settings.utc_offset_min, rider_pages(o), &recorder};
   hog::ButtonDecoder buttons;
 
   const Uint32 wall_start = SDL_GetTicks();
@@ -185,17 +306,22 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
     }
     if (auto ev = buttons.poll(wall)) app.handle(*ev, sim);
 
-    bool ticked = false;
     while (next_tick <= sim) {
       replay.advance_to(next_tick, engine);
       engine.tick(next_tick);
+      app.tick(next_tick);
       next_tick += 1000;
-      ticked = true;
     }
-    if (ticked) app.refresh();
 
     const std::uint32_t idle = lv_timer_handler();
     SDL_Delay(std::min<std::uint32_t>(idle, 10));
+  }
+  // Keep the theme the rider chose with a long press of Lap.
+  const bool dark = app.theme() == hog::ThemeMode::kDark;
+  if (dark != settings.dark_theme) {
+    settings.dark_theme = dark;
+    const std::string text = hog::write_settings_json(settings);
+    storage.write_atomic("settings.json", std::vector<std::uint8_t>(text.begin(), text.end()));
   }
   return 0;
 }

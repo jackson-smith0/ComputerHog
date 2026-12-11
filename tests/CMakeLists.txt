@@ -93,3 +93,10 @@ if(HOG_BUILD_SIM AND NODE_EXECUTABLE)
             ${PROJECT_SOURCE_DIR}/tools/page_editor ${CMAKE_BINARY_DIR}/page_editor $<TARGET_FILE:hog_sim>)
   set_tests_properties(page_editor PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+if(HOG_BUILD_SIM AND Python3_FOUND)
+  add_test(NAME sim_record
+    COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:hog_sim> -DDATA=${CMAKE_BINARY_DIR}/sim_record
+            -DPYTHON=${Python3_EXECUTABLE} -DCHECK=${CMAKE_CURRENT_SOURCE_DIR}/fit_check.py
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sim_record.cmake)
+endif()
