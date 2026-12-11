@@ -7,6 +7,7 @@ namespace {
 
 constexpr float kMaxCadenceRpm = 250.f;
 constexpr float kMaxSpeedMps = 35.f;
+constexpr Millis kRearmAfterMs = 60000;
 
 // Little-endian reader over a byte span; any read past the end marks it failed.
 class Reader {
@@ -68,6 +69,15 @@ std::optional<float> RevolutionTracker::update(std::uint32_t revs, std::uint16_t
   if (drevs == 0 || dtime == 0) {
     if (now - last_change_ > kStaleMs) last_rps_ = 0.f;
     return last_rps_;
+  }
+  // The event clock wraps every 64 s. After a minute or more without a new revolution (a long
+  // stop, coasting, or a dropout), the wrapped time delta cannot be trusted: start again here.
+  if (now - last_change_ >= kRearmAfterMs) {
+    revs_ = revs;
+    time_ = event_time;
+    last_change_ = now;
+    last_rps_.reset();
+    return std::nullopt;
   }
   const float rps = drevs / (dtime * time_unit_s);
   if (rps > max_rps) {

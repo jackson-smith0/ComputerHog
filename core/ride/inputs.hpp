@@ -26,6 +26,8 @@ struct BaroSample {
   std::optional<float> temp_c;
 };
 
+// A bpm of 0 or less (strap without skin contact) is ignored. Do not pass samples whose BLE
+// contact flag is false.
 struct HeartRateSample {
   Millis t = 0;
   int bpm = 0;

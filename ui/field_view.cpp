@@ -1,5 +1,7 @@
 #include "ui/field_view.hpp"
 
+#include <cstdint>
+
 #include "ui/fonts/fonts.hpp"
 
 namespace hog {
@@ -16,9 +18,22 @@ lv_obj_t* plain_box(lv_obj_t* parent) {
   return o;
 }
 
+// Values are ASCII digits and punctuation, so summing glyph advances gives the label width.
+int text_width(const std::string& text, const lv_font_t* font) {
+  int w = 0;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    const std::uint32_t next = i + 1 < text.size() ? static_cast<unsigned char>(text[i + 1]) : 0;
+    w += lv_font_get_glyph_width(font, static_cast<unsigned char>(text[i]), next);
+  }
+  return w;
+}
+
 }  // namespace
 
-FieldView::FieldView(lv_obj_t* parent, CellRect rect) {
+FieldView::FieldView(lv_obj_t* parent, CellRect rect)
+    : rect_(rect),
+      base_size_(choose_numeral_size(rect.w, rect.h, max_value_chars(rect.field))),
+      size_(base_size_) {
   cell_ = plain_box(parent);
   lv_obj_set_pos(cell_, rect.x, rect.y);
   lv_obj_set_size(cell_, rect.w, rect.h);
@@ -39,14 +54,26 @@ FieldView::FieldView(lv_obj_t* parent, CellRect rect) {
   lv_obj_set_style_text_font(unit_, &hog_text_12, 0);
   lv_obj_align(unit_, LV_ALIGN_TOP_RIGHT, -kPad, 3);
 
-  const lv_font_t* font =
-      numeral_font(choose_numeral_size(rect.w, rect.h, max_value_chars(rect.field)));
   value_ = lv_label_create(cell_);
-  lv_obj_set_style_text_font(value_, font, 0);
-  const int value_y = rect.h - kPad - (font->line_height - font->base_line);
-  lv_obj_align(value_, LV_ALIGN_TOP_MID, 0, value_y);
+  fit_value("");
 
   for (lv_obj_t* l : {label_, unit_, value_}) lv_label_set_text(l, "");
+}
+
+void FieldView::fit_value(const std::string& text) {
+  NumeralSize size = base_size_;
+  const int max_w = rect_.w - 12;
+  while (size != NumeralSize::k24 &&
+         text_width(text, numeral_font(size)) > max_w) {
+    size = static_cast<NumeralSize>(static_cast<int>(size) - 1);
+  }
+  if (size == size_ && !first_) return;
+  size_ = size;
+  const lv_font_t* font = numeral_font(size);
+  lv_obj_set_style_text_font(value_, font, 0);
+  // Baseline stays 6 px above the cell bottom whatever the size.
+  const int value_y = rect_.h - kPad - (font->line_height - font->base_line);
+  lv_obj_align(value_, LV_ALIGN_TOP_MID, 0, value_y);
 }
 
 void FieldView::set(const FormattedField& f, const Palette& p) {
@@ -59,6 +86,7 @@ void FieldView::set(const FormattedField& f, const Palette& p) {
     last_unit_ = f.unit;
   }
   if (first_ || f.value != last_value_) {
+    fit_value(f.value);
     lv_label_set_text(value_, f.value.c_str());
     last_value_ = f.value;
   }

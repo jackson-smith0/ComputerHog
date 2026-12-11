@@ -158,3 +158,40 @@ TEST_CASE("battery level") {
   CHECK_FALSE(parse_battery_level(Bytes{150}).has_value());
   CHECK_FALSE(parse_battery_level(Bytes{}).has_value());
 }
+
+TEST_CASE("csc stop longer than the 64 s event clock re-primes instead of spiking") {
+  CscDecoder c;
+  c.feed(csc_wheel(100, 0), 0, kCirc);
+  c.feed(csc_wheel(104, 1024), 1000, kCirc);
+  // Stopped at a light: the sensor repeats the same values for 64.1 s.
+  for (Millis t = 2000; t <= 65000; t += 1000) c.feed(csc_wheel(104, 1024), t, kCirc);
+  // Rolls off: one revolution, event time 65.1 s later wraps to a tiny delta.
+  const auto wrapped = std::uint16_t((1024 + 65 * 1024 + 102) & 0xFFFF);
+  auto r = c.feed(csc_wheel(105, wrapped), 66100, kCirc);
+  REQUIRE(r);
+  CHECK(r->distance_delta_m == 0.f);
+  CHECK((!r->speed_mps || *r->speed_mps < 5.f));
+  // Normal riding resumes from the new anchor.
+  auto next = c.feed(csc_wheel(109, std::uint16_t(wrapped + 1024)), 67100, kCirc);
+  CHECK(*next->speed_mps == doctest::Approx(8.42f));
+}
+
+TEST_CASE("csc reconnect after a 120 s gap does not add the missed distance") {
+  CscDecoder c;
+  c.feed(csc_wheel(100, 0), 0, kCirc);
+  c.feed(csc_wheel(104, 1024), 1000, kCirc);
+  // 120 s with no packets at 8 m/s: about 456 revolutions, event time wrapped.
+  auto r = c.feed(csc_wheel(560, std::uint16_t(1024 + 120 * 1024)), 121000, kCirc);
+  REQUIRE(r);
+  CHECK(r->distance_delta_m == 0.f);
+  CHECK_FALSE(r->speed_mps.has_value());
+}
+
+TEST_CASE("crank cadence after coasting over 64 s does not spike") {
+  CscDecoder c;
+  c.feed(csc_crank(10, 0), 0, kCirc);
+  c.feed(csc_crank(12, 1024), 1000, kCirc);
+  auto r = c.feed(csc_crank(13, std::uint16_t(1024 + 66 * 1024)), 67000, kCirc);
+  REQUIRE(r);
+  CHECK((!r->cadence_rpm || *r->cadence_rpm < 10.f));
+}

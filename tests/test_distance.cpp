@@ -107,3 +107,11 @@ TEST_CASE("not recording accumulates nothing but still reports speed") {
   CHECK(d.max_speed_mps() == 0.0f);
   CHECK(*d.speed_mps(9000) == doctest::Approx(8.0f));
 }
+
+TEST_CASE("an implausible gnss speed field does not set max speed") {
+  DistanceTracker d;
+  d.on_gnss(fix_at(0, 0), true);
+  d.on_gnss(fix_at(1000, 8.0, 120.0f), true);  // receiver reports 432 km/h for one fix
+  d.on_gnss(fix_at(2000, 16.0), true);
+  CHECK(d.max_speed_mps() == doctest::Approx(8.0f));
+}

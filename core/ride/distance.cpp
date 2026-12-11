@@ -37,7 +37,8 @@ void DistanceTracker::on_gnss(const GnssFix& fix, bool recording) {
   }
   rejected_in_a_row_ = 0;
   const float implied = static_cast<float>(d / dt_s);
-  gnss_speed_mps_ = fix.speed_mps ? *fix.speed_mps : implied;
+  const bool speed_ok = fix.speed_mps && *fix.speed_mps >= 0 && *fix.speed_mps <= kMaxPlausibleSpeedMps;
+  gnss_speed_mps_ = speed_ok ? *fix.speed_mps : implied;
   gnss_speed_t_ = fix.t;
   if (recording && !wheel_fresh(fix.t)) {
     distance_m_ += d;

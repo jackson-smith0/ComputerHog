@@ -119,3 +119,20 @@ TEST_CASE("battery passes through") {
   e.tick(0);
   CHECK(*e.snapshot().battery_pct == 76);
 }
+
+TEST_CASE("hr strap without skin contact sending 0 bpm shows --, not 0") {
+  RideEngine e{UserProfile{}};
+  e.start(0);
+  double north = 0;
+  Millis t = ride(e, 0, 30, &north);
+  for (int i = 0; i < 4; ++i, t += 1000) {
+    e.on_gnss(fix_at(t, north));
+    e.on_heart_rate({t, 0});
+    e.tick(t);
+    north += 8.0;
+  }
+  const auto& s = e.snapshot();
+  CHECK_FALSE(s.heart_rate.has_value());
+  CHECK_FALSE(s.hr_zone.has_value());
+  CHECK(*s.avg_heart_rate == 140);
+}

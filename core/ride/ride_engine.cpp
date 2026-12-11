@@ -18,7 +18,11 @@ void RideEngine::on_baro(const BaroSample& s) {
   elevation_.on_baro(s);
 }
 
-void RideEngine::on_heart_rate(const HeartRateSample& s) { last_hr_ = s; }
+void RideEngine::on_heart_rate(const HeartRateSample& s) {
+  // Straps without skin contact often send 0: treat it as no reading, so HR goes to -- after 3 s.
+  if (s.bpm <= 0) return;
+  last_hr_ = s;
+}
 void RideEngine::on_power(const PowerSample& s) { last_power_ = s; }
 void RideEngine::on_cadence(const CadenceSample& s) { last_cadence_ = s; }
 
