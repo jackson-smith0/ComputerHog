@@ -1,0 +1,114 @@
+#include <doctest/doctest.h>
+
+#include "core/ride/fields.hpp"
+
+using namespace hog;
+
+TEST_CASE("speed metric and imperial") {
+  RideSnapshot s;
+  s.speed_mps = 10.f;
+  auto m = format_field(FieldId::kSpeed, s, Units::kMetric);
+  CHECK(m.label == "SPEED");
+  CHECK(m.value == "36.0");
+  CHECK(m.unit == "km/h");
+  auto i = format_field(FieldId::kSpeed, s, Units::kImperial);
+  CHECK(i.value == "22.4");
+  CHECK(i.unit == "mph");
+}
+
+TEST_CASE("distance precision switch") {
+  RideSnapshot s;
+  s.distance_m = 99'994;
+  CHECK(format_field(FieldId::kDistance, s, Units::kMetric).value == "99.99");
+  s.distance_m = 123'456;
+  CHECK(format_field(FieldId::kDistance, s, Units::kMetric).value == "123.5");
+  s.distance_m = 160'934.4;
+  auto f = format_field(FieldId::kDistance, s, Units::kImperial);
+  CHECK(f.value == "100.0");
+  CHECK(f.unit == "mi");
+}
+
+TEST_CASE("durations") {
+  CHECK(format_duration(0) == "0:00");
+  CHECK(format_duration(59'000) == "0:59");
+  CHECK(format_duration(3'723'000) == "1:02:03");
+  CHECK(format_duration(36'252'000) == "10:04:12");
+  CHECK(format_duration(-5) == "0:00");
+}
+
+TEST_CASE("missing values show --") {
+  RideSnapshot s;
+  auto f = format_field(FieldId::kHeartRate, s, Units::kMetric);
+  CHECK(f.value == "--");
+  CHECK(f.unit == "bpm");
+  CHECK_FALSE(f.zone.has_value());
+}
+
+TEST_CASE("power zone attached") {
+  RideSnapshot s;
+  s.power_3s = 260;
+  s.power_zone = 3;
+  auto f = format_field(FieldId::kPower3s, s, Units::kMetric);
+  CHECK(f.value == "260");
+  CHECK(f.unit == "W");
+  CHECK(f.zone_kind == ZoneKind::kPower);
+  CHECK(*f.zone == 3);
+}
+
+TEST_CASE("heart rate zone attached") {
+  RideSnapshot s;
+  s.heart_rate = 150;
+  s.hr_zone = 2;
+  auto f = format_field(FieldId::kHeartRate, s, Units::kMetric);
+  CHECK(f.zone_kind == ZoneKind::kHeartRate);
+  CHECK(*f.zone == 2);
+}
+
+TEST_CASE("altitude in feet") {
+  RideSnapshot s;
+  s.altitude_m = 100.f;
+  auto f = format_field(FieldId::kAltitude, s, Units::kImperial);
+  CHECK(f.value == "328");
+  CHECK(f.unit == "ft");
+}
+
+TEST_CASE("grade and intensity factor decimals") {
+  RideSnapshot s;
+  s.grade_pct = -4.26f;
+  s.intensity_factor = 0.8349f;
+  CHECK(format_field(FieldId::kGrade, s, Units::kMetric).value == "-4.3");
+  CHECK(format_field(FieldId::kGrade, s, Units::kMetric).unit == "%");
+  CHECK(format_field(FieldId::kIntensityFactor, s, Units::kMetric).value == "0.83");
+}
+
+TEST_CASE("temperature in fahrenheit") {
+  RideSnapshot s;
+  s.temperature_c = 20.f;
+  CHECK(format_field(FieldId::kTemperature, s, Units::kImperial).value == "68");
+}
+
+TEST_CASE("time of day with offset") {
+  RideSnapshot s;
+  s.utc_s = 1'700'000'000;
+  CHECK(format_field(FieldId::kTimeOfDay, s, Units::kMetric, -300).value == "17:13");
+  CHECK(format_field(FieldId::kTimeOfDay, s, Units::kMetric).value == "22:13");
+}
+
+TEST_CASE("every FieldId formats without crashing on an empty snapshot") {
+  RideSnapshot s;
+  for (int i = 0; i <= static_cast<int>(FieldId::kBattery); ++i) {
+    auto id = static_cast<FieldId>(i);
+    auto f = format_field(id, s, Units::kMetric);
+    CHECK_FALSE(f.label.empty());
+    CHECK_FALSE(f.value.empty());
+    CHECK(max_value_chars(id) >= 3);
+  }
+}
+
+TEST_CASE("max value chars") {
+  CHECK(max_value_chars(FieldId::kSpeed) == 4);
+  CHECK(max_value_chars(FieldId::kDistance) == 5);
+  CHECK(max_value_chars(FieldId::kMovingTime) == 6);
+  CHECK(max_value_chars(FieldId::kHeartRate) == 3);
+  CHECK(max_value_chars(FieldId::kGrade) == 5);
+}

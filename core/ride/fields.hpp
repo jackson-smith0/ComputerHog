@@ -1,0 +1,36 @@
+#pragma once
+
+#include <optional>
+#include <string>
+
+#include "core/ride/profile.hpp"
+#include "core/ride/snapshot.hpp"
+
+namespace hog {
+
+enum class FieldId {
+  kSpeed, kAvgSpeed, kMaxSpeed, kDistance, kMovingTime, kElapsedTime, kTimeOfDay,
+  kAltitude, kAscent, kDescent, kGrade, kHeartRate, kAvgHeartRate, kMaxHeartRate,
+  kPower3s, kPower10s, kPower, kAvgPower, kMaxPower, kNormalizedPower, kIntensityFactor,
+  kTss, kKilojoules, kCadence, kAvgCadence, kTemperature, kBattery
+};
+
+enum class ZoneKind { kNone, kHeartRate, kPower };
+
+struct FormattedField {
+  std::string label;
+  std::string value;  // "--" when there is no data
+  std::string unit;
+  ZoneKind zone_kind = ZoneKind::kNone;
+  std::optional<int> zone;  // 0-based
+};
+
+FormattedField format_field(FieldId id, const RideSnapshot& s, Units units, int utc_offset_min = 0);
+
+// M:SS below one hour, H:MM:SS from one hour, hours unbounded.
+std::string format_duration(Millis ms);
+
+// Width of the widest expected value in digit widths ('.' and ':' count as half, rounded up).
+int max_value_chars(FieldId id);
+
+}  // namespace hog
