@@ -578,3 +578,46 @@ TEST_CASE("recorder: rebuilt recovery of a ride with no pause has timer time equ
   CHECK(t.session_timer_s <= t.session_elapsed_s);
   for (const double lap : t.lap_timer_s) CHECK(lap <= t.session_elapsed_s);
 }
+
+namespace {
+// A ride with no time source at all (no clock, no UTC in the fixes), heart rate `bpm`.
+void ride_without_time(Storage& st, int bpm, int seconds, bool finish) {
+  RideEngine e{UserProfile{}};
+  Recorder rec{st, no_clock};
+  e.start(0);
+  for (int s = 0; s <= seconds; ++s) {
+    const Millis t = s * 1000LL;
+    GnssFix f{};
+    f.t = t;
+    f.valid = true;
+    f.pos = offset_north_m(LatLon{45.0, 7.0}, s * 6.0);
+    f.speed_mps = 6.f;
+    f.hdop = 0.9f;
+    f.sats = 10;
+    e.on_gnss(f);
+    e.on_heart_rate({t, bpm});
+    e.tick(t);
+    rec.on_tick(e, t);
+  }
+  if (finish) {
+    e.stop(seconds * 1000LL);
+    REQUIRE(rec.finish(e, seconds * 1000LL).has_value());
+  }
+}
+}  // namespace
+
+TEST_CASE("recorder: a stale save marker is not taken for a ride with the same start time") {
+  // Two rides before any time source both start at FIT time 0.
+  CrashyStorage st;
+  ride_without_time(st, 120, 100, true);
+  const auto first = fit_files(st);
+  REQUIRE(first.size() == 1);
+  ride_without_time(st, 150, 100, false);
+  REQUIRE(st.write_atomic(Recorder::kSaving, std::vector<std::uint8_t>(first[0].begin(), first[0].end())));
+  st.power_cut();
+  Recorder rec{st, no_clock};
+  const auto second = rec.recover();
+  REQUIRE(second.has_value());
+  CHECK(*second != first[0]);
+  CHECK(fit_files(st).size() == 2);
+}

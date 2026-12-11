@@ -430,11 +430,18 @@ std::optional<std::string> Recorder::recover() {
       return std::nullopt;
     }
     // The named file must be this ride's, complete. A marker left by a failed remove could name
-    // an older ride.
+    // an older ride. The saved file is current.fit's messages with the ride's end added, so its
+    // messages must start with every whole message of current.fit (time_created alone can't
+    // tell two rides apart that started before any time source).
     const auto current = st_.read(kCurrentFit);
-    if (saved && current) {
-      const FitScan done = fit_scan(*saved);
-      if (done.complete && done.time_created && done.time_created == fit_scan(*current).time_created) {
+    if (saved && current && !current->empty() && fit_scan(*saved).complete) {
+      const std::size_t hdr = (*current)[0];
+      const std::size_t end = fit_scan(*current).whole_end;
+      const bool same = end > hdr && saved->size() >= end && (*saved)[0] == hdr &&
+                        std::equal(current->begin() + static_cast<std::ptrdiff_t>(hdr),
+                                   current->begin() + static_cast<std::ptrdiff_t>(end),
+                                   saved->begin() + static_cast<std::ptrdiff_t>(hdr));
+      if (same) {
         st_.remove(kCurrentFit);
         st_.remove(kCurrentState);
         return name;
