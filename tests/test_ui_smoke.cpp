@@ -512,6 +512,25 @@ TEST_CASE("ui: stop navigation clears the route") {
   CHECK(app.theme() == hog::ThemeMode::kLight);
 }
 
+TEST_CASE("ui: choosing the route already followed keeps its progress") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kLight, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  press(app, hog::Key::kStart);
+  const hog::Navigator* nav = engine.navigator();
+  REQUIRE(nav != nullptr);
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  REQUIRE(app.choice_screen()->selected() == 1);  // the route being followed
+  press(app, hog::Key::kStart);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() == nav);  // not reloaded, so the tracker was not reset
+  CHECK(app.active_route_name() == "ComputerHog test route");
+}
+
 TEST_CASE("ui: route received prompt Navigate and Later") {
   make_display();
   hog::MemStorage st;
