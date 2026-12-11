@@ -1,0 +1,87 @@
+#include "core/nav/prompter.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace hog {
+namespace {
+
+constexpr double kShowM = 250;
+constexpr double kNearM = 30;
+constexpr Millis kBackMs = 3000;
+constexpr Millis kFinishMs = 5000;
+
+bool same_cue(const std::optional<double>& a, double b) { return a && std::abs(*a - b) < 1.0; }
+
+float relative(float bearing, std::optional<float> heading) {
+  if (!heading) return bearing;
+  float d = bearing - *heading;
+  while (d > 180.f) d -= 360.f;
+  while (d <= -180.f) d += 360.f;
+  return d;
+}
+
+}  // namespace
+
+int Prompter::update(const RideSnapshot& s, Millis now) {
+  p_ = NavPrompt{};
+  if (!s.nav_active) {
+    was_off_ = was_wrong_ = was_finished_ = false;
+    back_until_.reset();
+    finish_until_.reset();
+    return 0;
+  }
+  int beeps = 0;
+  if (s.off_course && !was_off_) beeps = 2;
+  if (!s.off_course && was_off_) back_until_ = now + kBackMs;
+  if (s.wrong_way && !was_wrong_ && !s.off_course) beeps = 2;
+  if (s.route_finished && !was_finished_) {
+    finish_until_ = now + kFinishMs;
+    beeps = std::max(beeps, 1);
+  }
+  was_off_ = s.off_course;
+  was_wrong_ = s.wrong_way;
+  was_finished_ = s.route_finished;
+
+  const float pointer = relative(s.bearing_to_route_deg.value_or(0.f), s.heading_deg);
+  if (s.off_course) {
+    p_.alert = NavAlert::kOffCourse;
+    p_.distance_m = s.off_route_m;
+    p_.pointer_deg = pointer;
+    return beeps;
+  }
+  if (s.wrong_way) {
+    p_.alert = NavAlert::kWrongWay;
+    p_.pointer_deg = pointer;
+    return beeps;
+  }
+  if (back_until_ && now < *back_until_) {
+    p_.alert = NavAlert::kBackOnCourse;
+    return beeps;
+  }
+  back_until_.reset();
+  if (finish_until_ && now < *finish_until_) {
+    p_.alert = NavAlert::kFinished;
+    return beeps;
+  }
+
+  if (s.turn_distance_m && s.next_cue && *s.turn_distance_m <= kShowM) {
+    const double d = *s.turn_distance_m;
+    const double cue_at = s.route_along_m + d;
+    p_.alert = NavAlert::kTurn;
+    p_.kind = *s.next_cue;
+    p_.distance_m = d < 0 ? 0 : d;
+    p_.note = s.next_cue_note;
+    if (s.cue_after_gap_m && s.cue_after) p_.then_kind = s.cue_after;
+    if (d <= kNearM && !same_cue(beeped_near_, cue_at)) {
+      beeped_near_ = beeped_far_ = cue_at;
+      beeps = std::max(beeps, 2);
+    } else if (!same_cue(beeped_far_, cue_at) && !same_cue(beeped_near_, cue_at)) {
+      beeped_far_ = cue_at;
+      beeps = std::max(beeps, 1);
+    }
+  }
+  return beeps;
+}
+
+}  // namespace hog
