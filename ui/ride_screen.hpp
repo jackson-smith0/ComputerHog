@@ -9,10 +9,12 @@
 
 #include "core/nav/prompter.hpp"
 #include "core/ride/profile.hpp"
+#include "core/ride/ride_engine.hpp"
 #include "core/ride/snapshot.hpp"
 #include "ui/field_view.hpp"
 #include "ui/layout.hpp"
 #include "ui/nav_banner.hpp"
+#include "ui/route_pages.hpp"
 #include "ui/status_bar.hpp"
 #include "ui/theme.hpp"
 
@@ -32,7 +34,20 @@ class RideScreen {
   void next_page();
   void prev_page();
   int page_index() const { return page_; }
+  int page_count() const { return static_cast<int>(pages_.size()); }
+  PageKind page_kind() const;
   void update(const RideSnapshot& s);
+  // Where route pages find the route being followed (the engine's navigator, read each time
+  // they draw, so a route swapped in the engine never leaves a stale pointer here).
+  void set_nav_source(const RideEngine* engine) { engine_ = engine; }
+  // With a route loaded and no map page among the rider's pages, a default MAP page is added
+  // first and shown; it goes again when the route is unloaded.
+  void set_route_loaded(bool loaded);
+  // The current route page's message ("No route loaded"), empty when it draws the route or the
+  // page is a data page.
+  std::string route_view_message() const;
+  // Route line points drawn on the current map page.
+  std::size_t map_point_count() const;
   // A large overlay, for example "LAP 2" with the previous lap's time.
   void show_banner(const std::string& title, const std::string& value);
   void hide_banner();
@@ -46,16 +61,21 @@ class RideScreen {
  private:
   struct Page {
     lv_obj_t* container;
+    PageKind kind;
+    std::unique_ptr<RouteView> view;
     std::vector<std::unique_ptr<FieldView>> fields;
     std::vector<FieldId> ids;
   };
+
+  void build_pages(const std::vector<PageLayout>& layouts);
 
   static void on_gesture(lv_event_t* e);
   void show_page(int index);
   void apply_chip(RideTimer::State state);
   void apply_theme_to_frame();
 
-  std::vector<PageLayout> layouts_;
+  std::vector<PageLayout> layouts_;  // the rider's pages
+  bool auto_map_ = false;            // a default MAP page is shown before them
   Units units_;
   int utc_offset_min_;
   ThemeMode mode_ = ThemeMode::kDark;
@@ -63,6 +83,7 @@ class RideScreen {
 
   lv_obj_t* root_;
   std::unique_ptr<StatusBar> status_;
+  lv_obj_t* pages_box_;
   std::vector<Page> pages_;
   std::unique_ptr<NavBanner> nav_;
   NavPrompt nav_prompt_;
@@ -74,6 +95,7 @@ class RideScreen {
   lv_obj_t* banner_value_;
   std::optional<RideTimer::State> chip_state_;
   RideSnapshot last_;
+  const RideEngine* engine_ = nullptr;
 };
 
 }  // namespace hog

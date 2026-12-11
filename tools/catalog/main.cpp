@@ -80,6 +80,9 @@ int main(int argc, char** argv) {
   cJSON_AddNumberToObject(screen, "h", kScreenH);
   cJSON_AddNumberToObject(screen, "status_h", hog::kStatusBarH);
   cJSON_AddNumberToObject(screen, "gap", kGap);
+  // Route pages: the view above the two fields.
+  cJSON_AddNumberToObject(screen, "route_view_h",
+                          hog::route_view_height(kScreenH - hog::kStatusBarH, kGap));
   // Text placement, as baselines: field labels and units sit 3 px from the cell top
   // (hog_text_12); the clock is centred in the status bar (hog_text_14).
   const auto baseline_below = [](int top, const lv_font_t& f) { return top + f.line_height - f.base_line; };
@@ -123,6 +126,7 @@ int main(int argc, char** argv) {
     cJSON_AddStringToObject(o, "key", std::string(t.key).c_str());
     cJSON_AddStringToObject(o, "name", std::string(t.name).c_str());
     cJSON_AddNumberToObject(o, "slots", t.slot_count());
+    cJSON_AddStringToObject(o, "kind", std::string(hog::page_kind_key(t.kind)).c_str());
     const std::vector<hog::FieldId> filler(static_cast<std::size_t>(t.slot_count()),
                                            hog::FieldId::kSpeed);
     const auto page = hog::make_page("X", t.key, filler);

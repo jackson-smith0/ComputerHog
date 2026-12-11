@@ -48,6 +48,8 @@ TEST_CASE("navigator: engine fills nav fields from fixes") {
   CHECK(std::abs(*s.route_ascent_remaining_m - 56) < 4);
   CHECK_FALSE(s.off_course);
   REQUIRE(s.heading_deg.has_value());
+  REQUIRE(s.rider_pos.has_value());
+  CHECK(std::abs(s.rider_pos->lat_deg - e.navigator()->course().pts.front().pos.lat_deg) > 0.01);
 }
 
 TEST_CASE("navigator: eta from average speed") {

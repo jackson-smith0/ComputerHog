@@ -10,8 +10,15 @@
 // Pure layout math for data pages. No LVGL here, so host tests link it directly.
 namespace hog {
 
+// What a page shows above its fields: only fields, or a route view with two fields below it.
+enum class PageKind { kData, kMap, kElevation, kClimb };
+
+std::string_view page_kind_key(PageKind k);  // "data", "map", "elevation", "climb"
+std::optional<PageKind> page_kind_from_key(std::string_view key);
+
 struct PageLayout {
   std::string name;
+  PageKind kind = PageKind::kData;
   std::string layout_key;  // a LayoutTemplate key
   std::vector<std::vector<FieldId>> rows;
   std::vector<int> row_weights;  // same length as rows
@@ -24,6 +31,7 @@ struct LayoutTemplate {
   std::string_view name;
   std::vector<int> row_slots;    // fields per row
   std::vector<int> row_weights;  // relative row heights
+  PageKind kind = PageKind::kData;
   int slot_count() const;
 };
 
@@ -36,11 +44,18 @@ std::optional<PageLayout> make_page(std::string name, std::string_view layout_ke
                                     const std::vector<FieldId>& fields);
 
 std::vector<PageLayout> default_pages();
+// The MAP page shown first when a route is loaded and the rider has no map page.
+PageLayout default_map_page();
 
 struct CellRect {
   int x, y, w, h;
   FieldId field;
 };
+
+// Route pages keep their fields in a strip this tall at the bottom of the page.
+inline constexpr int kRouteFieldsH = 80;
+// Height of the route view above that strip.
+int route_view_height(int page_h, int gap);
 
 // Rows split the height by weight (remainder pixels go to the last row); cells in a row
 // split the width equally. `gap` px separate rows and cells.

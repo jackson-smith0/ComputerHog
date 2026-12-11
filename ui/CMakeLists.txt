@@ -17,6 +17,7 @@ if(HOG_BUILD_SIM)
     status_bar.cpp
     cue_icon.cpp
     nav_banner.cpp
+    route_pages.cpp
     ride_screen.cpp
     choice_screen.cpp
     summary_screen.cpp

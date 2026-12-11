@@ -22,6 +22,7 @@ add_library(hog_core STATIC
   nav/cues.cpp
   nav/route_tracker.cpp
   nav/climbs.cpp
+  nav/route_geometry.cpp
   nav/navigator.cpp
   nav/prompter.cpp
   replay/replay.cpp

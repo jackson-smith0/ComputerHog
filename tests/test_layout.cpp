@@ -86,10 +86,11 @@ TEST_CASE("nothing fits returns smallest") {
 
 TEST_CASE("layout templates") {
   const auto& ts = hog::layout_templates();
-  REQUIRE(ts.size() == 10);
+  REQUIRE(ts.size() == 13);
   const std::vector<std::pair<std::string_view, int>> expected = {
       {"full", 1},   {"two_rows", 2}, {"three_rows", 3}, {"hero_2", 3}, {"two_rows_2", 4},
-      {"grid_4", 4}, {"hero_4", 5},   {"grid_6", 6},     {"hero_6", 7}, {"grid_8", 8}};
+      {"grid_4", 4}, {"hero_4", 5},   {"grid_6", 6},     {"hero_6", 7}, {"grid_8", 8},
+      {"map_2", 2},  {"elevation_2", 2}, {"climb_2", 2}};
   for (std::size_t i = 0; i < ts.size(); ++i) {
     CHECK(ts[i].key == expected[i].first);
     CHECK(ts[i].slot_count() == expected[i].second);

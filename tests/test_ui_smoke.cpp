@@ -304,14 +304,24 @@ TEST_CASE("ui: turn banner floats over a data page") {
   engine.set_route(nav_route());
   hog::App app{engine, hog::ThemeMode::kDark};
   hog::Replay r = nav_replay();
+  REQUIRE(app.ride_screen().page_kind() == hog::PageKind::kMap);  // the default MAP page
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 0);
+  REQUIRE(app.ride_screen().page_kind() == hog::PageKind::kData);  // RIDE
   nav_ride(app, engine, r, 0, 500);  // about 4000 m, 400 m before the first right
   CHECK_FALSE(app.ride_screen().nav_visible());
   nav_ride(app, engine, r, 501, 525);  // about 200 m before it
-  CHECK(app.ride_screen().page_index() == 0);
+  CHECK(app.ride_screen().page_index() == 1);
   CHECK(app.ride_screen().nav_visible());
   CHECK(app.ride_screen().nav_text().rfind("RIGHT ", 0) == 0);
   CHECK(app.ride_screen().nav_text().find(" m") != std::string::npos);
   lv_refr_now(nullptr);
+  // On the map page the turn is in the map's own strip, not floating over it.
+  app.handle({hog::Key::kLap, hog::Press::kLong}, 0);  // a long Lap press toggles the theme
+  app.ride_screen().prev_page();
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
+  CHECK_FALSE(app.ride_screen().nav_visible());
+  app.ride_screen().next_page();
+  CHECK(app.ride_screen().nav_visible());
   nav_ride(app, engine, r, 526, 560);  // well past the turn
   CHECK_FALSE(app.ride_screen().nav_visible());
 }
@@ -357,4 +367,64 @@ TEST_CASE("ui: no route, no banner") {
   ride_for(app, engine, 30);
   CHECK_FALSE(app.ride_screen().nav_visible());
   CHECK(buzzer.counts.empty());
+}
+
+TEST_CASE("ui: map page renders with a route and says No route loaded without one") {
+  make_display();
+  using F = hog::FieldId;
+  const std::vector<hog::PageLayout> pages = {
+      *hog::make_page("MAP", "map_2", {F::kSpeed, F::kTurnDistance}),
+      *hog::make_page("UP", "elevation_2", {F::kDistRemaining, F::kAscentRemaining}),
+      *hog::make_page("HILL", "climb_2", {F::kClimbRemaining, F::kGrade}),
+      *hog::make_page("RIDE", "full", {F::kSpeed})};
+  {
+    hog::RideEngine engine{hog::UserProfile{}};
+    hog::App app{engine, hog::ThemeMode::kDark, 0, pages};
+    CHECK(app.ride_screen().page_count() == 4);
+    for (int i = 0; i < 3; ++i) {
+      CHECK(app.ride_screen().route_view_message() == "No route loaded");
+      lv_refr_now(nullptr);
+      app.ride_screen().next_page();
+    }
+    CHECK(app.ride_screen().page_kind() == hog::PageKind::kData);
+    CHECK(app.ride_screen().route_view_message().empty());
+  }
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(nav_route());
+  hog::App app{engine, hog::ThemeMode::kLight, 0, pages};
+  hog::Replay r = nav_replay();
+  nav_ride(app, engine, r, 0, 300);
+  CHECK(app.ride_screen().page_count() == 4);  // the rider already has a map page
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
+  CHECK(app.ride_screen().route_view_message().empty());
+  CHECK(app.ride_screen().map_point_count() > 10);
+  lv_refr_now(nullptr);
+  app.ride_screen().next_page();
+  CHECK(app.ride_screen().route_view_message().empty());
+  lv_refr_now(nullptr);
+  app.ride_screen().next_page();
+  CHECK(app.ride_screen().route_view_message().empty());  // on the first climb
+  lv_refr_now(nullptr);
+  nav_ride(app, engine, r, 301, 2700);  // past the last climb
+  CHECK(app.ride_screen().route_view_message() == "No climbs ahead");
+  lv_refr_now(nullptr);
+}
+
+TEST_CASE("ui: default map page is shown first when a route loads") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 0);
+  CHECK(app.ride_screen().page_count() == 4);
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kData);
+  engine.set_route(nav_route());
+  app.tick(0);
+  CHECK(app.ride_screen().page_count() == 5);
+  CHECK(app.ride_screen().page_index() == 0);
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
+  lv_refr_now(nullptr);
+  engine.set_route(std::nullopt);
+  app.tick(1000);
+  CHECK(app.ride_screen().page_count() == 4);
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kData);
 }

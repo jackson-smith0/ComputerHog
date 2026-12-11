@@ -27,6 +27,7 @@ PageConfig to_config(const PageLayout& page) {
   PageConfig c;
   c.name = page.name;
   c.layout_key = page.layout_key;
+  c.kind = page.kind;
   for (const auto& row : page.rows) c.fields.insert(c.fields.end(), row.begin(), row.end());
   return c;
 }
@@ -75,6 +76,17 @@ PagesLoad parse_pages_json(std::string_view json) {
       c.name.resize(kMaxPageNameChars);
     }
 
+    const cJSON* kind = cJSON_GetObjectItemCaseSensitive(page, "kind");
+    if (kind != nullptr) {
+      const auto k = cJSON_IsString(kind) ? page_kind_from_key(kind->valuestring) : std::nullopt;
+      if (!k) {
+        const std::string key = cJSON_IsString(kind) ? kind->valuestring : "";
+        load.errors.push_back(page_ref(i, c.name) + ": unknown kind \"" + key + "\"");
+        continue;
+      }
+      c.kind = *k;
+    }
+
     const cJSON* layout = cJSON_GetObjectItemCaseSensitive(page, "layout");
     const LayoutTemplate* t =
         cJSON_IsString(layout) ? find_template(layout->valuestring) : nullptr;
@@ -84,6 +96,11 @@ PagesLoad parse_pages_json(std::string_view json) {
       continue;
     }
     c.layout_key = std::string(t->key);
+    if (t->kind != c.kind) {
+      load.errors.push_back(page_ref(i, c.name) + ": layout \"" + c.layout_key + "\" is not a " +
+                            std::string(page_kind_key(c.kind)) + " layout");
+      continue;
+    }
 
     const cJSON* visible = cJSON_GetObjectItemCaseSensitive(page, "visible");
     c.visible = !cJSON_IsFalse(visible);
@@ -130,6 +147,9 @@ std::string write_pages_json(const std::vector<PageConfig>& pages) {
   for (const PageConfig& p : pages) {
     cJSON* page = cJSON_CreateObject();
     cJSON_AddStringToObject(page, "name", p.name.c_str());
+    if (p.kind != PageKind::kData) {
+      cJSON_AddStringToObject(page, "kind", std::string(page_kind_key(p.kind)).c_str());
+    }
     cJSON_AddStringToObject(page, "layout", p.layout_key.c_str());
     cJSON_AddBoolToObject(page, "visible", p.visible);
     cJSON* fields = cJSON_AddArrayToObject(page, "fields");

@@ -22,6 +22,7 @@ struct RouteState {
   bool wrong_way = false;
   float bearing_to_route_deg = 0;   // absolute bearing from the rider to the nearest route point
   std::optional<float> heading_deg; // from the fix, else from the last 10 m of travel
+  std::optional<LatLon> position;   // the last fix used
   bool finished = false;            // within 30 m of the end after 90% of the route
 };
 

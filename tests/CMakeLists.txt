@@ -14,6 +14,7 @@ add_executable(hog_tests
   test_input.cpp
   test_layout.cpp
   test_pages_file.cpp
+  test_route_geometry.cpp
   test_storage.cpp
   test_lap.cpp
   test_fit.cpp

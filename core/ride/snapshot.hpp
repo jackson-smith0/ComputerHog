@@ -79,6 +79,7 @@ struct RideSnapshot {
   double off_route_m = 0;
   std::optional<float> bearing_to_route_deg;
   std::optional<float> heading_deg;
+  std::optional<LatLon> rider_pos;  // the last fix the route tracker used
   std::optional<std::int64_t> eta_utc_s;
   std::optional<double> climb_remaining_m;
   std::optional<float> climb_ascent_left_m;

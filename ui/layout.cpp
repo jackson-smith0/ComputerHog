@@ -23,9 +23,31 @@ const std::vector<LayoutTemplate>& layout_templates() {
       {"grid_6", "6 fields grid", {2, 2, 2}, {1, 1, 1}},
       {"hero_6", "Big field and 6", {1, 2, 2, 2}, {2, 1, 1, 1}},
       {"grid_8", "8 fields grid", {2, 2, 2, 2}, {1, 1, 1, 1}},
+      {"map_2", "Route map and 2", {2}, {1}, PageKind::kMap},
+      {"elevation_2", "Elevation and 2", {2}, {1}, PageKind::kElevation},
+      {"climb_2", "Climb and 2", {2}, {1}, PageKind::kClimb},
   };
   return kTemplates;
 }
+
+std::string_view page_kind_key(PageKind k) {
+  switch (k) {
+    case PageKind::kData: return "data";
+    case PageKind::kMap: return "map";
+    case PageKind::kElevation: return "elevation";
+    case PageKind::kClimb: return "climb";
+  }
+  return "data";
+}
+
+std::optional<PageKind> page_kind_from_key(std::string_view key) {
+  for (PageKind k : {PageKind::kData, PageKind::kMap, PageKind::kElevation, PageKind::kClimb}) {
+    if (page_kind_key(k) == key) return k;
+  }
+  return std::nullopt;
+}
+
+int route_view_height(int page_h, int gap) { return page_h - kRouteFieldsH - gap; }
 
 const LayoutTemplate* find_template(std::string_view key) {
   for (const LayoutTemplate& t : layout_templates()) {
@@ -41,6 +63,7 @@ std::optional<PageLayout> make_page(std::string name, std::string_view layout_ke
   PageLayout page;
   page.name = std::move(name);
   page.layout_key = std::string(layout_key);
+  page.kind = t->kind;
   page.row_weights = t->row_weights;
   std::size_t next = 0;
   for (int n : t->row_slots) {
@@ -66,15 +89,25 @@ std::vector<PageLayout> default_pages() {
   };
 }
 
+PageLayout default_map_page() {
+  return *make_page("MAP", "map_2", {FieldId::kSpeed, FieldId::kDistRemaining});
+}
+
 std::vector<CellRect> compute_cells(const PageLayout& page, int width, int height, int gap) {
   std::vector<CellRect> out;
   const int n_rows = static_cast<int>(page.rows.size());
   if (n_rows == 0) return out;
   const int total_w = std::accumulate(page.row_weights.begin(), page.row_weights.end(), 0);
-  const int avail = height - gap * (n_rows - 1);
+  // Route pages: the fields fill the strip at the bottom, under the route view.
   int y = 0;
+  if (page.kind != PageKind::kData) {
+    y = route_view_height(height, gap) + gap;
+    height -= y;
+  }
+  const int y0 = y;
+  const int avail = height - gap * (n_rows - 1);
   for (int r = 0; r < n_rows; ++r) {
-    const int h = r == n_rows - 1 ? height - y : avail * page.row_weights[r] / total_w;
+    const int h = r == n_rows - 1 ? y0 + height - y : avail * page.row_weights[r] / total_w;
     const auto& row = page.rows[r];
     const int n = static_cast<int>(row.size());
     const int cw = (width - gap * (n - 1)) / n;

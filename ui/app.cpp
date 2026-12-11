@@ -20,6 +20,7 @@ App::App(RideEngine& engine, ThemeMode initial, int utc_offset_min, std::vector<
       recorder_(recorder),
       buzzer_(buzzer),
       screen_(std::move(pages), engine.profile().units, utc_offset_min) {
+  screen_.set_nav_source(&engine_);
   screen_.set_theme(theme_);
   lv_screen_load(screen_.root());
   refresh();
@@ -176,6 +177,7 @@ void App::tick(Millis now) {
 }
 
 void App::refresh() {
+  screen_.set_route_loaded(engine_.navigator() != nullptr);
   if (mode_ == AppMode::kRide) screen_.update(engine_.snapshot());
 }
 

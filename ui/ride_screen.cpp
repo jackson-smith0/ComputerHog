@@ -31,21 +31,9 @@ RideScreen::RideScreen(std::vector<PageLayout> pages, Units units, int utc_offse
 
   status_ = std::make_unique<StatusBar>(root_);
 
-  const int page_h = kScreenH - kStatusBarH;
-  for (const PageLayout& layout : layouts_) {
-    Page page;
-    page.container = plain_box(root_);
-    lv_obj_set_pos(page.container, 0, kStatusBarH);
-    lv_obj_set_size(page.container, kScreenW, page_h);
-    lv_obj_set_style_bg_opa(page.container, LV_OPA_COVER, 0);  // shows through the gaps
-    lv_obj_set_clickable(page.container, true);
-    lv_obj_add_event_cb(page.container, on_gesture, LV_EVENT_GESTURE, this);
-    for (const CellRect& rect : compute_cells(layout, kScreenW, page_h, kGap)) {
-      page.fields.push_back(std::make_unique<FieldView>(page.container, rect));
-      page.ids.push_back(rect.field);
-    }
-    pages_.push_back(std::move(page));
-  }
+  pages_box_ = plain_box(root_);
+  lv_obj_set_pos(pages_box_, 0, kStatusBarH);
+  lv_obj_set_size(pages_box_, kScreenW, kScreenH - kStatusBarH);
 
   // Above the fields, below the status bar items and the lap banner.
   nav_ = std::make_unique<NavBanner>(root_, 6, kStatusBarH + 6, kScreenW - 12);
@@ -56,14 +44,6 @@ RideScreen::RideScreen(std::vector<PageLayout> pages, Units units, int utc_offse
   lv_obj_set_style_pad_column(dots_, 4, 0);
   // Centered in the status bar, where it cannot cover a value.
   lv_obj_align(dots_, LV_ALIGN_TOP_MID, 0, (kStatusBarH - kDot) / 2);
-  for (std::size_t i = 0; i < pages_.size(); ++i) {
-    lv_obj_t* d = plain_box(dots_);
-    lv_obj_set_size(d, kDot, kDot);
-    lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
-    dot_objs_.push_back(d);
-  }
-
   // Centre of the status bar, in place of the page dots while the ride is not running. That
   // spot is free whatever layout the rider picked.
   chip_ = lv_label_create(root_);
@@ -93,8 +73,67 @@ RideScreen::RideScreen(std::vector<PageLayout> pages, Units units, int utc_offse
   lv_obj_align(banner_value_, LV_ALIGN_RIGHT_MID, -16, 2);
   lv_obj_set_hidden(banner_, true);
 
+  build_pages(layouts_);
   show_page(0);
   set_theme(mode_);
+}
+
+void RideScreen::build_pages(const std::vector<PageLayout>& layouts) {
+  pages_.clear();
+  lv_obj_clean(pages_box_);
+  lv_obj_clean(dots_);
+  dot_objs_.clear();
+  const int page_h = kScreenH - kStatusBarH;
+  for (const PageLayout& layout : layouts) {
+    Page page;
+    page.kind = layout.kind;
+    page.container = plain_box(pages_box_);
+    lv_obj_set_size(page.container, kScreenW, page_h);
+    lv_obj_set_style_bg_opa(page.container, LV_OPA_COVER, 0);  // shows through the gaps
+    lv_obj_set_clickable(page.container, true);
+    lv_obj_add_event_cb(page.container, on_gesture, LV_EVENT_GESTURE, this);
+    page.view = make_route_view(layout.kind, page.container, kScreenW, route_view_height(page_h, kGap));
+    for (const CellRect& rect : compute_cells(layout, kScreenW, page_h, kGap)) {
+      page.fields.push_back(std::make_unique<FieldView>(page.container, rect));
+      page.ids.push_back(rect.field);
+    }
+    pages_.push_back(std::move(page));
+  }
+  for (std::size_t i = 0; i < pages_.size(); ++i) {
+    lv_obj_t* d = plain_box(dots_);
+    lv_obj_set_size(d, kDot, kDot);
+    lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+    dot_objs_.push_back(d);
+  }
+}
+
+void RideScreen::set_route_loaded(bool loaded) {
+  bool has_map = false;
+  for (const PageLayout& l : layouts_) has_map = has_map || l.kind == PageKind::kMap;
+  const bool want = loaded && !has_map;
+  if (want == auto_map_) return;
+  auto_map_ = want;
+  std::vector<PageLayout> pages;
+  if (want) pages.push_back(default_map_page());
+  pages.insert(pages.end(), layouts_.begin(), layouts_.end());
+  build_pages(pages);
+  show_page(0);
+}
+
+PageKind RideScreen::page_kind() const {
+  return pages_.empty() ? PageKind::kData : pages_[static_cast<std::size_t>(page_)].kind;
+}
+
+std::string RideScreen::route_view_message() const {
+  if (pages_.empty() || !pages_[static_cast<std::size_t>(page_)].view) return "";
+  return pages_[static_cast<std::size_t>(page_)].view->message();
+}
+
+std::size_t RideScreen::map_point_count() const {
+  if (page_kind() != PageKind::kMap) return 0;
+  // Only map pages hold a MapView, so this cast cannot go wrong.
+  return static_cast<const MapView*>(pages_[static_cast<std::size_t>(page_)].view.get())->point_count();
 }
 
 RideScreen::~RideScreen() {
@@ -118,6 +157,7 @@ void RideScreen::show_page(int index) {
     }
   }
   apply_theme_to_frame();
+  nav_->show(nav_prompt_, units_, palette(mode_), page_kind() != PageKind::kMap);
   update(last_);
 }
 
@@ -136,7 +176,7 @@ void RideScreen::set_theme(ThemeMode m) {
   mode_ = m;
   apply_theme_to_frame();
   chip_state_.reset();
-  nav_->show(nav_prompt_, units_, palette(mode_));
+  nav_->show(nav_prompt_, units_, palette(mode_), page_kind() != PageKind::kMap);
   update(last_);
 }
 
@@ -194,7 +234,7 @@ std::string RideScreen::banner_text() const {
 
 void RideScreen::show_nav(const NavPrompt& p, Units units) {
   nav_prompt_ = p;
-  nav_->show(p, units, palette(mode_));
+  nav_->show(p, units, palette(mode_), page_kind() != PageKind::kMap);
 }
 
 bool RideScreen::nav_visible() const { return nav_->visible(); }
@@ -203,10 +243,12 @@ std::string RideScreen::nav_text() const { return nav_->text(); }
 
 void RideScreen::update(const RideSnapshot& s) {
   last_ = s;
+  const Navigator* nav = engine_ != nullptr ? engine_->navigator() : nullptr;
   const Palette& p = palette(mode_);
   status_->set(s, utc_offset_min_, p);
   if (!pages_.empty()) {
-    Page& page = pages_[page_];
+    Page& page = pages_[static_cast<std::size_t>(page_)];
+    if (page.view) page.view->update(s, nav, p, units_);
     for (std::size_t i = 0; i < page.fields.size(); ++i) {
       page.fields[i]->set(format_field(page.ids[i], s, units_, utc_offset_min_), p);
     }

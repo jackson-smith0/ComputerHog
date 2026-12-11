@@ -96,6 +96,7 @@ void RouteTracker::on_fix(const GnssFix& f) {
   if (!f.valid || f.hdop > kMaxHdop || xy_.size() < 2) return;
   const XY q = frame_.to_xy(f.pos);
   const bool first = !s_.on_route_known;
+  s_.position = f.pos;
 
   Match m;
   if (first) {

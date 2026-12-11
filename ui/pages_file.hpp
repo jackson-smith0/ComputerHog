@@ -11,7 +11,10 @@
 //
 // { "version": 1,
 //   "pages": [ { "name": "RIDE", "layout": "hero_6", "visible": true,
-//                "fields": ["speed", "power_3s", ...] } ] }
+//                "fields": ["speed", "power_3s", ...] },
+//              { "name": "MAP", "kind": "map", "layout": "map_2",
+//                "fields": ["speed", "turn_distance"] } ] }
+// "kind" is "data" (the default), "map", "elevation" or "climb", and must match the layout.
 namespace hog {
 
 inline constexpr int kMaxPages = 10;
@@ -20,6 +23,7 @@ inline constexpr std::size_t kMaxPageNameChars = 12;
 struct PageConfig {
   std::string name;
   std::string layout_key;
+  PageKind kind = PageKind::kData;
   bool visible = true;
   std::vector<FieldId> fields;  // template slots, row by row
 };

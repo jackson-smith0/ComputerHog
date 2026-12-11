@@ -96,3 +96,43 @@ TEST_CASE("missing names get a default") {
   REQUIRE(load.pages.size() == 1);
   CHECK(load.pages[0].name == "PAGE 1");
 }
+
+TEST_CASE("pages: kind map with two fields round-trips; unknown kind is skipped with an error") {
+  auto load = hog::parse_pages_json(R"({"version": 1, "pages": [
+    {"name": "MAP", "kind": "map", "layout": "map_2", "fields": ["speed", "turn_distance"]},
+    {"name": "UP", "kind": "elevation", "layout": "elevation_2", "fields": ["dist_remaining", "ascent_remaining"]},
+    {"name": "HILL", "kind": "climb", "layout": "climb_2", "fields": ["climb_remaining", "grade"]},
+    {"name": "X", "kind": "radar", "layout": "full", "fields": ["speed"]},
+    {"name": "Y", "kind": "map", "layout": "full", "fields": ["speed"]},
+    {"name": "Z", "layout": "map_2", "fields": ["speed", "cadence"]},
+    {"name": "D", "layout": "full", "fields": ["speed"]}
+  ]})");
+  CHECK(has_error(load, "unknown kind \"radar\""));
+  CHECK(has_error(load, "layout \"full\" is not a map layout"));
+  CHECK(has_error(load, "layout \"map_2\" is not a data layout"));
+  REQUIRE(load.pages.size() == 4);
+  CHECK(load.pages[0].kind == hog::PageKind::kMap);
+  CHECK(load.pages[0].rows == std::vector<std::vector<FieldId>>{{FieldId::kSpeed, FieldId::kTurnDistance}});
+  CHECK(load.pages[1].kind == hog::PageKind::kElevation);
+  CHECK(load.pages[2].kind == hog::PageKind::kClimb);
+  CHECK(load.pages[3].kind == hog::PageKind::kData);
+
+  const std::string json = hog::write_pages_json(load.configs);
+  CHECK(json.find("\"kind\":\t\"map\"") != std::string::npos);
+  auto again = hog::parse_pages_json(json);
+  CHECK(again.errors.empty());
+  REQUIRE(again.pages.size() == 4);
+  CHECK(again.pages[0].kind == hog::PageKind::kMap);
+  CHECK(again.pages[2].layout_key == "climb_2");
+}
+
+TEST_CASE("pages: route page fields sit in an 80 px strip at the bottom") {
+  const auto page = hog::make_page("MAP", "map_2", {FieldId::kSpeed, FieldId::kTurnDistance});
+  REQUIRE(page.has_value());
+  const auto cells = hog::compute_cells(*page, 240, 300, 2);
+  REQUIRE(cells.size() == 2);
+  CHECK(cells[0].y == 220);
+  CHECK(cells[0].h == 80);
+  CHECK(cells[1].x == 121);
+  CHECK(hog::route_view_height(300, 2) == 218);
+}

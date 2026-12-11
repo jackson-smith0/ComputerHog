@@ -27,6 +27,7 @@ void Navigator::fill(RideSnapshot& s) const {
   s.off_course = r.off_course;
   s.wrong_way = r.wrong_way;
   s.heading_deg = r.heading_deg;
+  s.rider_pos = r.position;
   if (!r.on_route_known) return;
   s.route_along_m = r.along_m;
   s.off_route_m = r.off_m;
