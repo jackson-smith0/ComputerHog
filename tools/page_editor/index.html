@@ -24,8 +24,10 @@
     <section class="pages" aria-label="Pages">
       <h2>Pages</h2>
       <ol id="page-list" class="page-list"></ol>
-      <button id="add-page" type="button" class="add">Add page</button>
-      <p class="hint">Pages show in this order. Press the top button on the device to move to the next one.</p>
+      <button id="add-page" type="button" class="add" aria-haspopup="menu">Add page</button>
+      <div id="add-menu" class="add-menu" role="menu" hidden></div>
+      <p class="hint">Pages show in this order. Press the top button on the device to move to the next one.
+        Route pages show the route you are following and say "No route loaded" without one.</p>
     </section>
 
     <section class="device" aria-label="Preview">

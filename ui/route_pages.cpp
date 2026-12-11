@@ -13,7 +13,6 @@
 namespace hog {
 namespace {
 
-constexpr int kStripH = 60;
 constexpr int kChartMinRangeM = 30;
 constexpr double kClimbSegmentM = 100;
 constexpr double kMetersPerMile = 1609.344;
@@ -56,7 +55,9 @@ std::string height(double m, Units u) {
   return u == Units::kMetric ? fmt("%.0f m", m) : fmt("%.0f ft", m * kFeetPerMeter);
 }
 
-lv_color_t band_color(int band) {
+}  // namespace
+
+lv_color_t grade_band_color(int band) {
   switch (band) {
     case 0: return lv_color_hex(0x27AE60);
     case 1: return lv_color_hex(0xF2C94C);
@@ -64,8 +65,6 @@ lv_color_t band_color(int band) {
     default: return lv_color_hex(0xEB5757);
   }
 }
-
-}  // namespace
 
 // ---- RouteView ----------------------------------------------------------------------------
 
@@ -152,7 +151,7 @@ void ProfileChart::on_draw(lv_event_t* e) {
 
 MapView::MapView(lv_obj_t* parent, int w, int h) : RouteView(parent, w, h) {
   strip_ = plain_box(root_);
-  lv_obj_set_size(strip_, w, kStripH);
+  lv_obj_set_size(strip_, w, kMapStripH);
   lv_obj_set_style_bg_opa(strip_, LV_OPA_COVER, 0);
   icon_ = std::make_unique<CueIcon>(strip_, 44);
   lv_obj_align(icon_->root(), LV_ALIGN_LEFT_MID, 10, 0);
@@ -163,8 +162,8 @@ MapView::MapView(lv_obj_t* parent, int w, int h) : RouteView(parent, w, h) {
   lv_obj_align(strip_word_, LV_ALIGN_RIGHT_MID, -10, 0);
 
   map_ = plain_box(root_);
-  lv_obj_set_pos(map_, 0, kStripH);
-  lv_obj_set_size(map_, w, h - kStripH);
+  lv_obj_set_pos(map_, 0, kMapStripH);
+  lv_obj_set_size(map_, w, h - kMapStripH);
   ridden_ = lv_line_create(map_);
   ahead_ = lv_line_create(map_);
   for (lv_obj_t* l : {ridden_, ahead_}) lv_obj_set_style_line_rounded(l, true, 0);
@@ -178,7 +177,7 @@ MapView::MapView(lv_obj_t* parent, int w, int h) : RouteView(parent, w, h) {
 
   // A chevron pointing up at the rider's spot, two thirds of the way down.
   const int cx = w / 2;
-  const int cy = 3 * (h - kStripH) / 4;
+  const int cy = 3 * (h - kMapStripH) / 4;
   rider_pts_ = {{cx, cy - 13}, {cx + 10, cy + 10}, {cx, cy + 4}, {cx - 10, cy + 10}, {cx, cy - 13}};
   rider_ = lv_line_create(map_);
   lv_line_set_points(rider_, rider_pts_.data(), static_cast<std::uint32_t>(rider_pts_.size()));
@@ -216,7 +215,7 @@ void MapView::update(const RideSnapshot& s, const Navigator* nav, const Palette&
   }
 
   // Map.
-  const int mh = h_ - kStripH;
+  const int mh = h_ - kMapStripH;
   lv_obj_set_style_bg_color(map_, p.bg, 0);
   lv_obj_set_style_bg_opa(map_, LV_OPA_COVER, 0);
   const double ahead = choose_map_span(s.turn_distance_m, s.speed_mps);
@@ -328,7 +327,7 @@ void ClimbView::update(const RideSnapshot& s, const Navigator* nav, const Palett
     const auto e0 = elevation_at(c, seg0);
     const auto e1 = elevation_at(c, seg1);
     const float grade = (e0 && e1 && seg1 > seg0) ? static_cast<float>((*e1 - *e0) / (seg1 - seg0) * 100) : 0.f;
-    colors.push_back(band_color(grade_band(grade)));
+    colors.push_back(grade_band_color(grade_band(grade)));
     if (along >= d) marker = i;
   }
   if (along < climb->start_m || along > climb->end_m) marker.reset();

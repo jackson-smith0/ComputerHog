@@ -10,6 +10,15 @@
   // Used to fill new slots, skipping fields already on the page.
   const PREFERRED = ['speed', 'power_3s', 'heart_rate', 'distance', 'moving_time', 'avg_speed',
                      'ascent', 'cadence', 'grade', 'avg_power', 'normalized_power', 'altitude'];
+  // Page kinds: a data page holds only fields; route pages draw a route view above two fields.
+  const KINDS = {
+    data: { name: 'Data page', short: 'Data', page: 'PAGE', fields: [] },
+    map: { name: 'Route map', short: 'Route map', page: 'MAP', fields: ['speed', 'dist_remaining'] },
+    elevation: { name: 'Elevation', short: 'Elevation', page: 'ELEVATION', fields: ['dist_remaining', 'ascent_remaining'] },
+    climb: { name: 'Climb', short: 'Climb', page: 'CLIMB', fields: ['climb_remaining', 'climb_ascent_left'] },
+  };
+  const kindOf = (page) => page.kind || 'data';
+  const templatesFor = (kind) => C.templates.filter((t) => t.kind === kind);
 
   const state = {
     pages: clonePages(C.defaults),
@@ -21,7 +30,7 @@
   const $ = (id) => document.getElementById(id);
 
   function clonePages(pages) {
-    return pages.map((p) => ({ name: p.name, layout: p.layout, visible: p.visible !== false, fields: p.fields.slice() }));
+    return pages.map((p) => ({ name: p.name, kind: p.kind || 'data', layout: p.layout, visible: p.visible !== false, fields: p.fields.slice() }));
   }
 
   function el(tag, attrs, parent) {
@@ -107,9 +116,11 @@
         checkVisible();
       });
       const t = templateByKey.get(page.layout);
-      el('span', { text: 'Show \u00b7 ' + t.slots + (t.slots === 1 ? ' field' : ' fields') }, show);
+      const kind = kindOf(page) === 'data' ? '' : KINDS[kindOf(page)].short + ' \u00b7 ';
+      el('span', { text: 'Show \u00b7 ' + kind + t.slots + (t.slots === 1 ? ' field' : ' fields') }, show);
     });
     $('add-page').disabled = state.pages.length >= C.max_pages;
+    if ($('add-page').disabled) $('add-menu').hidden = true;
   }
 
   function select(i) {
@@ -141,14 +152,17 @@
     checkVisible();
   }
 
-  function addPage() {
+  function addPage(kind) {
+    $('add-menu').hidden = true;
     if (state.pages.length >= C.max_pages) return;
-    const layout = 'hero_4';
+    const layout = kind === 'data' ? 'hero_4' : templatesFor(kind)[0].key;
+    const name = kind === 'data' ? 'PAGE ' + (state.pages.length + 1) : KINDS[kind].page;
     state.pages.push({
-      name: 'PAGE ' + (state.pages.length + 1),
+      name,
+      kind,
       layout,
       visible: true,
-      fields: fillFields([], templateByKey.get(layout).slots),
+      fields: fillFields(KINDS[kind].fields, templateByKey.get(layout).slots),
     });
     state.selected = state.pages.length - 1;
     renderAll();
@@ -180,6 +194,73 @@
     }, svg);
   }
 
+  // A fixed sample drawing for route pages, in the device's colours and proportions.
+  function drawRouteView(svg, kind, theme, top) {
+    const w = C.screen.w, h = C.screen.route_view_h;
+    const g = el('svg:g', { class: 'route-view', 'data-kind': kind }, svg);
+    el('svg:rect', { x: 0, y: top, width: w, height: h, fill: theme.bg }, g);
+    const text = (x, y, size, fill, t, extra) => el('svg:text', Object.assign({
+      x, y, fill, 'font-family': 'HogText', 'font-size': size, text: t,
+    }, extra || {}), g);
+
+    if (kind === 'map') {
+      const sh = C.screen.map_strip_h;
+      el('svg:rect', { x: 0, y: top, width: w, height: sh, fill: theme.surface }, g);
+      // Right-turn arrow, as drawn by ui/cue_icon.cpp (56 px box scaled to 44 px).
+      const k = 44 / 56, ox = 10, oy = top + (sh - 44) / 2;
+      const P = (x, y) => (ox + x * k) + ' ' + (oy + y * k);
+      el('svg:path', { d: 'M ' + P(22, 50) + ' L ' + P(22, 24) + ' L ' + P(48, 24) + ' M ' + P(38, 13) + ' L ' + P(48, 24) + ' L ' + P(38, 35),
+                       fill: 'none', stroke: theme.accent, 'stroke-width': 6 * k * 1.3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, g);
+      el('svg:text', { x: 64, y: top + sh / 2 + 16, fill: theme.text, 'font-family': 'HogNum', 'font-size': 44, text: '160' }, g);
+      text(64 + 70, top + sh / 2 + 14, 18, theme.text, 'm');
+      text(w - 10, top + sh / 2 + 5, 14, theme.text, 'RIGHT', { 'text-anchor': 'end' });
+      const mh = h - sh, my = top + sh, cx = w / 2, cy = my + mh * 3 / 4;
+      el('svg:path', { d: 'M ' + cx + ' ' + (my + mh) + ' L ' + cx + ' ' + cy, stroke: theme.text_muted, 'stroke-width': 5, 'stroke-linecap': 'round', fill: 'none' }, g);
+      const turnY = cy - mh * 0.5;
+      el('svg:path', { d: 'M ' + cx + ' ' + cy + ' L ' + cx + ' ' + turnY + ' L ' + (w + 10) + ' ' + turnY,
+                       stroke: theme.accent, 'stroke-width': 8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', fill: 'none' }, g);
+      el('svg:circle', { cx, cy: turnY, r: 6, fill: theme.bg, stroke: theme.text, 'stroke-width': 4 }, g);
+      el('svg:path', { d: 'M ' + cx + ' ' + (cy - 13) + ' L ' + (cx + 10) + ' ' + (cy + 10) + ' L ' + cx + ' ' + (cy + 4) + ' L ' + (cx - 10) + ' ' + (cy + 10) + ' Z',
+                       stroke: theme.text, 'stroke-width': 5, 'stroke-linejoin': 'round', fill: 'none' }, g);
+      return;
+    }
+
+    // Profiles: bars two pixels wide, as ui/route_pages.cpp draws them.
+    const chart = (x, y, cw, ch, heights, colorAt, marker) => {
+      const lo = Math.min(...heights), range = Math.max(Math.max(...heights) - lo, 30);
+      const n = heights.length;
+      heights.forEach((v, i) => {
+        const top2 = y + ch - Math.round((v - lo) / range * (ch - 10)) - 2;
+        el('svg:rect', { x: x + Math.floor(i * cw / n), y: top2, width: Math.ceil(cw / n), height: y + ch - top2, fill: colorAt(i) }, g);
+      });
+      if (marker !== undefined) {
+        const mx = x + (2 * marker + 1) * cw / (2 * n);
+        const my = y + ch - Math.round((heights[marker] - lo) / range * (ch - 10)) - 2;
+        el('svg:rect', { x: mx - 1, y, width: 2, height: ch, fill: theme.text }, g);
+        el('svg:circle', { cx: mx, cy: my, r: 6, fill: theme.text, stroke: '#FFFFFF', 'stroke-width': 2 }, g);
+      }
+    };
+    const cw = w - 16, n = Math.floor(cw / 2);
+    if (kind === 'elevation') {
+      text(8, top + 18, 12, theme.text_muted, 'ELEVATION', { 'letter-spacing': 1 });
+      text(w - 8, top + 18, 14, theme.text, '82.4 km   1240 m', { 'text-anchor': 'end' });
+      const heights = Array.from({ length: n }, (_, i) => {
+        const t = i / (n - 1);
+        return 200 + 380 * Math.exp(-((t - 0.3) ** 2) / 0.006) + 260 * Math.exp(-((t - 0.68) ** 2) / 0.01) + 40 * Math.sin(t * 19);
+      });
+      const at = Math.round(n * 0.38);
+      chart(8, top + 30, cw, h - 38, heights, (i) => (i <= at ? theme.accent : theme.text_muted), at);
+      return;
+    }
+    text(8, top + 22, 18, theme.text, 'CLIMB 1 of 3');
+    text(8, top + 44, 14, theme.text_muted, '1.8 km and 96 m to the top');
+    const grades = [3.5, 5, 6, 8, 9.5, 11, 7, 4.5];
+    let ele = 0;
+    const heights = Array.from({ length: n }, (_, i) => { ele += grades[Math.floor(i * grades.length / n)] / 10; return ele; });
+    const band = (g2) => (g2 < 4 ? 0 : g2 < 7 ? 1 : g2 <= 10 ? 2 : 3);
+    chart(8, top + 52, cw, h - 60, heights, (i) => C.grade_bands[band(grades[Math.floor(i * grades.length / n)])], Math.round(n * 0.45));
+  }
+
   function renderPreview() {
     const svg = $('preview');
     svg.textContent = '';
@@ -191,6 +272,7 @@
     el('svg:rect', { x: 0, y: 0, width: C.screen.w, height: C.screen.h, fill: theme.bg }, svg);
     drawStatusBar(svg, theme);
     el('svg:rect', { x: 0, y: top, width: C.screen.w, height: C.screen.h - top, fill: theme.divider }, svg);
+    if (kindOf(page) !== 'data') drawRouteView(svg, kindOf(page), theme, top);
 
     t.cells.forEach((cell, slot) => {
       const field = fieldByKey.get(page.fields[slot]);
@@ -229,7 +311,7 @@
     const list = $('layout-list');
     list.textContent = '';
     const page = state.pages[state.selected];
-    for (const t of C.templates) {
+    for (const t of templatesFor(kindOf(page))) {
       const b = el('button', { type: 'button', class: 'layout-option' + (t.key === page.layout ? ' on' : ''), 'data-layout': t.key }, list);
       const mini = el('svg:svg', { viewBox: '0 0 240 300', 'aria-hidden': 'true' }, b);
       // Cells inset so the gaps stay visible at thumbnail size; a big first field is darker.
@@ -303,13 +385,16 @@
     const pages = [], problems = [];
     data.pages.slice(0, C.max_pages).forEach((p, i) => {
       const where = 'Page ' + (i + 1) + (p && p.name ? ' (' + p.name + ')' : '');
+      const kind = (p && p.kind) || 'data';
+      if (!KINDS[kind]) { problems.push(where + ': unknown kind, skipped.'); return; }
       const t = p && templateByKey.get(p.layout);
       if (!t) { problems.push(where + ': unknown layout, skipped.'); return; }
+      if (t.kind !== kind) { problems.push(where + ': layout does not match the page kind, skipped.'); return; }
       if (!Array.isArray(p.fields) || p.fields.some((k) => !fieldByKey.has(k))) {
         problems.push(where + ': unknown field, skipped.'); return;
       }
       if (p.fields.length !== t.slots) { problems.push(where + ': wrong number of fields, skipped.'); return; }
-      pages.push({ name: cleanName(p.name) || 'PAGE ' + (i + 1), layout: p.layout, visible: p.visible !== false, fields: p.fields.slice() });
+      pages.push({ name: cleanName(p.name) || 'PAGE ' + (i + 1), kind, layout: p.layout, visible: p.visible !== false, fields: p.fields.slice() });
     });
     if (data.pages.length > C.max_pages) problems.push('Only the first ' + C.max_pages + ' pages are used.');
     if (!pages.length) return { error: 'No usable pages in this file.' };
@@ -331,7 +416,10 @@
   }
 
   function save() {
-    const data = { version: 1, pages: state.pages.map((p) => ({ name: p.name, layout: p.layout, visible: p.visible, fields: p.fields })) };
+    // Same form as the firmware writes: "kind" only for route pages.
+    const data = { version: 1, pages: state.pages.map((p) => Object.assign(
+      { name: p.name }, kindOf(p) === 'data' ? {} : { kind: p.kind },
+      { layout: p.layout, visible: p.visible, fields: p.fields })) };
     const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
     const a = el('a', { href: URL.createObjectURL(blob), download: 'pages.json' }, document.body);
     a.click();
@@ -353,7 +441,11 @@
     renderLayouts();
   }
 
-  $('add-page').addEventListener('click', addPage);
+  for (const [kind, k] of Object.entries(KINDS)) {
+    const b = el('button', { type: 'button', class: 'add-kind', 'data-kind': kind, role: 'menuitem', text: k.name }, $('add-menu'));
+    b.addEventListener('click', () => addPage(kind));
+  }
+  $('add-page').addEventListener('click', () => { $('add-menu').hidden = !$('add-menu').hidden; });
   $('save').addEventListener('click', save);
   $('load').addEventListener('click', () => $('load-file').click());
   $('load-file').addEventListener('change', (e) => {
@@ -371,7 +463,11 @@
   $('theme-dark').addEventListener('click', () => setTheme('dark'));
   $('picker-close').addEventListener('click', closePicker);
   $('picker').addEventListener('click', (e) => { if (e.target === $('picker')) closePicker(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('picker').hidden) closePicker(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('picker').hidden) closePicker();
+    $('add-menu').hidden = true;
+  });
 
   renderAll();
 })();

@@ -18,6 +18,7 @@
 #include "ui/fonts/fonts.hpp"
 #include "ui/layout.hpp"
 #include "ui/pages_file.hpp"
+#include "ui/route_pages.hpp"
 #include "ui/status_bar.hpp"
 #include "ui/theme.hpp"
 
@@ -45,7 +46,18 @@ hog::RideSnapshot sample_snapshot() {
     replay.advance_to(static_cast<hog::Millis>(s) * 1000, engine);
     engine.tick(static_cast<hog::Millis>(s) * 1000);
   }
-  return engine.snapshot();
+  hog::RideSnapshot s = engine.snapshot();
+  // Route fields as if following the route the editor's route page samples show: 82.4 km with
+  // 1240 m of climbing, the next right turn 160 m away and 96 m left on the first climb.
+  s.nav_active = true;
+  s.turn_distance_m = 160;
+  s.next_cue = hog::CueKind::kRight;
+  s.route_remaining_m = 51100;
+  s.route_ascent_remaining_m = 760;
+  if (s.utc_s) s.eta_utc_s = *s.utc_s + 7020;
+  s.climb_remaining_m = 1800;
+  s.climb_ascent_left_m = 96;
+  return s;
 }
 
 cJSON* palette_json(hog::ThemeMode m) {
@@ -95,6 +107,9 @@ int main(int argc, char** argv) {
   cJSON_AddNumberToObject(text, "clock_size", 14);
   cJSON_AddNumberToObject(text, "clock_baseline",
                           baseline_below((hog::kStatusBarH - hog_text_14.line_height) / 2, hog_text_14));
+  cJSON_AddNumberToObject(screen, "map_strip_h", hog::kMapStripH);
+  cJSON* bands = cJSON_AddArrayToObject(root, "grade_bands");
+  for (int b = 0; b < 4; ++b) cJSON_AddItemToArray(bands, cJSON_CreateString(hex(hog::grade_band_color(b)).c_str()));
   cJSON_AddNumberToObject(root, "max_pages", hog::kMaxPages);
   cJSON_AddNumberToObject(root, "max_name_chars", static_cast<double>(hog::kMaxPageNameChars));
 

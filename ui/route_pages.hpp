@@ -16,6 +16,12 @@
 
 namespace hog {
 
+// Height of the next-turn strip at the top of the map view.
+inline constexpr int kMapStripH = 60;
+
+// Colour of a gradient band from grade_band(): green, yellow, orange, red.
+lv_color_t grade_band_color(int band);
+
 // The upper part of a route page. Each view owns its LVGL objects inside a w x h box and
 // redraws from the snapshot and the navigator (null when no route is loaded).
 // Holds raw `this` in LVGL callbacks, so views are neither copyable nor movable.

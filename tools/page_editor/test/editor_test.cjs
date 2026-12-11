@@ -68,14 +68,32 @@ function check(cond, msg) {
   // Hide POWER, add a page, rename it.
   await page.click('.page-item:nth-child(2) .page-visible');
   await page.click('#add-page');
+  await page.click('.add-kind[data-kind="data"]');
   const count = await page.$$eval('.page-item', (els) => els.length);
   check(count === 5, 'pages after add: ' + count);
   await page.fill('.page-item:nth-child(5) .page-name', 'climbing day');
   const renamed = await page.$eval('.page-item:nth-child(5) .page-name', (e) => e.value);
   check(renamed === 'CLIMBING DAY', 'names are upper case: ' + renamed);
 
+  // Add a route map page: its preview draws a sample map above two fields, and only the map
+  // layout is offered.
+  await page.click('#add-page');
+  await page.click('.add-kind[data-kind="map"]');
+  check(await page.$$eval('.page-item', (els) => els.length) === 6, 'pages after adding a map');
+  check(await page.$('#preview .route-view[data-kind="map"]') !== null, 'map preview drawn');
+  await checkCells('map_2');
+  const offered = await page.$$eval('.layout-option', (els) => els.map((e) => e.dataset.layout));
+  check(JSON.stringify(offered) === JSON.stringify(['map_2']), 'layouts offered for a map page: ' + offered);
+  await page.click('#preview rect.cell[data-slot="0"]');
+  await page.click('.field-option[data-field="speed"]');
+  await page.click('#preview rect.cell[data-slot="1"]');
+  await page.click('.field-option[data-field="turn_distance"]');
+  const mapLabels = await page.$$eval('#preview text.label', (els) => els.map((e) => e.textContent));
+  check(JSON.stringify(mapLabels) === JSON.stringify(['SPEED', 'TURN']), 'map labels: ' + mapLabels);
+
   // The theme toggle repaints the preview.
   await page.click('#theme-dark');
+  await page.click('.page-item:nth-child(1)');
   const bg = await page.$eval('#preview rect.cell', (e) => e.getAttribute('fill'));
   check(bg === cat.themes.dark.bg, 'dark cell fill: ' + bg);
 
@@ -85,7 +103,11 @@ function check(cond, msg) {
   await download.saveAs(outFile);
   const saved = JSON.parse(fs.readFileSync(outFile, 'utf8'));
   check(saved.version === 1, 'version ' + saved.version);
-  check(saved.pages.length === 5, 'saved pages ' + saved.pages.length);
+  check(saved.pages.length === 6, 'saved pages ' + saved.pages.length);
+  check(saved.pages[0].kind === undefined, 'data pages are written without a kind');
+  check(saved.pages[5].kind === 'map' && saved.pages[5].layout === 'map_2', 'saved map page ' + JSON.stringify(saved.pages[5]));
+  check(JSON.stringify(saved.pages[5].fields) === JSON.stringify(['speed', 'turn_distance']),
+        'saved map fields ' + saved.pages[5].fields);
   check(saved.pages[0].layout === 'grid_4', 'saved layout ' + saved.pages[0].layout);
   check(JSON.stringify(saved.pages[0].fields) === JSON.stringify(['cadence', 'power_3s', 'heart_rate', 'distance']),
         'saved fields ' + saved.pages[0].fields);
@@ -94,19 +116,35 @@ function check(cond, msg) {
 
   // Load reads a file back in.
   await page.setInputFiles('#load-file', outFile);
-  await page.waitForFunction(() => document.querySelectorAll('.page-item').length === 5);
+  await page.waitForFunction(() => document.querySelectorAll('.page-item').length === 6);
+
+  // A file with a climb page (and a page whose kind does not match its layout) loads.
+  const climbFile = path.join(outDir, 'climb_pages.json');
+  fs.writeFileSync(climbFile, JSON.stringify({ version: 1, pages: [
+    { name: 'RIDE', layout: 'full', fields: ['speed'] },
+    { name: 'HILL', kind: 'climb', layout: 'climb_2', fields: ['climb_remaining', 'grade'] },
+    { name: 'BAD', kind: 'map', layout: 'full', fields: ['speed'] },
+  ] }));
+  await page.setInputFiles('#load-file', climbFile);
+  await page.waitForFunction(() => document.querySelectorAll('.page-item').length === 2);
+  await page.click('.page-item:nth-child(2)');
+  check(await page.$('#preview .route-view[data-kind="climb"]') !== null, 'climb preview drawn');
+  const note = await page.$eval('#notice', (e) => e.textContent);
+  check(/BAD/.test(note), 'mismatched page reported: ' + note);
+  await page.setInputFiles('#load-file', outFile);
+  await page.waitForFunction(() => document.querySelectorAll('.page-item').length === 6);
 
   await page.screenshot({ path: outFile.replace(/\.json$/, '.png') });
   check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
   await browser.close();
 
-  // The simulator reads the saved file without complaint: 4 visible pages x 2 themes.
+  // The simulator reads the saved file without complaint: 5 visible pages x 2 themes.
   const run = spawnSync(sim, ['--pages', outFile, '--headless', '--at', '900', '--out', path.join(outDir, 'screens')],
                         { encoding: 'utf8' });
   check(run.status === 0, 'hog_sim exit ' + run.status);
   check(!/pages\.json/.test(run.stderr), 'hog_sim reported problems: ' + run.stderr);
   const pngs = fs.existsSync(path.join(outDir, 'screens')) ? fs.readdirSync(path.join(outDir, 'screens')) : [];
-  check(pngs.length === 8, 'simulator screenshots: ' + pngs.length);
+  check(pngs.length === 10, 'simulator screenshots: ' + pngs.length);
 
   if (failures.length) {
     console.error(failures.join('\n'));
