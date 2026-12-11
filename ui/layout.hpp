@@ -57,4 +57,8 @@ int digit_height(int px);
 // digit height + 22 <= h (label row and bottom padding). Falls back to k24.
 NumeralSize choose_numeral_size(int cell_w, int cell_h, int max_chars);
 
+// y of the value's baseline inside a cell: digits centred below the 22 px label row, but never
+// lower than 6 px above the bottom edge.
+int value_baseline(int cell_h, NumeralSize s);
+
 }  // namespace hog

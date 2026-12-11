@@ -48,3 +48,18 @@ if(HOG_BUILD_SIM)
             -DPAGES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/pages_custom.json
             -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sim_custom_pages.cmake)
 endif()
+
+if(HOG_BUILD_SIM)
+  add_test(NAME page_editor_catalog_current
+    COMMAND ${CMAKE_COMMAND} -DCATALOG=$<TARGET_FILE:hog_catalog>
+            -DOUT=${CMAKE_BINARY_DIR}/catalog.js -DEDITOR=${PROJECT_SOURCE_DIR}/tools/page_editor
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/test_editor_catalog.cmake)
+endif()
+
+find_program(NODE_EXECUTABLE node)
+if(HOG_BUILD_SIM AND NODE_EXECUTABLE)
+  add_test(NAME page_editor
+    COMMAND ${NODE_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/page_editor/test/editor_test.cjs
+            ${PROJECT_SOURCE_DIR}/tools/page_editor ${CMAKE_BINARY_DIR}/page_editor $<TARGET_FILE:hog_sim>)
+  set_tests_properties(page_editor PROPERTIES SKIP_RETURN_CODE 77)
+endif()

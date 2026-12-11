@@ -114,4 +114,11 @@ NumeralSize choose_numeral_size(int cell_w, int cell_h, int max_chars) {
   return NumeralSize::k24;
 }
 
+int value_baseline(int cell_h, NumeralSize s) {
+  constexpr int kLabelRow = 22;
+  constexpr int kBottomPad = 6;
+  const int centred = kLabelRow + (cell_h - kBottomPad - kLabelRow + digit_height(numeral_px(s))) / 2;
+  return centred < cell_h - kBottomPad ? centred : cell_h - kBottomPad;
+}
+
 }  // namespace hog

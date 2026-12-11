@@ -31,6 +31,10 @@ for px in 18 14 12; do
     --font "$cache/BarlowSemiCondensed-Medium.ttf" -r 0x20-0x7E,0xB0 \
     --lv-font-name "hog_text_$px" --lv-include lvgl.h -o "$out/hog_text_$px.c"
 done
+# Same fonts for the page editor preview.
+python3 "$here/web_fonts.py" "$cache/num.ttf" "$cache/BarlowSemiCondensed-Medium.ttf" \
+  "$root/tools/page_editor/fonts.css"
+
 # Keep machine-specific paths out of the committed files.
 sed -i "s|$root/||g" "$out"/*.c
 echo "fonts written to $out"

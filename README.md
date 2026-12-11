@@ -20,6 +20,25 @@ are regenerated with `tools/update_screens.sh`, and CI fails if they no longer m
 | <img src="docs/screens/RIDE-light-900s.png" width="180" alt="Ride page, light theme"> | <img src="docs/screens/POWER-light-900s.png" width="180" alt="Power page, light theme"> | <img src="docs/screens/CLIMB-light-900s.png" width="180" alt="Climb page, light theme"> | <img src="docs/screens/TIME-light-900s.png" width="180" alt="Time page, light theme"> |
 | <img src="docs/screens/RIDE-dark-900s.png" width="180" alt="Ride page, dark theme"> | <img src="docs/screens/POWER-dark-900s.png" width="180" alt="Power page, dark theme"> | <img src="docs/screens/CLIMB-dark-900s.png" width="180" alt="Climb page, dark theme"> | <img src="docs/screens/TIME-dark-900s.png" width="180" alt="Time page, dark theme"> |
 
+## Customize your pages
+
+Open `tools/page_editor/index.html` in any browser, straight from disk. Choose how many pages you want, a
+layout for each page (1 to 8 fields from 10 tuned layouts), and the metric in each field. The preview uses
+the device's own layout rules, fonts and colours, so what you see is what the screen shows. Save writes a
+`pages.json` file.
+
+<img src="docs/page-editor.png" width="720" alt="The page editor with the RIDE page selected">
+
+Load the file in the simulator to try it:
+
+```bash
+./build/platform/sim/hog_sim --pages pages.json
+```
+
+If a page in the file has a problem (an unknown field, the wrong number of fields for its layout), that
+page is skipped and the reason is printed. If no usable page is left, the default pages are shown. Later
+the device will serve this editor over home Wi-Fi and read the file itself.
+
 ## Build and test (host)
 
 Requires CMake 3.24+, Ninja and a C++20 compiler. The simulator also needs SDL2 (`libsdl2-dev`).

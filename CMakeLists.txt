@@ -42,6 +42,7 @@ endif()
 add_subdirectory(ui)
 if(HOG_BUILD_SIM)
   add_subdirectory(platform/sim)
+  add_subdirectory(tools/catalog)
 endif()
 
 if(HOG_BUILD_TESTS)

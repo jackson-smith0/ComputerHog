@@ -31,9 +31,7 @@ int text_width(const std::string& text, const lv_font_t* font) {
 }  // namespace
 
 FieldView::FieldView(lv_obj_t* parent, CellRect rect)
-    : rect_(rect),
-      base_size_(choose_numeral_size(rect.w, rect.h, max_value_chars(rect.field))),
-      size_(base_size_) {
+    : rect_(rect), size_(choose_numeral_size(rect.w, rect.h, max_value_chars(rect.field))) {
   cell_ = plain_box(parent);
   lv_obj_set_pos(cell_, rect.x, rect.y);
   lv_obj_set_size(cell_, rect.w, rect.h);
@@ -60,24 +58,21 @@ FieldView::FieldView(lv_obj_t* parent, CellRect rect)
   for (lv_obj_t* l : {label_, unit_, value_}) lv_label_set_text(l, "");
 }
 
-void FieldView::fit_value(const std::string& text) {
-  NumeralSize size = base_size_;
-  const int max_w = rect_.w - 12;
-  while (size != NumeralSize::k24 &&
-         text_width(text, numeral_font(size)) > max_w) {
+NumeralSize fit_numeral_size(const CellRect& rect, const std::string& text) {
+  NumeralSize size = choose_numeral_size(rect.w, rect.h, max_value_chars(rect.field));
+  while (size != NumeralSize::k24 && text_width(text, numeral_font(size)) > rect.w - 12) {
     size = static_cast<NumeralSize>(static_cast<int>(size) - 1);
   }
+  return size;
+}
+
+void FieldView::fit_value(const std::string& text) {
+  const NumeralSize size = fit_numeral_size(rect_, text);
   if (size == size_ && !first_) return;
   size_ = size;
   const lv_font_t* font = numeral_font(size);
   lv_obj_set_style_text_font(value_, font, 0);
-  // Centre the digits in the space below the label row; in short cells that puts the
-  // baseline 6 px above the bottom edge, which is as low as it goes.
-  constexpr int kLabelRow = 22;
-  const int digit_h = digit_height(numeral_px(size));
-  const int centred = kLabelRow + (rect_.h - kPad - kLabelRow + digit_h) / 2;
-  const int baseline = centred < rect_.h - kPad ? centred : rect_.h - kPad;
-  const int value_y = baseline - (font->line_height - font->base_line);
+  const int value_y = value_baseline(rect_.h, size) - (font->line_height - font->base_line);
   lv_obj_align(value_, LV_ALIGN_TOP_MID, 0, value_y);
 }
 

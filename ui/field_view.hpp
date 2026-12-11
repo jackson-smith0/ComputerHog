@@ -11,6 +11,9 @@
 
 namespace hog {
 
+// The numeral size a cell uses for `text`: its normal size, or smaller when the text would not fit.
+NumeralSize fit_numeral_size(const CellRect& rect, const std::string& text);
+
 // One data field: label top-left, unit top-right, big tabular value with its baseline 6 px
 // above the cell bottom, and a 4 px zone bar on the left edge when the field has a zone.
 class FieldView {
@@ -23,7 +26,6 @@ class FieldView {
   void fit_value(const std::string& text);
 
   CellRect rect_;
-  NumeralSize base_size_;
   NumeralSize size_;
   lv_obj_t* cell_;
   lv_obj_t* label_;
