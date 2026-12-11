@@ -361,12 +361,18 @@ class CrashyStorage : public MemStorage {
  public:
   bool fail_state = false;
   bool fail_removes = false;
+  bool fail_sync = false;           // reports failure, though the bytes did reach the card
+  std::string keep;                 // with fail_removes: this path is still removed
+  bool sync(std::string_view path) override {
+    MemStorage::sync(path);
+    return !fail_sync;
+  }
   bool write_atomic(std::string_view path, std::span<const std::uint8_t> data) override {
     if (fail_state && path == Recorder::kCurrentState) return false;
     return MemStorage::write_atomic(path, data);
   }
   bool remove(std::string_view path) override {
-    if (fail_removes) return false;  // as if power were cut before the removes
+    if (fail_removes && path != keep) return false;  // as if power were cut before the removes
     return MemStorage::remove(path);
   }
 };
@@ -482,4 +488,93 @@ TEST_CASE("recorder: rebuilt recovery of a paused ride writes one stop") {
   CHECK(scan.complete);
   CHECK(scan.timer_starts == 1);
   CHECK(scan.timer_stops == 1);
+}
+
+TEST_CASE("recorder: a sync that reports failure does not cut records at recovery") {
+  std::size_t records[2] = {0, 0};
+  for (int run = 0; run < 2; ++run) {
+    CrashyStorage st;
+    {
+      RideEngine e{UserProfile{}};
+      Replay r{load_synthetic()};
+      Recorder rec{st, no_clock};
+      e.start(0);
+      for (int s = 0; s <= 1500; ++s) {
+        const Millis t = s * 1000LL;
+        st.fail_sync = run == 1 && s >= 100;
+        r.advance_to(t, e);
+        e.tick(t);
+        rec.on_tick(e, t);
+      }
+    }
+    st.power_cut();
+    st.fail_sync = false;
+    Recorder rec{st, no_clock};
+    const auto path = rec.recover();
+    REQUIRE(path.has_value());
+    records[run] = fit_scan(*st.read(*path)).records.size();
+  }
+  CHECK(records[0] > 1000);
+  CHECK(records[1] == records[0]);
+}
+
+TEST_CASE("recorder: a stale save marker for an older ride does not delete the current one") {
+  CrashyStorage st;
+  std::string first;
+  {
+    RideEngine e{UserProfile{}};
+    Replay r{load_synthetic()};
+    Recorder rec{st, no_clock};
+    ride(e, rec, r, 120);
+    e.stop(120000);
+    first = *rec.finish(e, 120000);
+  }
+  {
+    // The second ride starts two hours later.
+    auto later = load_synthetic();
+    for (TrackPoint& p : later) p.utc_s += 7200;
+    RideEngine e{UserProfile{}};
+    Replay r{std::move(later)};
+    Recorder rec{st, no_clock};
+    ride(e, rec, r, 200);
+  }
+  // A marker naming the first ride is still there (removes failing), and the second ride is cut off.
+  REQUIRE(st.write_atomic(Recorder::kSaving, std::vector<std::uint8_t>(first.begin(), first.end())));
+  st.power_cut();
+  Recorder rec{st, no_clock};
+  const auto second = rec.recover();
+  REQUIRE(second.has_value());
+  CHECK(*second != first);
+  CHECK(fit_files(st).size() == 2);
+  CHECK(fit_scan(*st.read(*second)).records.size() > 100);
+}
+
+TEST_CASE("recorder: a cut after current.fit was removed is clean-up, not a recovered ride") {
+  CrashyStorage st;
+  std::string saved;
+  {
+    RideEngine e{UserProfile{}};
+    Replay r{load_synthetic()};
+    Recorder rec{st, no_clock};
+    ride(e, rec, r, 120);
+    e.stop(120000);
+    st.fail_removes = true;
+    st.keep = std::string(Recorder::kCurrentFit);  // only current.fit was removed before the cut
+    saved = *rec.finish(e, 120000);
+  }
+  st.fail_removes = false;
+  REQUIRE_FALSE(st.exists(Recorder::kCurrentFit));
+  REQUIRE(st.exists(Recorder::kSaving));
+  Recorder rec{st, no_clock};
+  CHECK_FALSE(rec.recover().has_value());
+  CHECK_FALSE(st.exists(Recorder::kCurrentState));
+  CHECK_FALSE(st.exists(Recorder::kSaving));
+  CHECK(fit_files(st) == std::vector<std::string>{saved});
+}
+
+TEST_CASE("recorder: rebuilt recovery of a ride with no pause has timer time equal to elapsed") {
+  const auto bytes = recover_from_records(250);  // before the pause at 300 s
+  const FitTotals t = read_totals(bytes);
+  CHECK(t.session_timer_s <= t.session_elapsed_s);
+  for (const double lap : t.lap_timer_s) CHECK(lap <= t.session_elapsed_s);
 }

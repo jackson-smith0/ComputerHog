@@ -13,6 +13,7 @@ namespace hog {
 struct FitScan {
   bool header_ok = false;
   bool complete = false;            // an activity message was found
+  std::optional<std::uint32_t> time_created;  // from file_id: tells one ride's file from another
   std::size_t whole_end = 0;        // offset just past the last whole message
   std::vector<FitRecord> records;
   std::size_t records_before_last_lap = 0;  // records written before the last lap message
