@@ -4,11 +4,20 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   host:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Debug defines extra checks in dependencies (TINYXML2_DEBUG) and builds without
+        # optimisation, so it catches warnings the default build does not.
+        build_type: [Release, Debug]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y ninja-build libsdl2-dev
       - name: Install fitdecode for the FIT file checks
@@ -19,7 +28,7 @@ jobs:
           npx --prefix "$RUNNER_TEMP/pw" playwright install --with-deps chromium
           echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
       - name: Configure
-        run: cmake -S . -B build -G Ninja
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
       - name: Build
         run: cmake --build build
       - name: Test
@@ -27,7 +36,7 @@ jobs:
       - name: Simulator screenshots
         run: ./build/platform/sim/hog_sim --headless --at 300,900,1230 --out out/screens
       - name: Upload screenshots
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
-          name: simulator-screens
+          name: simulator-screens-${{ matrix.build_type }}
           path: out/screens
