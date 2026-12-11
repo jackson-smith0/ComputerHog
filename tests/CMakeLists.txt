@@ -33,3 +33,10 @@ if(HOG_BUILD_SIM)
     COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:hog_sim> -DOUT=${CMAKE_BINARY_DIR}/screens
             -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sim_screenshots.cmake)
 endif()
+
+if(HOG_BUILD_SIM)
+  add_test(NAME readme_screens_current
+    COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:hog_sim> -DOUT=${CMAKE_BINARY_DIR}/readme_screens
+            -DDOCS=${PROJECT_SOURCE_DIR}/docs/screens
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/test_readme_screens.cmake)
+endif()

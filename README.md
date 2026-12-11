@@ -12,13 +12,13 @@ Design: [docs/superpowers/specs/2026-12-11-computerhog-design.md](docs/superpowe
 
 ## Screens
 
-Rendered by the simulator 15 minutes into the built-in test ride (2x scale).
+The current UI, rendered by the simulator 15 minutes into the built-in test ride (2x scale). These images
+are regenerated with `tools/update_screens.sh`, and CI fails if they no longer match what the UI renders.
 
-<p>
-  <img src="docs/screens/RIDE-light-900s.png" width="240" alt="Ride page, light theme">
-  <img src="docs/screens/RIDE-dark-900s.png" width="240" alt="Ride page, dark theme">
-  <img src="docs/screens/CLIMB-light-900s.png" width="240" alt="Climb page, light theme">
-</p>
+| RIDE | POWER | CLIMB | TIME |
+|---|---|---|---|
+| <img src="docs/screens/RIDE-light-900s.png" width="180" alt="Ride page, light theme"> | <img src="docs/screens/POWER-light-900s.png" width="180" alt="Power page, light theme"> | <img src="docs/screens/CLIMB-light-900s.png" width="180" alt="Climb page, light theme"> | <img src="docs/screens/TIME-light-900s.png" width="180" alt="Time page, light theme"> |
+| <img src="docs/screens/RIDE-dark-900s.png" width="180" alt="Ride page, dark theme"> | <img src="docs/screens/POWER-dark-900s.png" width="180" alt="Power page, dark theme"> | <img src="docs/screens/CLIMB-dark-900s.png" width="180" alt="Climb page, dark theme"> | <img src="docs/screens/TIME-dark-900s.png" width="180" alt="Time page, dark theme"> |
 
 ## Build and test (host)
 
