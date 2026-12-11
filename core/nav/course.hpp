@@ -50,9 +50,14 @@ std::optional<Course> parse_course_gpx(std::string_view xml);
 std::optional<Course> parse_course_tcx(std::string_view xml);
 std::optional<Course> parse_course_fit(std::span<const std::uint8_t> bytes);
 
-// Fills dist_m, drops consecutive points under 0.5 m apart, sets has_elevation, simplifies
-// with Douglas-Peucker 2 m above 100000 points, sorts the cues and adds a finish cue to
-// file cues that have none near the end.
+// A position a route point can have: finite, within +-90 / +-180, and not 0,0 (which broken
+// exports write for "unknown").
+bool valid_position(LatLon p);
+
+// Drops impossible positions (see valid_position) and non-finite elevations, fills dist_m,
+// drops consecutive points under 0.5 m apart, sets has_elevation and fills in elevation for
+// points without one, simplifies with Douglas-Peucker 2 m above 100000 points, sorts the cues
+// and adds a finish cue to file cues that have none near the end.
 void finalize_course(Course& c);
 
 // Distance along the course of the point nearest `p`, and how far `p` is from the route.

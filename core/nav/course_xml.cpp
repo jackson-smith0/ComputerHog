@@ -1,16 +1,12 @@
 // GPX and TCX course readers.
-#include <tinyxml2.h>
-
 #include <cctype>
 #include <string>
 
-#include "core/io/xml_util.hpp"
+#include "core/io/xml_scan.hpp"
 #include "core/nav/course.hpp"
 
 namespace hog {
 namespace {
-
-using tinyxml2::XMLElement;
 
 std::optional<CueKind> kind_from_type(std::string_view type) {
   std::string t;
@@ -36,105 +32,221 @@ std::optional<CueKind> kind_from_type(std::string_view type) {
   return CueKind::kGeneric;
 }
 
-std::optional<LatLon> attr_pos(const XMLElement* e) {
-  LatLon p{0, 0};
-  if (e->QueryDoubleAttribute("lat", &p.lat_deg) != tinyxml2::XML_SUCCESS ||
-      e->QueryDoubleAttribute("lon", &p.lon_deg) != tinyxml2::XML_SUCCESS) {
-    return std::nullopt;
+using Path = std::vector<std::string_view>;
+
+// The element `back` levels up from the innermost one ("" past the root).
+std::string_view up(const Path& p, std::size_t back) { return back < p.size() ? p[p.size() - 1 - back] : std::string_view(); }
+
+std::optional<double> attr_number(const XmlTag& t, std::string_view name) {
+  const auto v = t.attr(name);
+  return v ? xml_finite_number(*v) : std::nullopt;
+}
+
+// Pre-sizes the point list from how often `tag` appears, so a big file is not copied while
+// the list grows. Each point appears as a start and an end tag.
+std::size_t estimate(std::string_view xml, std::string_view tag) {
+  std::size_t n = 0;
+  for (auto at = xml.find(tag); at != std::string_view::npos; at = xml.find(tag, at + tag.size())) ++n;
+  return n / 2 + 1;
+}
+
+// A point being read: lat/lon, elevation.
+struct PendingPoint {
+  std::optional<double> lat, lon;
+  std::optional<double> ele;
+};
+
+void push_point(std::vector<CoursePoint>& out, const PendingPoint& pp) {
+  if (!pp.lat || !pp.lon) return;
+  CoursePoint p;
+  p.pos = {*pp.lat, *pp.lon};
+  if (pp.ele) p.ele_m = static_cast<float>(*pp.ele);
+  out.push_back(p);
+}
+
+struct PendingCue {
+  std::optional<double> lat, lon;
+  std::string type, name, note;
+};
+
+class GpxReader : public XmlHandler {
+ public:
+  explicit GpxReader(std::string_view xml) {
+    trk_.reserve(estimate(xml, "trkpt"));
   }
-  return p;
-}
 
-std::optional<LatLon> tcx_pos(const XMLElement* e) {
-  const XMLElement* pos = xml_child(e, "Position");
-  const auto lat = xml_number(xml_child(pos, "LatitudeDegrees"));
-  const auto lon = xml_number(xml_child(pos, "LongitudeDegrees"));
-  if (!lat || !lon) return std::nullopt;
-  return LatLon{*lat, *lon};
-}
+  void start(const Path& p, const XmlTag& t) override {
+    text_.clear();
+    if (p.size() == 1) {
+      ok_ = p[0] == "gpx";
+      return;
+    }
+    const std::string_view e = p.back();
+    if ((e == "trkpt" && up(p, 1) == "trkseg" && up(p, 2) == "trk") || (e == "rtept" && up(p, 1) == "rte")) {
+      pt_ = PendingPoint{attr_number(t, "lat"), attr_number(t, "lon"), std::nullopt};
+    } else if (e == "wpt" && p.size() == 2) {
+      cue_ = PendingCue{attr_number(t, "lat"), attr_number(t, "lon"), {}, {}, {}};
+    }
+  }
 
-bool parse_doc(tinyxml2::XMLDocument& doc, std::string_view xml) {
-  return doc.Parse(xml.data(), xml.size()) == tinyxml2::XML_SUCCESS && doc.RootElement() != nullptr;
+  void text(const Path&, std::string_view raw, bool cdata) override {
+    text_ += cdata ? std::string(raw) : xml_unescape(raw);
+  }
+
+  void end(const Path& p) override {
+    const std::string_view e = p.back();
+    const std::string_view parent = up(p, 1);
+    if (e == "ele" && (parent == "trkpt" || parent == "rtept")) {
+      pt_.ele = xml_finite_number(text_);
+    } else if (e == "trkpt" && parent == "trkseg") {
+      push_point(trk_, pt_);
+    } else if (e == "rtept" && parent == "rte") {
+      if (trk_.empty()) push_point(rte_, pt_);
+    } else if (e == "name" && parent == "trk" && trk_name_.empty()) {
+      trk_name_ = trimmed(text_);
+    } else if (e == "name" && parent == "rte" && rte_name_.empty()) {
+      rte_name_ = trimmed(text_);
+    } else if (e == "name" && parent == "metadata" && meta_name_.empty()) {
+      meta_name_ = trimmed(text_);
+    } else if (parent == "wpt" && p.size() == 3) {
+      if (e == "type") cue_.type = trimmed(text_);
+      if (e == "name") cue_.name = trimmed(text_);
+      if (e == "desc") cue_.note = trimmed(text_);
+    } else if (e == "wpt" && p.size() == 2) {
+      cues_.push_back(std::move(cue_));
+      cue_ = {};
+    }
+    text_.clear();
+  }
+
+  bool ok() const { return ok_; }
+  Course take(std::vector<FileCue>& raw) {
+    Course c;
+    c.pts = trk_.empty() ? std::move(rte_) : std::move(trk_);
+    c.name = !trk_name_.empty() ? trk_name_ : !rte_name_.empty() ? rte_name_ : meta_name_;
+    for (auto& q : cues_) {
+      const auto kind = kind_from_type(q.type);
+      if (!q.lat || !q.lon || !kind) continue;
+      raw.push_back({LatLon{*q.lat, *q.lon}, *kind, q.name.empty() ? q.note : q.name});
+    }
+    return c;
+  }
+
+ private:
+  static std::string trimmed(const std::string& s) {
+    const auto a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return {};
+    return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+  }
+
+  bool ok_ = false;
+  std::string text_;
+  PendingPoint pt_;
+  PendingCue cue_;
+  std::vector<CoursePoint> trk_, rte_;
+  std::vector<PendingCue> cues_;
+  std::string trk_name_, rte_name_, meta_name_;
+};
+
+class TcxReader : public XmlHandler {
+ public:
+  explicit TcxReader(std::string_view xml) { pts_.reserve(estimate(xml, "Trackpoint")); }
+
+  void start(const Path& p, const XmlTag&) override {
+    text_.clear();
+    if (p.size() == 1) {
+      ok_ = p[0] == "TrainingCenterDatabase";
+      return;
+    }
+    const std::string_view e = p.back();
+    if (e == "Course" && up(p, 1) == "Courses") {
+      ++courses_;
+    } else if (in_course(p) && e == "Trackpoint" && up(p, 1) == "Track") {
+      pt_ = {};
+    } else if (in_course(p) && e == "CoursePoint" && up(p, 1) == "Course") {
+      cue_ = {};
+    }
+  }
+
+  void text(const Path&, std::string_view raw, bool cdata) override {
+    text_ += cdata ? std::string(raw) : xml_unescape(raw);
+  }
+
+  void end(const Path& p) override {
+    if (!in_course(p)) {
+      text_.clear();
+      return;
+    }
+    const std::string_view e = p.back();
+    const std::string_view parent = up(p, 1);
+    const std::string_view owner = up(p, 2);  // Trackpoint or CoursePoint for position values
+    if (owner == "Trackpoint" && parent == "Position") {
+      if (e == "LatitudeDegrees") pt_.lat = xml_finite_number(text_);
+      if (e == "LongitudeDegrees") pt_.lon = xml_finite_number(text_);
+    } else if (owner == "CoursePoint" && parent == "Position") {
+      if (e == "LatitudeDegrees") cue_.lat = xml_finite_number(text_);
+      if (e == "LongitudeDegrees") cue_.lon = xml_finite_number(text_);
+    } else if (parent == "Trackpoint" && e == "AltitudeMeters") {
+      pt_.ele = xml_finite_number(text_);
+    } else if (e == "Trackpoint" && parent == "Track") {
+      push_point(pts_, pt_);
+    } else if (parent == "CoursePoint") {
+      if (e == "PointType") cue_.type = text_;
+      if (e == "Notes") cue_.note = text_;
+      if (e == "Name") cue_.name = text_;
+    } else if (e == "CoursePoint" && parent == "Course") {
+      cues_.push_back(std::move(cue_));
+      cue_ = {};
+    } else if (e == "Name" && parent == "Course" && name_.empty()) {
+      name_ = text_;
+    }
+    text_.clear();
+  }
+
+  bool ok() const { return ok_ && courses_ > 0; }
+  Course take(std::vector<FileCue>& raw) {
+    Course c;
+    c.pts = std::move(pts_);
+    c.name = name_;
+    for (auto& q : cues_) {
+      const auto kind = kind_from_type(q.type);
+      if (!q.lat || !q.lon || !kind) continue;
+      raw.push_back({LatLon{*q.lat, *q.lon}, *kind, q.note.empty() ? q.name : q.note});
+    }
+    return c;
+  }
+
+ private:
+  // Inside the first Course of the file.
+  bool in_course(const Path& p) const {
+    return courses_ == 1 && p.size() >= 3 && p[1] == "Courses" && p[2] == "Course";
+  }
+
+  bool ok_ = false;
+  int courses_ = 0;
+  std::string text_;
+  PendingPoint pt_;
+  PendingCue cue_;
+  std::vector<CoursePoint> pts_;
+  std::vector<PendingCue> cues_;
+  std::string name_;
+};
+
+template <class Reader>
+std::optional<Course> read_course(std::string_view xml) {
+  Reader r(xml);
+  if (!xml_scan(xml, r) || !r.ok()) return std::nullopt;
+  std::vector<FileCue> raw;
+  Course c = r.take(raw);
+  finalize_course(c);
+  if (c.pts.size() < 2) return std::nullopt;
+  place_file_cues(c, raw);
+  return c;
 }
 
 }  // namespace
 
-std::optional<Course> parse_course_gpx(std::string_view xml) {
-  tinyxml2::XMLDocument doc;
-  if (!parse_doc(doc, xml)) return std::nullopt;
-  const XMLElement* gpx = doc.RootElement();
-  if (xml_local_name(gpx) != "gpx") return std::nullopt;
-  Course c;
-  auto add_point = [&](const XMLElement* pt) {
-    const auto pos = attr_pos(pt);
-    if (!pos) return;
-    CoursePoint p;
-    p.pos = *pos;
-    if (const auto e = xml_number(xml_child(pt, "ele"))) p.ele_m = static_cast<float>(*e);
-    c.pts.push_back(p);
-  };
-  for (auto* trk = xml_child(gpx, "trk"); trk; trk = xml_next(trk, "trk")) {
-    if (c.name.empty()) c.name = std::string(xml_text(xml_child(trk, "name")));
-    for (auto* seg = xml_child(trk, "trkseg"); seg; seg = xml_next(seg, "trkseg")) {
-      for (auto* pt = xml_child(seg, "trkpt"); pt; pt = xml_next(pt, "trkpt")) add_point(pt);
-    }
-  }
-  if (c.pts.empty()) {
-    for (auto* rte = xml_child(gpx, "rte"); rte; rte = xml_next(rte, "rte")) {
-      if (c.name.empty()) c.name = std::string(xml_text(xml_child(rte, "name")));
-      for (auto* pt = xml_child(rte, "rtept"); pt; pt = xml_next(pt, "rtept")) add_point(pt);
-    }
-  }
-  if (c.name.empty()) c.name = std::string(xml_text(xml_child(xml_child(gpx, "metadata"), "name")));
-  finalize_course(c);
-  if (c.pts.size() < 2) return std::nullopt;
-
-  std::vector<FileCue> raw;
-  for (auto* w = xml_child(gpx, "wpt"); w; w = xml_next(w, "wpt")) {
-    const auto pos = attr_pos(w);
-    const auto kind = kind_from_type(xml_text(xml_child(w, "type")));
-    if (!pos || !kind) continue;
-    std::string note(xml_text(xml_child(w, "name")));
-    if (note.empty()) note = std::string(xml_text(xml_child(w, "desc")));
-    raw.push_back({*pos, *kind, std::move(note)});
-  }
-  place_file_cues(c, raw);
-  return c;
-}
-
-std::optional<Course> parse_course_tcx(std::string_view xml) {
-  tinyxml2::XMLDocument doc;
-  if (!parse_doc(doc, xml)) return std::nullopt;
-  const XMLElement* root = doc.RootElement();
-  if (xml_local_name(root) != "TrainingCenterDatabase") return std::nullopt;
-  const XMLElement* course = xml_child(xml_child(root, "Courses"), "Course");
-  if (course == nullptr) return std::nullopt;
-  Course c;
-  c.name = std::string(xml_text(xml_child(course, "Name")));
-  for (auto* trk = xml_child(course, "Track"); trk; trk = xml_next(trk, "Track")) {
-    for (auto* tp = xml_child(trk, "Trackpoint"); tp; tp = xml_next(tp, "Trackpoint")) {
-      const auto pos = tcx_pos(tp);
-      if (!pos) continue;
-      CoursePoint p;
-      p.pos = *pos;
-      if (const auto e = xml_number(xml_child(tp, "AltitudeMeters"))) p.ele_m = static_cast<float>(*e);
-      c.pts.push_back(p);
-    }
-  }
-  finalize_course(c);
-  if (c.pts.size() < 2) return std::nullopt;
-
-  std::vector<FileCue> raw;
-  for (auto* cp = xml_child(course, "CoursePoint"); cp; cp = xml_next(cp, "CoursePoint")) {
-    const auto pos = tcx_pos(cp);
-    const auto kind = kind_from_type(xml_text(xml_child(cp, "PointType")));
-    if (!pos || !kind) continue;
-    std::string note(xml_text(xml_child(cp, "Notes")));
-    if (note.empty()) note = std::string(xml_text(xml_child(cp, "Name")));
-    raw.push_back({*pos, *kind, std::move(note)});
-  }
-  place_file_cues(c, raw);
-  return c;
-}
+std::optional<Course> parse_course_gpx(std::string_view xml) { return read_course<GpxReader>(xml); }
+std::optional<Course> parse_course_tcx(std::string_view xml) { return read_course<TcxReader>(xml); }
 
 }  // namespace hog

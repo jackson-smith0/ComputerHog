@@ -1,12 +1,14 @@
 // A pretend ComputerHog for testing the page without hardware: open the page with ?fake=1.
 // It answers like the device's route receiver (core/transfer/route_receiver.cpp) and records
-// every frame it is sent in window.__fakeFrames. ?fail=N makes it answer the END with error N.
+// every frame it is sent in window.__fakeFrames. ?fail=N makes it answer the END with error N,
+// ?faildata=N the third data frame.
 (function () {
   'use strict';
   const params = new URLSearchParams(location.search);
   if (!params.has('fake')) return;
   const P = window.HogProtocol;
   const failCode = +params.get('fail') || 0;
+  const failDataCode = +params.get('faildata') || 0;  // answer the third data frame with this error
   const MAX_PAYLOAD = 180;
   const saved = new Set();
   window.__fakeFrames = [];
@@ -33,7 +35,7 @@
   function onControl(b) {
     if (b[0] === 0x01) {
       const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-      t = { size: v.getUint32(1, true), format: b[9], name: new TextDecoder().decode(b.subarray(11, 11 + b[10])), received: 0 };
+      t = { size: v.getUint32(1, true), format: b[9], name: new TextDecoder().decode(b.subarray(11, 11 + b[10])), received: 0, frames: 0 };
       notify([0x10, MAX_PAYLOAD & 0xff, MAX_PAYLOAD >> 8]);
     } else if (b[0] === 0x02 && t) {
       if (failCode) {
@@ -52,6 +54,12 @@
 
   function onData(b) {
     if (!t) return;
+    if (failDataCode && ++t.frames === 3) {
+      const msg = enc('error');
+      notify([0x13, failDataCode, msg.length, ...msg]);
+      t = null;
+      return;
+    }
     const before = t.received;
     t.received += b.length - 2;
     if (Math.floor(t.received / 4096) !== Math.floor(before / 4096)) notify([0x11, ...u32(t.received)]);
@@ -62,7 +70,7 @@
       const b = new Uint8Array(value.buffer ? value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) : value);
       window.__fakeFrames.push({ ch, bytes: b });
       (ch === 0 ? onControl : onData)(b);
-      return Promise.resolve();
+      return new Promise((resolve) => setTimeout(resolve, 0));  // a radio write takes time
     };
     if (uuid === P.CONTROL) {
       return {

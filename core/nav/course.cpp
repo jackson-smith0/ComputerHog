@@ -24,7 +24,35 @@ std::string lower(std::string_view s) {
 
 bool starts_with(const std::string& s, std::string_view prefix) { return s.rfind(prefix, 0) == 0; }
 
+// Points with no elevation get it by distance between their neighbours that have one, or
+// the nearest one at either end, so every point has elevation once any does.
+void fill_elevation(std::vector<CoursePoint>& pts) {
+  std::optional<std::size_t> last;
+  for (std::size_t i = 0; i < pts.size(); ++i) {
+    if (!pts[i].ele_m) continue;
+    if (!last) {
+      for (std::size_t k = 0; k < i; ++k) pts[k].ele_m = pts[i].ele_m;
+    } else if (i > *last + 1) {
+      const CoursePoint& a = pts[*last];
+      const double span = pts[i].dist_m - a.dist_m;
+      for (std::size_t k = *last + 1; k < i; ++k) {
+        const double t = span > 0 ? (pts[k].dist_m - a.dist_m) / span : 0;
+        pts[k].ele_m = static_cast<float>(*a.ele_m + (*pts[i].ele_m - *a.ele_m) * t);
+      }
+    }
+    last = i;
+  }
+  if (last) {
+    for (std::size_t k = *last + 1; k < pts.size(); ++k) pts[k].ele_m = pts[*last].ele_m;
+  }
+}
+
 }  // namespace
+
+bool valid_position(LatLon p) {
+  return std::isfinite(p.lat_deg) && std::isfinite(p.lon_deg) && std::abs(p.lat_deg) <= 90 &&
+         std::abs(p.lon_deg) <= 180 && !(p.lat_deg == 0 && p.lon_deg == 0);
+}
 
 float Course::total_ascent_m() const {
   if (!has_elevation) return 0;
@@ -60,12 +88,17 @@ std::optional<Course> parse_course(std::span<const std::uint8_t> bytes, std::str
 }
 
 void finalize_course(Course& c) {
-  std::vector<CoursePoint> pts;
-  pts.reserve(c.pts.size());
-  for (const auto& p : c.pts) {
-    if (!pts.empty() && haversine_m(pts.back().pos, p.pos) < kDuplicateM) continue;
-    pts.push_back(p);
+  // Drops impossible points and repeats in place, so a big route is never copied.
+  std::vector<CoursePoint>& pts = c.pts;
+  std::size_t kept_n = 0;
+  for (std::size_t i = 0; i < pts.size(); ++i) {
+    CoursePoint p = pts[i];
+    if (!valid_position(p.pos)) continue;
+    if (p.ele_m && !std::isfinite(*p.ele_m)) p.ele_m.reset();
+    if (kept_n > 0 && haversine_m(pts[kept_n - 1].pos, p.pos) < kDuplicateM) continue;
+    pts[kept_n++] = p;
   }
+  pts.resize(kept_n);
   if (pts.size() > kMaxPoints) {
     const LocalFrame frame(pts.front().pos);
     std::vector<XY> xy;
@@ -80,8 +113,8 @@ void finalize_course(Course& c) {
     if (i > 0) d += haversine_m(pts[i - 1].pos, pts[i].pos);
     pts[i].dist_m = d;
   }
-  c.pts = std::move(pts);
-  c.has_elevation = std::any_of(c.pts.begin(), c.pts.end(), [](const CoursePoint& p) { return p.ele_m.has_value(); });
+  c.has_elevation = std::any_of(pts.begin(), pts.end(), [](const CoursePoint& p) { return p.ele_m.has_value(); });
+  if (c.has_elevation) fill_elevation(pts);
   std::stable_sort(c.cues.begin(), c.cues.end(), [](const Cue& a, const Cue& b) { return a.dist_m < b.dist_m; });
   if (c.cues_from_file && c.pts.size() >= 2) {
     const bool has_finish = std::any_of(c.cues.begin(), c.cues.end(), [&](const Cue& q) {
@@ -125,6 +158,7 @@ void place_file_cues(Course& c, const std::vector<FileCue>& raw) {
   constexpr double kCueSnapM = 30;
   double min_along = 0;
   for (const auto& r : raw) {
+    if (!valid_position(r.pos)) continue;
     const RouteHit h = nearest_on_course(c, r.pos, min_along);
     if (h.off_m > kCueSnapM) continue;
     min_along = h.along_m;

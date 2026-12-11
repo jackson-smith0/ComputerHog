@@ -22,6 +22,10 @@ constexpr double kCuePassedM = 20;
 constexpr double kHeadingBaseM = 10;
 constexpr double kFinishM = 30;
 constexpr double kPi = 3.14159265358979323846;
+constexpr double kJumpM = 100;          // a whole-route match this far from the expected place...
+constexpr double kJumpAgreeM = 60;      // ...is taken only when the next fix agrees within this
+constexpr Millis kWrongWayHoldMs = 2000;  // going backwards on three fixes in a row
+constexpr Millis kFullSearchEveryMs = 3000;  // while off course
 
 float bearing_deg(XY a, XY b) {
   double d = std::atan2(b.x - a.x, b.y - a.y) * 180.0 / kPi;
@@ -61,30 +65,36 @@ RouteTracker::RouteTracker(Course c) : c_(std::move(c)) {
   update_cues();
 }
 
+RouteTracker::Match RouteTracker::match_at(XY q, std::size_t i) const {
+  const SegmentHit h = nearest_on_segment(xy_[i], xy_[i + 1], q);
+  Match m;
+  m.seg = i;
+  m.off_m = h.dist_m;
+  m.at = h.at;
+  m.along_m = c_.pts[i].dist_m + (c_.pts[i + 1].dist_m - c_.pts[i].dist_m) * h.t;
+  return m;
+}
+
 RouteTracker::Match RouteTracker::search(XY q, std::size_t lo, std::size_t hi,
                                          std::optional<double> expected_along) const {
-  std::vector<Match> hits;
+  hi = std::min(hi, xy_.size() - 1);
   Match best;
-  for (std::size_t i = lo; i < hi && i + 1 < xy_.size(); ++i) {
-    const SegmentHit h = nearest_on_segment(xy_[i], xy_[i + 1], q);
-    Match m;
-    m.seg = i;
-    m.off_m = h.dist_m;
-    m.at = h.at;
-    m.along_m = c_.pts[i].dist_m + (c_.pts[i + 1].dist_m - c_.pts[i].dist_m) * h.t;
-    hits.push_back(m);
+  for (std::size_t i = lo; i < hi; ++i) {
+    const Match m = match_at(q, i);
     if (m.off_m < best.off_m) best = m;
   }
   // Where the route passes the same place more than once (out-and-back, crossings, a loop's
   // start and end), each pass is a local minimum of the distance to the rider. Among passes
   // nearly as close as the best, stay on the one nearest where the rider is expected to be;
-  // on the first fix take the earliest.
+  // on the first fix take the earliest. A second walk, so nothing is allocated.
   Match chosen = best;
-  for (std::size_t k = 0; k < hits.size(); ++k) {
-    const Match& m = hits[k];
-    if (m.off_m > best.off_m + kTieM) continue;
-    const bool local_min = (k == 0 || m.off_m <= hits[k - 1].off_m) && (k + 1 == hits.size() || m.off_m <= hits[k + 1].off_m);
-    if (!local_min) continue;
+  std::optional<Match> prev;
+  for (std::size_t i = lo; i < hi; ++i) {
+    const Match m = match_at(q, i);
+    const bool below_prev = !prev || m.off_m <= prev->off_m;
+    const bool below_next = i + 1 >= hi || m.off_m <= match_at(q, i + 1).off_m;
+    prev = m;
+    if (m.off_m > best.off_m + kTieM || !below_prev || !below_next) continue;
     const bool better = !expected_along ? m.along_m < chosen.along_m
                                         : std::abs(m.along_m - *expected_along) < std::abs(chosen.along_m - *expected_along);
     if (better) chosen = m;
@@ -107,10 +117,29 @@ void RouteTracker::on_fix(const GnssFix& f) {
     const double reach = s_.along_m + kAheadM + travel;
     std::size_t hi = seg_ + 1;
     while (hi < xy_.size() && c_.pts[hi].dist_m <= reach) ++hi;
-    m = search(q, lo, hi + 1, s_.along_m + travel);
-    if (m.off_m > kOffRaiseM || s_.off_course) {
-      const Match full = search(q, 0, xy_.size(), s_.along_m + travel);
-      if (full.off_m < m.off_m - 10 || s_.off_course) m = full;
+    const double expected = s_.along_m + travel;
+    m = search(q, lo, hi + 1, expected);
+    // Off the nearby route: look along the whole route, at most every few seconds while
+    // already off course. A match far from where the rider should be (another leg of a
+    // hairpin, a crossing) is taken only when the next fix agrees, so one bad fix can't move
+    // the rider 1 km back and call it riding the wrong way.
+    const bool full_due = !s_.off_course || !last_full_t_ || f.t - *last_full_t_ >= kFullSearchEveryMs;
+    if ((m.off_m > kOffRaiseM || s_.off_course) && full_due) {
+      last_full_t_ = f.t;
+      const Match full = search(q, 0, xy_.size(), expected);
+      if (s_.off_course) {
+        m = full;
+      } else if (full.off_m < m.off_m - 10) {
+        const bool jump = std::abs(full.along_m - expected) > kJumpM;
+        if (!jump || (pending_jump_ && std::abs(full.along_m - *pending_jump_) < kJumpAgreeM + travel)) {
+          m = full;
+          pending_jump_.reset();
+        } else {
+          pending_jump_ = full.along_m;
+        }
+      }
+    } else if (m.off_m <= kOffRaiseM) {
+      pending_jump_.reset();
     }
   }
 
@@ -162,8 +191,14 @@ void RouteTracker::on_fix(const GnssFix& f) {
     } else {
       best_along_ = std::max(best_along_, m.along_m);
       if (best_along_ - m.along_m >= kWrongWayM) {
-        s_.wrong_way = true;
-        min_along_ = m.along_m;
+        if (!backwards_since_) backwards_since_ = f.t;
+        if (f.t - *backwards_since_ >= kWrongWayHoldMs) {
+          s_.wrong_way = true;
+          min_along_ = m.along_m;
+          backwards_since_.reset();
+        }
+      } else {
+        backwards_since_.reset();
       }
     }
   }

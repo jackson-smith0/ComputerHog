@@ -27,7 +27,8 @@ struct RouteState {
 };
 
 // Follows the rider along a course. Off course: more than 50 m from the route for 5 s, cleared
-// within 30 m. Wrong way: distance along the route falling 100 m, cleared after 20 m forward.
+// within 30 m. Wrong way: distance along the route 100 m behind the best on three fixes in a
+// row, cleared after 20 m forward.
 // No fix for 3 s freezes the alerts.
 class RouteTracker {
  public:
@@ -48,6 +49,7 @@ class RouteTracker {
   // `expected_along` breaks ties between passes of the same place; nothing on the first fix
   // (then the earliest pass wins).
   Match search(XY q, std::size_t lo, std::size_t hi, std::optional<double> expected_along) const;
+  Match match_at(XY q, std::size_t seg) const;
   void update_cues();
 
   Course c_;
@@ -62,6 +64,9 @@ class RouteTracker {
   std::optional<XY> last_q_;
   std::optional<XY> heading_from_;
   std::optional<Millis> far_since_;
+  std::optional<Millis> last_full_t_;
+  std::optional<double> pending_jump_;   // along of a far whole-route match waiting for a second fix
+  std::optional<Millis> backwards_since_;
   double best_along_ = 0;
   double min_along_ = 0;
 };

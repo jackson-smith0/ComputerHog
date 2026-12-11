@@ -163,9 +163,11 @@ TEST_CASE("tracker: wrong way after 100 m backwards, clears on progress") {
   r.along(c, 1000, 1500);
   r.along(c, 1492, 1408);
   CHECK_FALSE(tr.state().wrong_way);
-  r.along(c, 1400, 1380);
+  r.along(c, 1400, 1384);  // 100 m back on two fixes: not yet
+  CHECK_FALSE(tr.state().wrong_way);
+  r.go(at_dist(c, 1376));  // the third in a row
   CHECK(tr.state().wrong_way);
-  r.along(c, 1388, 1420);
+  r.along(c, 1384, 1420);
   CHECK_FALSE(tr.state().wrong_way);
 }
 

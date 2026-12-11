@@ -574,3 +574,34 @@ TEST_CASE("ui: a route with no elevation says so on the elevation and climb page
   CHECK(hog::format_field(F::kClimbAscentLeft, s, hog::Units::kMetric).value == "--");
   CHECK(hog::format_field(F::kClimbRemaining, s, hog::Units::kMetric).value == "--");
 }
+
+TEST_CASE("ui: a route received during a ride goes away by itself as Later") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/sent.tcx", "nav_route_cues.tcx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // riding
+  app.tick(1000);
+  app.route_received("routes/sent.tcx");
+  REQUIRE(app.mode() == hog::AppMode::kRouteReceived);
+  for (hog::Millis t = 2000; t <= 10000; t += 1000) {
+    engine.tick(t);
+    app.tick(t);
+  }
+  CHECK(app.mode() == hog::AppMode::kRouteReceived);  // up for 9 s so far
+  for (hog::Millis t = 11000; t <= 13000; t += 1000) {
+    engine.tick(t);
+    app.tick(t);
+  }
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() == nullptr);  // Later: kept in the list, not followed
+
+  // Before a ride starts the question waits for an answer.
+  hog::RideEngine idle{hog::UserProfile{}};
+  hog::App home{idle, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  home.route_received("routes/sent.tcx");
+  for (hog::Millis t = 0; t <= 30000; t += 1000) home.tick(t);
+  CHECK(home.mode() == hog::AppMode::kRouteReceived);
+}

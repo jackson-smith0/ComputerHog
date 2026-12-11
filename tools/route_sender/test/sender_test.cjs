@@ -102,6 +102,23 @@ async function sendFile(page, file) {
     await page.close();
   }
 
+  // The device fails part way, between acknowledgements (storage full): said at once.
+  {
+    const { page, errors } = await open(browser, '?fake=1&faildata=6');
+    await page.click('#connect');
+    await page.waitForFunction(() => /Connected/.test(document.querySelector('#device-status').textContent));
+    await page.setInputFiles('#file', path.join(fixtures, 'nav_route.gpx'));
+    await page.waitForSelector('#preview:not([hidden])');
+    const t0 = Date.now();
+    await page.click('#send');
+    await page.waitForSelector('#result:not([hidden])', { timeout: 15000 });
+    const result = await page.$eval('#result', (e) => e.textContent);
+    check(/storage is full/.test(result), 'mid-transfer error result: ' + result);
+    check(Date.now() - t0 < 4000, 'mid-transfer error took ' + (Date.now() - t0) + ' ms');
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
   // A file that is not a route at all is caught before sending.
   {
     const { page } = await open(browser, '?fake=1');

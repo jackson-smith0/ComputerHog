@@ -18,6 +18,7 @@ add_library(hog_core STATIC
   nav/polyline.cpp
   nav/course.cpp
   nav/course_xml.cpp
+  io/xml_scan.cpp
   nav/course_fit.cpp
   nav/cues.cpp
   nav/route_tracker.cpp

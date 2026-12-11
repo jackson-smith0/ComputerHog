@@ -300,6 +300,14 @@ void App::tick(Millis now) {
     screen_.hide_banner();
     banner_until_.reset();
   }
+  // During a ride a route sent from a phone must not cover the data for long: after 10 s
+  // the question closes as "Later" (the route stays in the list).
+  if (mode_ == AppMode::kRouteReceived && engine_.snapshot().state != RideTimer::State::kIdle) {
+    if (!received_since_) received_since_ = now;
+    if (now - *received_since_ >= kReceivedTimeoutMs) back_to_ride();
+  } else {
+    received_since_.reset();
+  }
   const int beeps = prompter_.update(engine_.snapshot(), now);
   if (beeps > 0 && buzzer_ != nullptr) buzzer_->beep(beeps);
   screen_.show_nav(prompter_.prompt(), engine_.profile().units);

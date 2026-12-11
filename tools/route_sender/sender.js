@@ -7,6 +7,7 @@
 
   const state = { device: null, control: null, data: null, file: null, route: null, sending: false, units: 'km' };
   let waiters = [];
+  let unclaimedError = null;  // a device error that arrived while nothing was waiting
 
   try { state.units = localStorage.getItem('hog-units') === 'mi' ? 'mi' : 'km'; } catch (e) { /* private mode */ }
 
@@ -42,14 +43,32 @@
     const msg = P.parseNotification(new Uint8Array(event.target.value.buffer, event.target.value.byteOffset, event.target.value.byteLength));
     const pending = waiters;
     waiters = [];
+    let claimed = false;
     for (const w of pending) {
-      if (!w(msg)) waiters.push(w);
+      if (w(msg)) claimed = true;
+      else waiters.push(w);
+    }
+    if (msg.type === 'error' && !claimed) unclaimedError = msg;
+  }
+
+  // Throws the device error that arrived between waits, if any.
+  function checkError() {
+    if (unclaimedError) {
+      const e = unclaimedError;
+      unclaimedError = null;
+      throw e;
     }
   }
 
   // Resolves with the first notification `match` accepts; rejects on a device error or timeout.
   function waitFor(match, ms) {
     return new Promise((resolve, reject) => {
+      if (unclaimedError) {
+        const e = unclaimedError;
+        unclaimedError = null;
+        reject(e);
+        return;
+      }
       const timer = setTimeout(() => {
         waiters = waiters.filter((w) => w !== check);
         reject({ explain: 'The device stopped answering. Move closer and try again.' });
@@ -93,6 +112,7 @@
     refreshButtons();
     $('result').hidden = true;
     setProgress(0);
+    unclaimedError = null;
     try {
       if (bytes.length > P.MAX_FILE_BYTES) throw { explain: P.ERRORS[1] };
       const ready = waitFor((m) => m.type === 'ready');
@@ -104,8 +124,11 @@
       for (const frame of P.dataFrames(bytes, maxPayload)) {
         const target = sent + frame.length - 2;
         const crosses = Math.floor(target / ACK_EVERY) > Math.floor(sent / ACK_EVERY);
+        checkError();
         const ack = crosses ? waitFor((m) => m.type === 'ack' && m.received >= target) : null;
+        if (ack) ack.catch(() => {});  // handled when awaited below
         await state.data.writeValueWithoutResponse(frame);
+        checkError();
         sent = target;
         if (ack) acked = (await ack).received;
         setProgress((crosses ? acked : sent) / bytes.length * 0.98);

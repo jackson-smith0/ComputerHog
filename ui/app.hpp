@@ -44,7 +44,8 @@ class App {
   // The question or list on screen, if any.
   const ChoiceScreen* choice_screen() const { return choice_.get(); }
   // A route file just arrived (from the phone): asks "Navigate" or "Later". Shown at once
-  // during a ride (it keeps recording underneath); waits while another question is up.
+  // during a ride (it keeps recording underneath) and closed as "Later" after 10 s there;
+  // waits while another question is up.
   void route_received(const std::string& path);
   const std::string& active_route_name() const { return active_route_name_; }
 
@@ -78,6 +79,8 @@ class App {
   std::unique_ptr<ChoiceScreen> choice_;
   std::unique_ptr<SummaryScreen> summary_;
   std::optional<Millis> banner_until_;
+  static constexpr Millis kReceivedTimeoutMs = 10000;
+  std::optional<Millis> received_since_;
 };
 
 }  // namespace hog

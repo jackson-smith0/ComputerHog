@@ -28,7 +28,9 @@ add_executable(hog_tests
   test_prompter.cpp
   test_route_library.cpp
   test_crc32.cpp
-  test_route_receiver.cpp)
+  test_route_receiver.cpp
+  test_nav_robustness.cpp
+  alloc_counter.cpp)
 target_link_libraries(hog_tests PRIVATE hog_core hog_layout hog_host doctest::doctest)
 # Project code builds without exceptions (as on ESP-IDF); REQUIRE then aborts the run on failure.
 target_compile_definitions(hog_tests PRIVATE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS)
