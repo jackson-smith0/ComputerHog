@@ -11,6 +11,11 @@ void RideEngine::on_gnss(const GnssFix& fix) {
   }
   elevation_.on_gnss(fix);
   distance_.on_gnss(fix, timer_.is_recording());
+  if (nav_ && fix.valid) nav_->on_fix(fix);
+}
+
+void RideEngine::set_route(std::optional<Course> c) {
+  nav_ = c ? std::make_unique<Navigator>(std::move(*c)) : nullptr;
 }
 
 void RideEngine::on_baro(const BaroSample& s) {
@@ -84,6 +89,7 @@ void RideEngine::reset() {
   fresh_engine.last_cadence_ = last_cadence_;
   fresh_engine.battery_pct_ = battery_pct_;
   fresh_engine.snap_ = RideSnapshot{};
+  fresh_engine.nav_ = std::move(nav_);
   *this = std::move(fresh_engine);
 }
 
@@ -108,6 +114,7 @@ void RideEngine::tick(Millis now) {
   cadence_.add_second(rpm, rec);
   elevation_.on_distance(distance_.distance_m(), rec);
   if (rec) lap_.add_second(distance_.speed_mps(now), bpm, rpm, watts);
+  if (nav_) nav_->tick(now);
   rebuild(now);
 }
 
@@ -182,6 +189,7 @@ void RideEngine::rebuild(Millis now) {
     const std::size_t closed = open ? laps_.size() : (laps_.empty() ? 0 : laps_.size() - 1);
     if (closed > 0) s.last_lap_ms = laps_[closed - 1].timer_ms;
   }
+  if (nav_) nav_->fill(s);
   snap_ = s;
 }
 

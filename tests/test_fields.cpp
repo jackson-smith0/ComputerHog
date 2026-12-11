@@ -128,10 +128,53 @@ TEST_CASE("field keys are unique and round-trip") {
     CHECK_FALSE(std::string(field_name(id)).empty());
     CHECK_FALSE(std::string(field_group(id)).empty());
   }
-  CHECK(keys.size() == 34);
+  CHECK(keys.size() == 40);
   CHECK(field_key(FieldId::kSpeed) == "speed");
   CHECK(field_key(FieldId::kPower3s) == "power_3s");
   CHECK(field_key(FieldId::kHeartRate) == "heart_rate");
   CHECK_FALSE(field_from_key("warp_speed").has_value());
   CHECK_FALSE(field_from_key("").has_value());
+}
+
+TEST_CASE("fields: navigation fields format and show -- without a route") {
+  RideSnapshot s;
+  for (FieldId id : {FieldId::kTurnDistance, FieldId::kDistRemaining, FieldId::kAscentRemaining, FieldId::kEta,
+                     FieldId::kClimbRemaining, FieldId::kClimbAscentLeft}) {
+    CAPTURE(field_key(id));
+    CHECK(format_field(id, s, Units::kMetric).value == "--");
+    CHECK(field_group(id) == "Navigation");
+  }
+  s.turn_distance_m = 254;
+  auto f = format_field(FieldId::kTurnDistance, s, Units::kMetric);
+  CHECK(f.label == "TURN");
+  CHECK(f.value == "250");
+  CHECK(f.unit == "m");
+  s.turn_distance_m = 1500;
+  f = format_field(FieldId::kTurnDistance, s, Units::kMetric);
+  CHECK(f.value == "1.5");
+  CHECK(f.unit == "km");
+  s.turn_distance_m = 80;
+  f = format_field(FieldId::kTurnDistance, s, Units::kImperial);
+  CHECK(f.value == "260");
+  CHECK(f.unit == "ft");
+  s.turn_distance_m = 800;
+  f = format_field(FieldId::kTurnDistance, s, Units::kImperial);
+  CHECK(f.value == "0.50");
+  CHECK(f.unit == "mi");
+  s.turn_distance_m = -12;  // just past the turn
+  CHECK(format_field(FieldId::kTurnDistance, s, Units::kMetric).value == "0");
+
+  s.route_remaining_m = 12345;
+  f = format_field(FieldId::kDistRemaining, s, Units::kMetric);
+  CHECK(f.label == "TO GO");
+  CHECK(f.value == "12.35");
+  CHECK(f.unit == "km");
+  s.route_ascent_remaining_m = 116.f;
+  CHECK(format_field(FieldId::kAscentRemaining, s, Units::kMetric).value == "116");
+  s.eta_utc_s = 1700000000;  // 22:13 UTC
+  CHECK(format_field(FieldId::kEta, s, Units::kMetric, -480).value == "14:13");
+  s.climb_remaining_m = 600;
+  CHECK(format_field(FieldId::kClimbRemaining, s, Units::kMetric).value == "600");
+  s.climb_ascent_left_m = 30.f;
+  CHECK(format_field(FieldId::kClimbAscentLeft, s, Units::kImperial).value == "98");
 }

@@ -21,6 +21,8 @@ add_library(hog_core STATIC
   nav/course_fit.cpp
   nav/cues.cpp
   nav/route_tracker.cpp
+  nav/climbs.cpp
+  nav/navigator.cpp
   replay/replay.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp
   ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp)

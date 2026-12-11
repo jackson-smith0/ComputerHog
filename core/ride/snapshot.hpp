@@ -2,6 +2,9 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
+
+#include "core/nav/course.hpp"
 
 #include "core/ride/ride_timer.hpp"
 
@@ -60,6 +63,26 @@ struct RideSnapshot {
   std::optional<int> lap_avg_power;
   std::optional<int> lap_avg_heart_rate;
   std::optional<Millis> last_lap_ms;
+
+  // Navigation (all empty or false without a route).
+  bool nav_active = false;
+  double route_along_m = 0;
+  std::optional<double> route_remaining_m;
+  std::optional<float> route_ascent_remaining_m;
+  std::optional<double> turn_distance_m;  // to the next cue; negative just after passing it
+  std::optional<CueKind> next_cue;
+  std::string next_cue_note;
+  std::optional<CueKind> cue_after;
+  std::optional<double> cue_after_gap_m;  // set when the cue after is within 100 m of the next
+  bool off_course = false;
+  bool wrong_way = false;
+  double off_route_m = 0;
+  std::optional<float> bearing_to_route_deg;
+  std::optional<float> heading_deg;
+  std::optional<std::int64_t> eta_utc_s;
+  std::optional<double> climb_remaining_m;
+  std::optional<float> climb_ascent_left_m;
+  bool route_finished = false;
 };
 
 }  // namespace hog

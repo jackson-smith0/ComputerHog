@@ -37,6 +37,47 @@ std::string length_value(const std::optional<float>& m, Units u) {
 const char* speed_unit(Units u) { return u == Units::kMetric ? "km/h" : "mph"; }
 const char* length_unit(Units u) { return u == Units::kMetric ? "m" : "ft"; }
 
+// Short distances: metres to the nearest 10 below 1 km, then km; feet to the nearest 10
+// below 0.1 mi, then miles. Negative (just past a turn) shows 0.
+FormattedField short_distance(const char* label, const std::optional<double>& m, Units u) {
+  FormattedField f;
+  f.label = label;
+  if (!m) {
+    f.value = kNone;
+    f.unit = u == Units::kMetric ? "m" : "ft";
+    return f;
+  }
+  const double d = *m < 0 ? 0 : *m;
+  if (u == Units::kMetric) {
+    if (d < 995) {
+      f.value = fmt("%.0f", std::round(d / 10) * 10);
+      f.unit = "m";
+    } else {
+      f.value = fmt(d < 99950 ? "%.1f" : "%.0f", d / 1000);
+      f.unit = "km";
+    }
+  } else {
+    const double mi = d / kMetersPerMile;
+    if (mi < 0.1) {
+      f.value = fmt("%.0f", std::round(d * kFeetPerMeter / 10) * 10);
+      f.unit = "ft";
+    } else {
+      f.value = fmt(mi < 10 ? "%.2f" : "%.1f", mi);
+      f.unit = "mi";
+    }
+  }
+  return f;
+}
+
+std::string clock_value(const std::optional<std::int64_t>& utc_s, int utc_offset_min) {
+  if (!utc_s) return kNone;
+  const long long local = *utc_s + static_cast<long long>(utc_offset_min) * 60;
+  const long long day = ((local % 86400) + 86400) % 86400;
+  char buf[8];
+  std::snprintf(buf, sizeof buf, "%02lld:%02lld", day / 3600, (day / 60) % 60);
+  return buf;
+}
+
 FormattedField make(std::string label, std::string value, std::string unit) {
   FormattedField f;
   f.label = std::move(label);
@@ -87,17 +128,9 @@ FormattedField format_field(FieldId id, const RideSnapshot& s, Units u, int utc_
     case FieldId::kElapsedTime:
       f = make("ELAPSED", format_duration(s.elapsed_ms), "");
       break;
-    case FieldId::kTimeOfDay: {
-      f = make("CLOCK", kNone, "");
-      if (s.utc_s) {
-        const long long local = *s.utc_s + static_cast<long long>(utc_offset_min) * 60;
-        const long long day = ((local % 86400) + 86400) % 86400;
-        char buf[8];
-        std::snprintf(buf, sizeof buf, "%02lld:%02lld", day / 3600, (day / 60) % 60);
-        f.value = buf;
-      }
+    case FieldId::kTimeOfDay:
+      f = make("CLOCK", clock_value(s.utc_s, utc_offset_min), "");
       break;
-    }
     case FieldId::kAltitude:
       f = make("ALT", length_value(s.altitude_m, u), length_unit(u));
       break;
@@ -190,6 +223,29 @@ FormattedField format_field(FieldId id, const RideSnapshot& s, Units u, int utc_
     case FieldId::kLastLapTime:
       f = make("LAST LAP", s.last_lap_ms ? format_duration(*s.last_lap_ms) : std::string(kNone), "");
       break;
+    case FieldId::kTurnDistance:
+      f = short_distance("TURN", s.turn_distance_m, u);
+      break;
+    case FieldId::kDistRemaining: {
+      f = make("TO GO", kNone, u == Units::kMetric ? "km" : "mi");
+      if (s.route_remaining_m) {
+        const double d = u == Units::kMetric ? *s.route_remaining_m / 1000.0 : *s.route_remaining_m / kMetersPerMile;
+        f.value = fmt(d < 100.0 ? "%.2f" : "%.1f", d);
+      }
+      break;
+    }
+    case FieldId::kAscentRemaining:
+      f = make("ASC LEFT", length_value(s.route_ascent_remaining_m, u), length_unit(u));
+      break;
+    case FieldId::kEta:
+      f = make("ARRIVE", clock_value(s.eta_utc_s, utc_offset_min), "");
+      break;
+    case FieldId::kClimbRemaining:
+      f = short_distance("CLIMB LEFT", s.climb_remaining_m, u);
+      break;
+    case FieldId::kClimbAscentLeft:
+      f = make("CLIMB GAIN", length_value(s.climb_ascent_left_m, u), length_unit(u));
+      break;
   }
   return f;
 }
@@ -210,6 +266,15 @@ int max_value_chars(FieldId id) {
       return 6;
     case FieldId::kLapNumber:
       return 3;
+    case FieldId::kTurnDistance:
+    case FieldId::kClimbRemaining:
+    case FieldId::kClimbAscentLeft:
+      return 4;
+    case FieldId::kDistRemaining:
+    case FieldId::kAscentRemaining:
+      return 5;
+    case FieldId::kEta:
+      return 6;
     case FieldId::kLapDistance:
       return 5;
     case FieldId::kLapAvgSpeed:
@@ -264,6 +329,7 @@ constexpr std::string_view kPowerG = "Power";
 constexpr std::string_view kCadG = "Cadence";
 constexpr std::string_view kDevG = "Device";
 constexpr std::string_view kLapG = "Laps";
+constexpr std::string_view kNavG = "Navigation";
 
 constexpr FieldInfo kFields[] = {
     {FieldId::kSpeed, "speed", "Speed", kSpeedG},
@@ -300,6 +366,12 @@ constexpr FieldInfo kFields[] = {
     {FieldId::kLapAvgPower, "lap_avg_power", "Lap average power", kLapG},
     {FieldId::kLapAvgHeartRate, "lap_avg_heart_rate", "Lap average heart rate", kLapG},
     {FieldId::kLastLapTime, "last_lap_time", "Last lap time", kLapG},
+    {FieldId::kTurnDistance, "turn_distance", "Distance to next turn", kNavG},
+    {FieldId::kDistRemaining, "dist_remaining", "Distance left on route", kNavG},
+    {FieldId::kAscentRemaining, "ascent_remaining", "Climbing left on route", kNavG},
+    {FieldId::kEta, "eta", "Arrival time", kNavG},
+    {FieldId::kClimbRemaining, "climb_remaining", "Distance to top of climb", kNavG},
+    {FieldId::kClimbAscentLeft, "climb_ascent_left", "Climbing left on climb", kNavG},
 };
 static_assert(sizeof kFields / sizeof kFields[0] == kFieldCount, "every FieldId needs an entry");
 

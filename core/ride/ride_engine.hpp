@@ -1,8 +1,10 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <vector>
 
+#include "core/nav/navigator.hpp"
 #include "core/ride/distance.hpp"
 #include "core/ride/elevation.hpp"
 #include "core/ride/inputs.hpp"
@@ -27,6 +29,9 @@ class RideEngine {
   void on_speed(const SpeedSample& s);
   void on_cadence(const CadenceSample& s);
   void set_battery_pct(std::optional<int> pct) { battery_pct_ = pct; }
+  // Starts following a route, or stops with nullopt. Kept across reset().
+  void set_route(std::optional<Course> c);
+  const Navigator* navigator() const { return nav_.get(); }
 
   void start(Millis now);
   void pause(Millis now);
@@ -77,6 +82,7 @@ class RideEngine {
   std::vector<LapSummary> laps_;
 
   RideSnapshot snap_;
+  std::unique_ptr<Navigator> nav_;
 };
 
 }  // namespace hog
