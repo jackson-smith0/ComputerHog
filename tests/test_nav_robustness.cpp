@@ -203,3 +203,74 @@ TEST_CASE("robust: off course tracking does not allocate on every fix") {
   CHECK_FALSE(tr.state().off_course);
   CHECK(tr.state().along_m == doctest::Approx(360).epsilon(0.1));
 }
+
+namespace {
+// North 2000 m and straight back along the same road: every point but the turnaround is passed
+// twice, and both passes are equally close.
+Course out_and_back() {
+  std::vector<LatLon> v;
+  for (int i = 0; i <= 200; ++i) v.push_back(off(0, i * 10));
+  for (int i = 1; i <= 200; ++i) v.push_back(off(0, 2000 - i * 10));
+  auto c = parse(gpx(v));
+  REQUIRE(c.has_value());
+  return std::move(*c);
+}
+
+// Where a rider `along_m` into out_and_back() is, and the way they face.
+LatLon oab_pos(double along_m) { return off(0, along_m <= 2000 ? along_m : 4000 - along_m); }
+float oab_course(double along_m) { return along_m < 2000 ? 0.f : 180.f; }
+
+struct OabRide {
+  RouteTracker& tr;
+  bool with_course;
+  Millis t = 0;
+  int wrong_way_fixes = 0;
+  void go(double along_m) {
+    GnssFix f = fix(t, oab_pos(along_m));
+    if (with_course) f.course_deg = oab_course(along_m);
+    tr.on_fix(f);
+    tr.tick(t);
+    if (tr.state().wrong_way) ++wrong_way_fixes;
+    t += 1000;
+  }
+  void ride(double from, double to) {
+    for (double d = from; d <= to; d += 8) go(d);
+  }
+};
+}  // namespace
+
+TEST_CASE("robust: a GPS dropout at the turnaround of an out-and-back keeps the right leg") {
+  for (const bool with_course : {true, false}) {
+    CAPTURE(with_course);
+    RouteTracker tr(out_and_back());
+    OabRide r{tr, with_course};
+    r.ride(0, 1850);  // 150 m before the turnaround
+    r.t += 25000;     // no fix for 25 s: round the turnaround and 50 m back
+    r.ride(2050, 3990);
+    CHECK(r.wrong_way_fixes == 0);
+    CHECK(tr.state().along_m == doctest::Approx(3990).epsilon(0.003));
+    CHECK(tr.state().finished);
+  }
+}
+
+TEST_CASE("robust: navigation started on the return leg of an out-and-back") {
+  {
+    // With the receiver's course the first fix already takes the return leg.
+    RouteTracker tr(out_and_back());
+    OabRide r{tr, true};
+    r.go(2500);
+    CHECK(tr.state().along_m == doctest::Approx(2500).epsilon(0.004));
+    r.ride(2508, 3990);
+    CHECK(r.wrong_way_fixes == 0);
+    CHECK(tr.state().finished);
+  }
+  {
+    // Without it, the heading from the first 10 m of travel moves it to the return leg.
+    RouteTracker tr(out_and_back());
+    OabRide r{tr, false};
+    r.ride(2500, 3990);
+    CHECK(r.wrong_way_fixes == 0);
+    CHECK(tr.state().along_m == doctest::Approx(3990).epsilon(0.003));
+    CHECK(tr.state().finished);
+  }
+}
