@@ -15,13 +15,30 @@ add_executable(hog_tests
   test_layout.cpp
   test_pages_file.cpp
   test_storage.cpp
-  test_lap.cpp)
+  test_lap.cpp
+  test_fit.cpp)
 target_link_libraries(hog_tests PRIVATE hog_core hog_layout hog_host doctest::doctest)
 # Project code builds without exceptions (as on ESP-IDF); REQUIRE then aborts the run on failure.
 target_compile_definitions(hog_tests PRIVATE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS)
-target_compile_definitions(hog_tests PRIVATE HOG_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+target_compile_definitions(hog_tests PRIVATE HOG_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+  HOG_BUILD_DIR="${CMAKE_BINARY_DIR}")
 hog_set_warnings(hog_tests)
 add_test(NAME hog_tests COMMAND hog_tests)
+set_tests_properties(hog_tests PROPERTIES FIXTURES_SETUP fit_sample)
+
+# Independent decode of FIT files written by our encoder (skipped without Python fitdecode).
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME fit_sample_decodes
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/fit_check.py ${CMAKE_BINARY_DIR}/fit_sample.fit
+            --expect count.record=4 --expect count.lap=1 --expect count.session=1
+            --expect count.activity=1 --expect session.total_distance=16 --expect session.avg_power=200
+            --expect session.total_timer_time=3 --expect session.normalized_power=200
+            --expect session.sport=cycling --expect session.sub_sport=road --expect session.num_laps=1
+            --expect session.total_ascent=12 --expect session.total_work=600
+            --expect file_id.type=activity --expect record.first.altitude=250)
+  set_tests_properties(fit_sample_decodes PROPERTIES SKIP_RETURN_CODE 77 FIXTURES_REQUIRED fit_sample)
+endif()
 
 if(HOG_BUILD_SIM)
   add_executable(hog_ui_smoke test_ui_smoke.cpp)

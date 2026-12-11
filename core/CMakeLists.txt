@@ -8,6 +8,7 @@ add_library(hog_core STATIC
   ride/lap.cpp
   ride/ride_engine.cpp
   ride/fields.cpp
+  record/fit.cpp
   io/gpx.cpp
   replay/replay.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp
