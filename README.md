@@ -19,3 +19,28 @@ cmake -S . -B build -G Ninja
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+## Simulator
+
+`hog_sim` runs the real UI in a 240x320 window (shown at 2x) and replays a GPX ride through the ride
+engine as if GPS and sensors were live. With no `--replay` it plays a built-in 30-minute test ride.
+
+```bash
+./build/platform/sim/hog_sim --replay my_ride.gpx --rate 10 --theme dark
+```
+
+Keys stand in for the three buttons:
+
+| Key | Button | Short press | Long press (hold 1 s) |
+|---|---|---|---|
+| `1` | Power | Next page | Menu (not yet) |
+| `2` | Lap | Lap during a ride, previous page otherwise | Light or dark theme |
+| `3` | Start | Start, pause or resume | Stop and save the ride |
+
+Swiping left or right with the mouse also changes pages. `Esc` quits.
+
+Headless mode writes PNG screenshots of every page in both themes at the given ride seconds:
+
+```bash
+./build/platform/sim/hog_sim --headless --at 300,900,1230 --out out/screens
+```

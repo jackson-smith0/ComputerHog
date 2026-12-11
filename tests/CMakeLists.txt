@@ -27,3 +27,9 @@ if(HOG_BUILD_SIM)
   hog_set_warnings(hog_ui_smoke)
   add_test(NAME hog_ui_smoke COMMAND hog_ui_smoke)
 endif()
+
+if(HOG_BUILD_SIM)
+  add_test(NAME sim_screenshots
+    COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:hog_sim> -DOUT=${CMAKE_BINARY_DIR}/screens
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sim_screenshots.cmake)
+endif()

@@ -76,6 +76,7 @@ void StatusBar::set(const RideSnapshot& s, int utc_offset_min, const Palette& p)
     lv_label_set_text(battery_icon_, sym);
     last_battery_symbol_ = sym;
   }
+  lv_obj_set_hidden(battery_icon_, !s.battery_pct.has_value());
   const std::string pct = s.battery_pct ? std::to_string(*s.battery_pct) + "%" : "";
   if (pct != last_pct_) {
     lv_label_set_text(battery_pct_, pct.c_str());

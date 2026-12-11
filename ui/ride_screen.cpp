@@ -51,7 +51,8 @@ RideScreen::RideScreen(std::vector<PageLayout> pages, Units units, int utc_offse
   lv_obj_set_size(dots_, LV_SIZE_CONTENT, kDot);
   lv_obj_set_flex_flow(dots_, LV_FLEX_FLOW_ROW);
   lv_obj_set_style_pad_column(dots_, 4, 0);
-  lv_obj_align(dots_, LV_ALIGN_BOTTOM_MID, 0, -6);
+  // Centered in the status bar, where it cannot cover a value.
+  lv_obj_align(dots_, LV_ALIGN_TOP_MID, 0, (kStatusBarH - kDot) / 2);
   for (std::size_t i = 0; i < pages_.size(); ++i) {
     lv_obj_t* d = plain_box(dots_);
     lv_obj_set_size(d, kDot, kDot);
@@ -60,14 +61,15 @@ RideScreen::RideScreen(std::vector<PageLayout> pages, Units units, int utc_offse
     dot_objs_.push_back(d);
   }
 
+  // In the band between the first (full-width) field's label and its value.
   chip_ = lv_label_create(root_);
-  lv_obj_set_style_text_font(chip_, &hog_text_14, 0);
+  lv_obj_set_style_text_font(chip_, &hog_text_12, 0);
   lv_obj_set_style_text_letter_space(chip_, 1, 0);
   lv_obj_set_style_bg_opa(chip_, LV_OPA_COVER, 0);
   lv_obj_set_style_radius(chip_, LV_RADIUS_CIRCLE, 0);
-  lv_obj_set_style_pad_hor(chip_, 12, 0);
-  lv_obj_set_style_pad_ver(chip_, 4, 0);
-  lv_obj_align(chip_, LV_ALIGN_BOTTOM_MID, 0, -20);
+  lv_obj_set_style_pad_hor(chip_, 10, 0);
+  lv_obj_set_style_pad_ver(chip_, 2, 0);
+  lv_obj_align(chip_, LV_ALIGN_TOP_MID, 0, kStatusBarH + 20);
   lv_label_set_text(chip_, "");
 
   show_page(0);

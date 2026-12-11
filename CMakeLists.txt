@@ -37,6 +37,9 @@ if(HOG_BUILD_SIM)
 endif()
 
 add_subdirectory(ui)
+if(HOG_BUILD_SIM)
+  add_subdirectory(platform/sim)
+endif()
 
 if(HOG_BUILD_TESTS)
   enable_testing()

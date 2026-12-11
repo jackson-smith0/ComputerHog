@@ -17,3 +17,10 @@ jobs:
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: Simulator screenshots
+        run: ./build/platform/sim/hog_sim --headless --at 300,900,1230 --out out/screens
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-screens
+          path: out/screens
