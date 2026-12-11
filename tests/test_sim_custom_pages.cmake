@@ -28,3 +28,18 @@ list(LENGTH pngs n)
 if(NOT n EQUAL 8)
   message(FATAL_ERROR "broken pages file should fall back to the 4 default pages, got ${n} PNGs")
 endif()
+
+# Page names are the rider's: a '/' or ".." in one must not reach the file system.
+file(WRITE "${OUT}/odd.json" "{\"version\": 1, \"pages\": [{\"name\": \"UP/DOWN\", \"layout\": \"full\", \"fields\": [\"speed\"]}, {\"name\": \"../x\", \"layout\": \"full\", \"fields\": [\"speed\"]}]}")
+execute_process(COMMAND "${SIM}" --pages "${OUT}/odd.json" --headless --at 900 --out "${OUT}/odd/shots"
+                RESULT_VARIABLE rc OUTPUT_QUIET ERROR_VARIABLE err)
+if(NOT rc EQUAL 0)
+  message(FATAL_ERROR "hog_sim with odd page names exited with ${rc}: ${err}")
+endif()
+file(GLOB_RECURSE pngs RELATIVE "${OUT}/odd" "${OUT}/odd/*.png")
+list(SORT pngs)
+set(expected shots/UP_DOWN-dark-900s.png shots/UP_DOWN-light-900s.png shots/___x-dark-900s.png
+             shots/___x-light-900s.png)
+if(NOT pngs STREQUAL expected)
+  message(FATAL_ERROR "expected [${expected}], got [${pngs}]")
+endif()

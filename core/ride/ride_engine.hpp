@@ -60,6 +60,8 @@ class RideEngine {
   }
   void rebuild(Millis now);
   void close_lap(Millis now, bool session_end);
+  // Adds the held seconds to the ride and lap totals (the rider did not stop after all).
+  void commit_held();
 
   UserProfile profile_;
   RideTimer timer_;
@@ -80,6 +82,17 @@ class RideEngine {
 
   LapAccumulator lap_;
   std::vector<LapSummary> laps_;
+
+  // Seconds ridden below the auto-pause speed while its delay runs. Auto-pause backdates
+  // moving time to their start, so they are kept out of the averages, TSS and lap until it is
+  // known whether the rider stopped: then they are dropped, or added if the rider sped up.
+  struct HeldSecond {
+    std::optional<int> watts;
+    std::optional<int> bpm;
+    std::optional<float> rpm;
+    std::optional<float> speed_mps;
+  };
+  std::vector<HeldSecond> held_;
 
   RideSnapshot snap_;
   std::unique_ptr<Navigator> nav_;

@@ -25,10 +25,14 @@ namespace {
 
 void flush_noop(lv_display_t* disp, const lv_area_t*, std::uint8_t*) { lv_display_flush_ready(disp); }
 
+// LVGL and one display, set up by whichever test runs first. Every test that touches LVGL
+// calls this, so any one of them can run alone (-tc=...) or in any order.
 lv_display_t* make_display() {
   static std::array<std::uint8_t, 240 * 40 * 2> buf;
+  static lv_display_t* disp = nullptr;
+  if (disp != nullptr) return disp;
   lv_init();
-  lv_display_t* disp = lv_display_create(240, 320);
+  disp = lv_display_create(240, 320);
   lv_display_set_buffers(disp, buf.data(), nullptr, buf.size(), LV_DISPLAY_RENDER_MODE_PARTIAL);
   lv_display_set_flush_cb(disp, flush_noop);
   return disp;
@@ -76,6 +80,7 @@ TEST_CASE("app builds and renders the first page") {
 }
 
 TEST_CASE("a value wider than its cell steps down a font size instead of clipping") {
+  make_display();
   lv_obj_t* screen = lv_obj_create(nullptr);
   const hog::CellRect rect{0, 0, 119, 58, hog::FieldId::kMovingTime};
   hog::FieldView view{screen, rect};
@@ -98,6 +103,7 @@ TEST_CASE("a value wider than its cell steps down a font size instead of clippin
 }
 
 TEST_CASE("app shows custom pages") {
+  make_display();
   hog::RideEngine engine{hog::UserProfile{}};
   auto page = hog::make_page("BIG", "full", {hog::FieldId::kSpeed});
   REQUIRE(page.has_value());
@@ -111,6 +117,7 @@ TEST_CASE("app shows custom pages") {
 }
 
 TEST_CASE("in a tall cell the value is centred below the label, not pinned to the bottom") {
+  make_display();
   lv_obj_t* screen = lv_obj_create(nullptr);
   const hog::CellRect rect{0, 0, 240, 300, hog::FieldId::kSpeed};
   hog::FieldView view{screen, rect};
@@ -130,6 +137,7 @@ TEST_CASE("in a tall cell the value is centred below the label, not pinned to th
 }
 
 TEST_CASE("the state chip sits in the status bar and replaces the page dots") {
+  make_display();
   hog::RideEngine engine{hog::UserProfile{}};
   hog::App app{engine, hog::ThemeMode::kLight};  // Idle: PRESS START
   lv_obj_t* root = app.ride_screen().root();

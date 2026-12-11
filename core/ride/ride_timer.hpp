@@ -25,6 +25,9 @@ class RideTimer {
 
   State state() const { return state_; }
   bool is_recording() const { return state_ == State::kRunning; }
+  // Running, but below the auto-pause speed and waiting out the delay: these seconds become
+  // paused time if auto-pause follows.
+  bool slowing() const { return state_ == State::kRunning && below_since_ms_.has_value(); }
   Millis elapsed_ms(Millis now) const;
   Millis moving_ms(Millis now) const;
 

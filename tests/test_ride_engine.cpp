@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include <cmath>
+
 #include "core/ride/ride_engine.hpp"
 
 using namespace hog;
@@ -135,4 +137,56 @@ TEST_CASE("hr strap without skin contact sending 0 bpm shows --, not 0") {
   CHECK_FALSE(s.heart_rate.has_value());
   CHECK_FALSE(s.hr_zone.has_value());
   CHECK(*s.avg_heart_rate == 140);
+}
+
+namespace {
+// Rides at 8 m/s with 300 W for `moving_s`, then stands still with 0 W (and HR 100) for
+// `stopped_s`, so auto-pause fires after its 3 s delay.
+Millis ride_then_stop(RideEngine& e, Millis t, int moving_s, int stopped_s, double& north) {
+  for (int i = 0; i < moving_s; ++i, t += 1000, north += 8.0) {
+    e.on_gnss(fix_at(t, north));
+    e.on_heart_rate({t, 150});
+    e.on_power({t, 300, std::nullopt});
+    e.tick(t);
+  }
+  for (int i = 0; i < stopped_s; ++i, t += 1000) {
+    GnssFix f = fix_at(t, north);
+    f.speed_mps = 0.f;
+    e.on_gnss(f);
+    e.on_heart_rate({t, 100});
+    e.on_power({t, 0, std::nullopt});
+    e.tick(t);
+  }
+  return t;
+}
+}  // namespace
+
+TEST_CASE("auto-pause delay seconds are left out of averages and laps like moving time") {
+  RideEngine e{UserProfile{}};
+  e.start(0);
+  double north = 0;
+  const Millis t = ride_then_stop(e, 0, 60, 10, north);
+  const auto& s = e.snapshot();
+  REQUIRE(s.state == RideTimer::State::kAutoPaused);
+  CHECK(s.moving_ms == doctest::Approx(60000).epsilon(0.02));
+  CHECK(*s.avg_power == 300);
+  CHECK(*s.avg_heart_rate == 150);
+  const LapSummary lap = e.current_lap();
+  CHECK(*lap.avg_power == 300);
+  CHECK(lap.timer_ms == s.moving_ms);
+  (void)t;
+}
+
+TEST_CASE("slowing down without stopping keeps those seconds") {
+  RideEngine e{UserProfile{}};
+  e.start(0);
+  double north = 0;
+  Millis t = ride_then_stop(e, 0, 30, 2, north);  // 2 s slow: shorter than the delay
+  REQUIRE(e.snapshot().state == RideTimer::State::kRunning);
+  t = ride_then_stop(e, t, 30, 0, north);
+  const auto& s = e.snapshot();
+  CHECK(s.state == RideTimer::State::kRunning);
+  // 62 s of riding, two of them at 0 W: all counted.
+  CHECK(*s.avg_power == static_cast<int>(std::lround(60 * 300 / 62.0)));
+  CHECK(*e.current_lap().avg_power == *s.avg_power);
 }

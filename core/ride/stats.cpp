@@ -11,12 +11,20 @@ constexpr std::size_t kRecentWindow = 10;
 
 void PowerStats::add_second(std::optional<int> watts, bool recording) {
   last_present_ = watts.has_value();
-  if (!watts) return;
+  if (!watts) {
+    // After a dropout the 3 s and 10 s averages start again: power from before it is not
+    // what the rider is doing now.
+    recent_.clear();
+    return;
+  }
   const int w = std::max(0, *watts);
   recent_.push_back(w);
   if (recent_.size() > kRecentWindow) recent_.pop_front();
-  if (!recording) return;
+  if (recording) add_recorded(w);
+}
 
+void PowerStats::add_recorded(int watts) {
+  const int w = std::max(0, watts);
   ++count_;
   sum_ += w;
   joules_ += w;

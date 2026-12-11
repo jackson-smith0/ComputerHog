@@ -111,3 +111,15 @@ TEST_CASE("zone_index") {
   CHECK(zone_index(260, 250, pw) == 3);
   CHECK(zone_index(500, 250, pw) == 6);
 }
+
+TEST_CASE("rolling averages after a dropout leave out the power from before it") {
+  PowerStats p;
+  for (int i = 0; i < 10; ++i) p.add_second(300, true);
+  p.add_second(std::nullopt, true);
+  p.add_second(100, true);
+  CHECK(*p.avg_3s() == 100);
+  CHECK(*p.avg_10s() == 100);
+  p.add_second(200, true);
+  CHECK(*p.avg_3s() == 150);
+  CHECK(*p.average() == 275);  // the ride average still counts every present second
+}

@@ -35,6 +35,17 @@
 
 namespace {
 
+// A page name as part of a file name: letters, digits, '-' and '_' kept, anything else
+// (a '/' in "UP/DOWN", or "../x" that would leave --out) becomes '_'.
+std::string file_part(const std::string& name) {
+  std::string out;
+  for (const char c : name) {
+    const bool keep = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+    out += keep ? c : '_';
+  }
+  return out.empty() ? "page" : out;
+}
+
 struct Options {
   std::string replay = HOG_DEFAULT_REPLAY;
   std::string pages_file;
@@ -267,7 +278,7 @@ int run_pages(const Options& o, std::vector<hog::TrackPoint> track, hog::Headles
         app.refresh();
         display.render();
         const std::string path =
-            o.out + "/" + pages[p].name + "-" + theme_name(m) + "-" + std::to_string(target) + "s.png";
+            o.out + "/" + file_part(pages[p].name) + "-" + theme_name(m) + "-" + std::to_string(target) + "s.png";
         if (!display.save_png(path, o.scale)) {
           std::fprintf(stderr, "failed to write %s\n", path.c_str());
           return 1;
