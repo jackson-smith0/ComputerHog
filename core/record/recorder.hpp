@@ -39,6 +39,10 @@ class Recorder {
 
   static constexpr const char* kCurrentFit = "rides/current.fit";
   static constexpr const char* kCurrentState = "rides/current.state";
+  // Names the file a ride is being saved as, while it is saved. If power is cut after that file
+  // is written but before current.fit is removed, recover() finds it and does not save the
+  // ride a second time.
+  static constexpr const char* kSaving = "rides/current.saving";
 
  private:
   std::int64_t unix_at(Millis elapsed_ms) const { return anchor_ + elapsed_ms / 1000; }
