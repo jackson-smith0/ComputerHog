@@ -1,0 +1,6 @@
+build*/
+.cache/
+tools/fonts/.cache/
+out/
+.superpowers/
+__pycache__/
