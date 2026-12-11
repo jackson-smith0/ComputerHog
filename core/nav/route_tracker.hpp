@@ -23,7 +23,8 @@ struct RouteState {
   float bearing_to_route_deg = 0;   // absolute bearing from the rider to the nearest route point
   std::optional<float> heading_deg; // from the fix, else from the last 10 m of travel
   std::optional<LatLon> position;   // the last fix used
-  bool finished = false;            // within 30 m of the end after 90% of the route
+  bool finished = false;            // within 30 m of the end after 90% of the route (on a loop,
+                                    // also after riding a quarter of it)
 };
 
 // Follows the rider along a course. Where the route passes a place more than once, the pass the
@@ -81,6 +82,8 @@ class RouteTracker {
   std::optional<Millis> backwards_since_;
   double best_along_ = 0;
   double min_along_ = 0;
+  bool loop_ = false;        // ends where it starts
+  double start_along_ = 0;   // where the rider joined (or was moved to) the route
 };
 
 }  // namespace hog

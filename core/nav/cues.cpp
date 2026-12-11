@@ -15,6 +15,7 @@ constexpr double kSlightDeg = 60;
 constexpr double kSharpDeg = 135;
 constexpr double kUTurnDeg = 165;
 constexpr double kMergeM = 40;
+constexpr double kMergeSpanM = 80;  // a merged run of bends is never longer than this
 constexpr double kPi = 3.14159265358979323846;
 
 struct Line {
@@ -83,7 +84,12 @@ std::vector<Cue> compute_cues(const std::vector<CoursePoint>& pts) {
   // Merge runs of candidates closer than kMergeM; the combined turn is measured across the run.
   for (std::size_t i = 0; i < cands.size();) {
     std::size_t j = i;
-    while (j + 1 < cands.size() && cands[j + 1].dist - cands[j].dist <= kMergeM) ++j;
+    // A winding road is a chain of close bends: merge only a short run of them, so the cue
+    // stays where the rider turns.
+    while (j + 1 < cands.size() && cands[j + 1].dist - cands[j].dist <= kMergeM &&
+           cands[j + 1].dist - cands[i].dist <= kMergeSpanM) {
+      ++j;
+    }
     const double deg = j == i ? cands[i].deg : turn_deg(line, cands[i].dist, cands[j].dist);
     if (std::abs(deg) >= kTurnDeg) {
       double at = cands[i].dist;
@@ -97,9 +103,16 @@ std::vector<Cue> compute_cues(const std::vector<CoursePoint>& pts) {
 }
 
 void ensure_cues(Course& c) {
-  if (!c.cues.empty()) return;
+  if (c.cues_from_file || c.cues_computed) return;
+  // Places from the file (water, a summit) stay, between the computed turns.
+  std::vector<Cue> places;
+  for (Cue& q : c.cues) {
+    if (q.kind != CueKind::kFinish) places.push_back(std::move(q));
+  }
   c.cues = compute_cues(c.pts);
-  c.cues_from_file = false;
+  for (Cue& q : places) c.cues.push_back(std::move(q));
+  std::stable_sort(c.cues.begin(), c.cues.end(), [](const Cue& a, const Cue& b) { return a.dist_m < b.dist_m; });
+  c.cues_computed = true;
 }
 
 }  // namespace hog

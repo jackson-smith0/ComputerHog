@@ -70,6 +70,8 @@ RouteTracker::RouteTracker(Course c) : c_(std::move(c)) {
   }
   s_.remaining_m = c_.length_m();
   s_.ascent_remaining_m = total_ascent_;
+  loop_ = xy_.size() >= 2 && c_.length_m() > 4 * kFinishM &&
+          std::hypot(xy_.front().x - xy_.back().x, xy_.front().y - xy_.back().y) < 2 * kFinishM;
   update_cues();
 }
 
@@ -188,6 +190,12 @@ void RouteTracker::on_fix(const GnssFix& f) {
         if (!jump || (pending_jump_ && std::abs(full.along_m - *pending_jump_) < kJumpAgreeM + travel)) {
           m = full;
           pending_jump_.reset();
+          if (jump) {
+            // Two fixes agree the rider is somewhere else on the route (past a loop's start,
+            // say): carry on from there, not as riding backwards.
+            best_along_ = min_along_ = start_along_ = m.along_m;
+            backwards_since_.reset();
+          }
         } else {
           pending_jump_ = full.along_m;
         }
@@ -234,7 +242,7 @@ void RouteTracker::on_fix(const GnssFix& f) {
 
   // Wrong way, only while on the route.
   if (first) {
-    best_along_ = min_along_ = m.along_m;
+    best_along_ = min_along_ = start_along_ = m.along_m;
   } else if (!s_.off_course && m.off_m < kOffClearM) {
     if (s_.wrong_way) {
       min_along_ = std::min(min_along_, m.along_m);
@@ -258,8 +266,11 @@ void RouteTracker::on_fix(const GnssFix& f) {
   }
 
   const XY end = xy_.back();
-  s_.finished = s_.finished ||
-                (m.along_m >= 0.9 * c_.length_m() && std::hypot(q.x - end.x, q.y - end.y) < kFinishM);
+  // Joining a loop (or an out-and-back) just before its start is not finishing it: a quarter
+  // of it must be ridden first.
+  const bool rode_enough = !loop_ || m.along_m - start_along_ >= 0.25 * c_.length_m();
+  s_.finished = s_.finished || (rode_enough && m.along_m >= 0.9 * c_.length_m() &&
+                                std::hypot(q.x - end.x, q.y - end.y) < kFinishM);
   last_q_ = q;
   last_fix_t_ = f.t;
   update_cues();
