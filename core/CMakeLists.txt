@@ -9,6 +9,7 @@ add_library(hog_core STATIC
   ride/ride_engine.cpp
   ride/fields.cpp
   record/fit.cpp
+  record/fit_reader.cpp
   record/fit_scan.cpp
   record/recorder.cpp
   settings/settings_file.cpp

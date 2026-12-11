@@ -5,6 +5,8 @@
 #include <vector>
 
 #include "core/record/fit.hpp"
+#include "core/record/fit_reader.hpp"
+#include "core/record/fit_scan.hpp"
 
 using namespace hog;
 
@@ -134,4 +136,38 @@ TEST_CASE("fit: take returns only new bytes and definitions are written once") {
   const auto without_def = enc.take();
   CHECK(with_def.size() > without_def.size());
   CHECK((without_def[0] & 0x40) == 0);  // a data message, not a definition
+}
+
+TEST_CASE("fit_walk: recorder output walks to the same records as fit_scan") {
+  FitEncoder enc;
+  auto file = enc.header(0);
+  enc.file_id(1700000000);
+  enc.timer_event(1700000000, true, false);
+  for (int i = 0; i < 30; ++i) {
+    FitRecord r;
+    r.unix_s = 1700000000 + i;
+    r.pos = LatLon{45.0 + i * 1e-4, 7.0};
+    r.distance_m = i * 11.1;
+    enc.record(r);
+  }
+  const auto body = enc.take();
+  file.insert(file.end(), body.begin(), body.end());
+  fit_finish(file);
+  int records = 0;
+  std::optional<std::uint32_t> last_ts;
+  std::optional<std::int64_t> first_lat;
+  const FitWalk w = fit_walk(file, [&](const FitMessage& m) {
+    if (m.global != 20) return;
+    ++records;
+    last_ts = m.timestamp;
+    if (!first_lat) first_lat = m.sint(0);
+  });
+  CHECK(w.header_ok);
+  CHECK_FALSE(w.stopped_early);
+  CHECK(records == static_cast<int>(fit_scan(file).records.size()));
+  CHECK(records == 30);
+  REQUIRE(last_ts.has_value());
+  CHECK(*last_ts + kFitEpochUnix == 1700000029);
+  REQUIRE(first_lat.has_value());
+  CHECK(*first_lat == doctest::Approx(45.0 * 2147483648.0 / 180.0).epsilon(1e-6));
 }

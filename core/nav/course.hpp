@@ -63,6 +63,17 @@ struct RouteHit {
 // Only route parts at or beyond `min_along_m` are considered (for cues listed in route order).
 RouteHit nearest_on_course(const Course& c, LatLon p, double min_along_m = 0);
 
+// A cue as a file gives it: a position, a basic kind and a note.
+struct FileCue {
+  LatLon pos;
+  CueKind kind;
+  std::string note;
+};
+// Snaps file cues onto a finalized course in file order (each at or after the previous one,
+// which keeps out-and-back routes right); cues over 30 m from the route are dropped. Sets
+// cues_from_file and finalizes again.
+void place_file_cues(Course& c, const std::vector<FileCue>& cues);
+
 // Refines a basic cue kind from its note: "Slight right", "Sharp left", "U-turn", "Finish".
 CueKind refine_cue_kind(CueKind basic, std::string_view note);
 

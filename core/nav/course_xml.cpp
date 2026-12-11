@@ -12,8 +12,6 @@ namespace {
 
 using tinyxml2::XMLElement;
 
-constexpr double kCueSnapM = 30;  // file cues further than this from the route are ignored
-
 std::optional<CueKind> kind_from_type(std::string_view type) {
   std::string t;
   for (const char ch : type) {
@@ -55,26 +53,6 @@ std::optional<LatLon> tcx_pos(const XMLElement* e) {
   return LatLon{*lat, *lon};
 }
 
-struct RawCue {
-  LatLon pos;
-  CueKind kind;
-  std::string note;
-};
-
-// Snaps file cues onto the finished course. Files list cues in route order, so each cue is
-// placed at or after the previous one; that keeps out-and-back routes right.
-void place_cues(Course& c, const std::vector<RawCue>& raw) {
-  double min_along = 0;
-  for (const auto& r : raw) {
-    const RouteHit h = nearest_on_course(c, r.pos, min_along);
-    if (h.off_m > kCueSnapM) continue;
-    min_along = h.along_m;
-    c.cues.push_back({h.along_m, refine_cue_kind(r.kind, r.note), r.note});
-  }
-  c.cues_from_file = !c.cues.empty();
-  finalize_course(c);
-}
-
 bool parse_doc(tinyxml2::XMLDocument& doc, std::string_view xml) {
   return doc.Parse(xml.data(), xml.size()) == tinyxml2::XML_SUCCESS && doc.RootElement() != nullptr;
 }
@@ -111,7 +89,7 @@ std::optional<Course> parse_course_gpx(std::string_view xml) {
   finalize_course(c);
   if (c.pts.size() < 2) return std::nullopt;
 
-  std::vector<RawCue> raw;
+  std::vector<FileCue> raw;
   for (auto* w = xml_child(gpx, "wpt"); w; w = xml_next(w, "wpt")) {
     const auto pos = attr_pos(w);
     const auto kind = kind_from_type(xml_text(xml_child(w, "type")));
@@ -120,7 +98,7 @@ std::optional<Course> parse_course_gpx(std::string_view xml) {
     if (note.empty()) note = std::string(xml_text(xml_child(w, "desc")));
     raw.push_back({*pos, *kind, std::move(note)});
   }
-  place_cues(c, raw);
+  place_file_cues(c, raw);
   return c;
 }
 
@@ -146,7 +124,7 @@ std::optional<Course> parse_course_tcx(std::string_view xml) {
   finalize_course(c);
   if (c.pts.size() < 2) return std::nullopt;
 
-  std::vector<RawCue> raw;
+  std::vector<FileCue> raw;
   for (auto* cp = xml_child(course, "CoursePoint"); cp; cp = xml_next(cp, "CoursePoint")) {
     const auto pos = tcx_pos(cp);
     const auto kind = kind_from_type(xml_text(xml_child(cp, "PointType")));
@@ -155,7 +133,7 @@ std::optional<Course> parse_course_tcx(std::string_view xml) {
     if (note.empty()) note = std::string(xml_text(xml_child(cp, "Name")));
     raw.push_back({*pos, *kind, std::move(note)});
   }
-  place_cues(c, raw);
+  place_file_cues(c, raw);
   return c;
 }
 

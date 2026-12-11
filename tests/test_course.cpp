@@ -114,3 +114,37 @@ TEST_CASE("course: consecutive duplicate points are dropped") {
   CHECK(c.pts.size() == 2);
   CHECK(c.pts[1].dist_m == doctest::Approx(111.2).epsilon(0.01));
 }
+
+TEST_CASE("course: fit course matches the tcx route") {
+  const auto f = load("nav_route.fit");
+  const auto t = load("nav_route_cues.tcx");
+  REQUIRE(f.has_value());
+  REQUIRE(t.has_value());
+  CHECK(f->name == "ComputerHog test route");
+  CHECK(std::abs(f->length_m() - t->length_m()) < 5);
+  CHECK(std::abs(f->total_ascent_m() - t->total_ascent_m()) < 2);
+  CHECK(f->cues_from_file);
+  check_route_cues(*f);
+}
+
+TEST_CASE("course: fit with compressed timestamps and developer fields reads every point") {
+  // The fixture's second record uses a compressed-timestamp header and the others carry a
+  // developer field; all of them must be read.
+  const auto f = load("nav_route.fit");
+  const auto t = load("nav_route_cues.tcx");
+  REQUIRE(f.has_value());
+  REQUIRE(t.has_value());
+  CHECK(f->pts.size() == t->pts.size());
+}
+
+TEST_CASE("course: truncated fit course gives the part before the cut or nothing") {
+  auto bytes = navfix::read("nav_route.fit");
+  bytes.resize(bytes.size() * 6 / 10);
+  const auto f = parse_course(bytes, "cut");
+  if (f) {
+    CHECK(f->length_m() > 0.5 * navfix::kRouteLength);
+    CHECK(f->length_m() < 0.7 * navfix::kRouteLength);
+  }
+  bytes.resize(20);
+  CHECK_FALSE(parse_course(bytes, "cut").has_value());
+}

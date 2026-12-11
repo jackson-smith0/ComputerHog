@@ -121,6 +121,19 @@ RouteHit nearest_on_course(const Course& c, LatLon p, double min_along_m) {
   return best;
 }
 
+void place_file_cues(Course& c, const std::vector<FileCue>& raw) {
+  constexpr double kCueSnapM = 30;
+  double min_along = 0;
+  for (const auto& r : raw) {
+    const RouteHit h = nearest_on_course(c, r.pos, min_along);
+    if (h.off_m > kCueSnapM) continue;
+    min_along = h.along_m;
+    c.cues.push_back({h.along_m, refine_cue_kind(r.kind, r.note), r.note});
+  }
+  c.cues_from_file = !c.cues.empty();
+  finalize_course(c);
+}
+
 CueKind refine_cue_kind(CueKind basic, std::string_view note) {
   const std::string n = lower(note);
   if (starts_with(n, "finish") || starts_with(n, "arrive") || starts_with(n, "end of route")) return CueKind::kFinish;
