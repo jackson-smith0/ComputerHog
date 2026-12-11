@@ -210,7 +210,8 @@ def fit_crc(data, crc=0):
     return crc
 
 
-FIT_POINT_TYPES = {"right": 7, "left": 6, "slight_right": 22, "sharp_left": 19,
+# The FIT profile's course_point enum: 19 slight_left, 20 sharp_left, 21 slight_right, 22 sharp_right.
+FIT_POINT_TYPES = {"right": 7, "left": 6, "slight_right": 21, "sharp_left": 20,
                    "u_turn": 23, "finish": 0}
 
 

@@ -13,8 +13,11 @@ std::optional<LatLon> position(const FitMessage& m, std::uint8_t lat_field, std:
   return LatLon{*lat * kSemicircleDeg, *lon * kSemicircleDeg};
 }
 
-CueKind kind_from_fit(std::optional<std::uint64_t> type) {
-  switch (type.value_or(0)) {
+}  // namespace
+
+// Values from the FIT profile's course_point enum.
+CueKind cue_kind_from_fit_type(std::uint64_t type) {
+  switch (type) {
     case 1: return CueKind::kSummit;
     case 3: return CueKind::kWater;
     case 4: return CueKind::kFood;
@@ -22,16 +25,16 @@ CueKind kind_from_fit(std::optional<std::uint64_t> type) {
     case 6: return CueKind::kLeft;
     case 7: return CueKind::kRight;
     case 8: return CueKind::kStraight;
-    case 19: return CueKind::kSharpLeft;
-    case 20: return CueKind::kSharpRight;
-    case 21: return CueKind::kSlightLeft;
-    case 22: return CueKind::kSlightRight;
+    case 16: return CueKind::kLeft;   // left_fork
+    case 17: return CueKind::kRight;  // right_fork
+    case 19: return CueKind::kSlightLeft;
+    case 20: return CueKind::kSharpLeft;
+    case 21: return CueKind::kSlightRight;
+    case 22: return CueKind::kSharpRight;
     case 23: return CueKind::kUTurn;
     default: return CueKind::kGeneric;
   }
 }
-
-}  // namespace
 
 std::optional<Course> parse_course_fit(std::span<const std::uint8_t> bytes) {
   Course c;
@@ -62,7 +65,7 @@ std::optional<Course> parse_course_fit(std::span<const std::uint8_t> bytes) {
       }
       case 32: {  // course_point
         std::string note = m.str(6).value_or("");
-        const CueKind kind = kind_from_fit(m.uint(5));
+        const CueKind kind = cue_kind_from_fit_type(m.uint(5).value_or(0));
         if (const auto pos = position(m, 2, 3)) {
           file_cues.push_back({*pos, kind, std::move(note)});
         } else if (const auto d = m.uint(4)) {

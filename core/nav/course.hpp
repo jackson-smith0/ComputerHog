@@ -49,6 +49,8 @@ std::optional<Course> parse_course(std::span<const std::uint8_t> bytes, std::str
 std::optional<Course> parse_course_gpx(std::string_view xml);
 std::optional<Course> parse_course_tcx(std::string_view xml);
 std::optional<Course> parse_course_fit(std::span<const std::uint8_t> bytes);
+// The cue for a FIT course_point type (field 5 of message 32); unknown types are generic.
+CueKind cue_kind_from_fit_type(std::uint64_t type);
 
 // A position a route point can have: finite, within +-90 / +-180, and not 0,0 (which broken
 // exports write for "unknown").
