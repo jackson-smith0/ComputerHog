@@ -11,8 +11,9 @@ add_executable(hog_tests
   test_fields.cpp
   test_gpx.cpp
   test_replay.cpp
-  test_input.cpp)
-target_link_libraries(hog_tests PRIVATE hog_core doctest::doctest)
+  test_input.cpp
+  test_layout.cpp)
+target_link_libraries(hog_tests PRIVATE hog_core hog_layout doctest::doctest)
 # Project code builds without exceptions (as on ESP-IDF); REQUIRE then aborts the run on failure.
 target_compile_definitions(hog_tests PRIVATE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS)
 target_compile_definitions(hog_tests PRIVATE HOG_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
