@@ -1,0 +1,113 @@
+// ComputerHog route transfer protocol: frames the phone writes and notifications it reads.
+// See docs/route-transfer-protocol.md. Works in the browser (window.HogProtocol) and in Node.
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.HogProtocol = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const SERVICE = '6b1e0001-7a3c-4c1e-9d2a-0c0ffee0a1b2';
+  const CONTROL = '6b1e0002-7a3c-4c1e-9d2a-0c0ffee0a1b2';
+  const DATA = '6b1e0003-7a3c-4c1e-9d2a-0c0ffee0a1b2';
+  const MAX_FILE_BYTES = 4 * 1024 * 1024;
+  const MAX_NAME_BYTES = 64;
+  const FORMATS = { gpx: 0, tcx: 1, fit: 2 };
+  const ERRORS = {
+    1: 'The route is too large (4 MB at most).',
+    2: 'Parts of the route arrived out of order. Try again.',
+    3: 'The route arrived incomplete. Try again.',
+    4: 'The route was damaged on the way. Try again.',
+    5: 'This file is not a route the device can read.',
+    6: 'The device storage is full or could not be written.',
+    7: 'The device is busy receiving another route.',
+    8: 'Sending was cancelled.',
+  };
+
+  let table = null;
+  function crcTable() {
+    if (table) return table;
+    table = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      table[i] = c >>> 0;
+    }
+    return table;
+  }
+
+  function crc32(bytes) {
+    const t = crcTable();
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = t[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  // UTF-8 bytes of `name`, cut at a character boundary to at most 64 bytes.
+  function nameBytes(name) {
+    const enc = new TextEncoder();
+    let out = enc.encode(String(name || ''));
+    let s = String(name || '');
+    while (out.length > MAX_NAME_BYTES) {
+      s = Array.from(s).slice(0, -1).join('');
+      out = enc.encode(s);
+    }
+    return out;
+  }
+
+  function startFrame({ size, crc, format, name }) {
+    const n = nameBytes(name);
+    const b = new Uint8Array(11 + n.length);
+    const v = new DataView(b.buffer);
+    b[0] = 0x01;
+    v.setUint32(1, size, true);
+    v.setUint32(5, crc >>> 0, true);
+    b[9] = typeof format === 'number' ? format : FORMATS[format];
+    b[10] = n.length;
+    b.set(n, 11);
+    return b;
+  }
+
+  // The file split into data frames: u16 sequence number, then up to maxPayload bytes.
+  function dataFrames(bytes, maxPayload) {
+    const frames = [];
+    for (let off = 0, seq = 0; off < bytes.length; off += maxPayload, seq = (seq + 1) & 0xffff) {
+      const chunk = bytes.subarray(off, Math.min(off + maxPayload, bytes.length));
+      const f = new Uint8Array(2 + chunk.length);
+      f[0] = seq & 0xff;
+      f[1] = seq >> 8;
+      f.set(chunk, 2);
+      frames.push(f);
+    }
+    return frames;
+  }
+
+  const endFrame = () => Uint8Array.of(0x02);
+  const abortFrame = () => Uint8Array.of(0x03);
+
+  function parseNotification(bytes) {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes.buffer || bytes);
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const text = (from, len) => new TextDecoder().decode(b.subarray(from, from + len));
+    switch (b[0]) {
+      case 0x10: return { type: 'ready', maxPayload: v.getUint16(1, true) };
+      case 0x11: return { type: 'ack', received: v.getUint32(1, true) };
+      case 0x12: return { type: 'done', name: text(2, b[1]) };
+      case 0x13: return { type: 'error', code: b[1], message: text(3, b[2]), explain: ERRORS[b[1]] || 'The device reported an error.' };
+      default: return { type: 'unknown' };
+    }
+  }
+
+  // Format from the file contents, as the device sniffs it; null when unknown.
+  function sniffFormat(bytes) {
+    if (bytes.length >= 12 && bytes[8] === 0x2e && bytes[9] === 0x46 && bytes[10] === 0x49 && bytes[11] === 0x54) return 'fit';
+    const head = new TextDecoder().decode(bytes.subarray(0, 2048));
+    if (/<TrainingCenterDatabase/.test(head)) return 'tcx';
+    if (/<gpx[\s>]/.test(head)) return 'gpx';
+    return null;
+  }
+
+  return {
+    SERVICE, CONTROL, DATA, MAX_FILE_BYTES, MAX_NAME_BYTES, FORMATS, ERRORS,
+    crc32, nameBytes, startFrame, dataFrames, endFrame, abortFrame, parseNotification, sniffFormat,
+  };
+});

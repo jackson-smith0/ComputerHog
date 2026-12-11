@@ -1,0 +1,148 @@
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <string>
+
+#include "core/settings/settings_file.hpp"
+
+using namespace hog;
+
+namespace {
+bool has_error(const SettingsLoad& l, const std::string& text) {
+  return std::find(l.errors.begin(), l.errors.end(), text) != l.errors.end();
+}
+}  // namespace
+
+TEST_CASE("settings: empty text gives defaults without errors") {
+  const auto l = parse_settings_json("");
+  CHECK(l.errors.empty());
+  CHECK(l.settings.profile.ftp_w == doctest::Approx(250));
+  CHECK(l.settings.profile.max_hr == 190);
+  CHECK(l.settings.profile.units == Units::kMetric);
+  CHECK_FALSE(l.settings.dark_theme);
+  CHECK(l.settings.utc_offset_min == 0);
+  CHECK(l.settings.profile.auto_pause.enabled);
+}
+
+TEST_CASE("settings: round trip") {
+  Settings s;
+  s.profile.ftp_w = 280;
+  s.profile.max_hr = 182;
+  s.profile.units = Units::kImperial;
+  s.profile.wheel_circumference_m = 2.096f;
+  s.profile.hr_zone_upper_pct = {55, 65, 78, 88};
+  s.profile.power_zone_upper_pct = {50, 70, 85, 100, 115, 140};
+  s.profile.auto_pause.enabled = false;
+  s.profile.auto_pause.pause_below_mps = 5.0f / 3.6f;
+  s.dark_theme = true;
+  s.utc_offset_min = -300;
+  const auto l = parse_settings_json(write_settings_json(s));
+  CHECK(l.errors.empty());
+  const auto& p = l.settings.profile;
+  CHECK(p.ftp_w == doctest::Approx(280));
+  CHECK(p.max_hr == 182);
+  CHECK(p.units == Units::kImperial);
+  CHECK(p.wheel_circumference_m == doctest::Approx(2.096f));
+  CHECK(p.hr_zone_upper_pct == std::array<int, 4>{55, 65, 78, 88});
+  CHECK(p.power_zone_upper_pct == std::array<int, 6>{50, 70, 85, 100, 115, 140});
+  CHECK_FALSE(p.auto_pause.enabled);
+  CHECK(p.auto_pause.pause_below_mps * 3.6f == doctest::Approx(5.0f));
+  CHECK(p.auto_pause.resume_above_mps == doctest::Approx(p.auto_pause.pause_below_mps * 1.5f));
+  CHECK(l.settings.dark_theme);
+  CHECK(l.settings.utc_offset_min == -300);
+}
+
+TEST_CASE("settings: each bad value is reported and the default kept") {
+  const auto l = parse_settings_json(R"({
+    "version": 1,
+    "units": "furlongs",
+    "theme": 3,
+    "utc_offset_min": 2000,
+    "ftp_w": "lots",
+    "max_hr": -5,
+    "hr_zones_pct": [60, 50, 80, 90],
+    "power_zones_pct": [55, 75],
+    "wheel_mm": 9000,
+    "auto_pause": "yes",
+    "auto_pause_kmh": 0,
+    "colour": "blue"
+  })");
+  CHECK(has_error(l, "units: expected \"metric\" or \"imperial\", using metric"));
+  CHECK(has_error(l, "theme: expected \"light\" or \"dark\", using light"));
+  CHECK(has_error(l, "utc_offset_min: 2000 is outside -720 to 840, using 0"));
+  CHECK(has_error(l, "ftp_w: expected a number, using 250"));
+  CHECK(has_error(l, "max_hr: -5 is outside 100 to 230, using 190"));
+  CHECK(has_error(l, "hr_zones_pct: expected 4 rising numbers from 30 to 100, using 60, 70, 80, 90"));
+  CHECK(has_error(l, "power_zones_pct: expected 6 rising numbers from 30 to 250, using 55, 75, 90, 105, 120, 150"));
+  CHECK(has_error(l, "wheel_mm: 9000 is outside 1000 to 2500, using 2105"));
+  CHECK(has_error(l, "auto_pause: expected true or false, using true"));
+  CHECK(has_error(l, "auto_pause_kmh: 0 is outside 1 to 15, using 3.6"));
+  CHECK(has_error(l, "unknown setting \"colour\" ignored"));
+  CHECK(l.errors.size() == 11);
+  CHECK(l.settings.profile.ftp_w == doctest::Approx(250));
+  CHECK(l.settings.profile.units == Units::kMetric);
+  CHECK(l.settings.profile.wheel_circumference_m == doctest::Approx(2.105f));
+}
+
+TEST_CASE("settings: not JSON or wrong version gives defaults") {
+  auto l = parse_settings_json("ftp = 300");
+  CHECK(has_error(l, "not a settings file (invalid JSON): using defaults"));
+  l = parse_settings_json(R"({"version": 2, "ftp_w": 300})");
+  CHECK(has_error(l, "unsupported version (expected 1): using defaults"));
+  CHECK(l.settings.profile.ftp_w == doctest::Approx(250));
+}
+
+TEST_CASE("settings: a partial file keeps defaults for the rest") {
+  const auto l = parse_settings_json(R"({"version": 1, "ftp_w": 300})");
+  CHECK(l.errors.empty());
+  CHECK(l.settings.profile.ftp_w == doctest::Approx(300));
+  CHECK(l.settings.profile.max_hr == 190);
+}
+
+TEST_CASE("settings: saving the theme keeps everything else in the file") {
+  const auto out = set_theme_in_settings_json(
+      R"({"version": 1, "ftp_w": "abc", "colour": "red", "max_hr": 180, "theme": "light"})", true);
+  REQUIRE(out.has_value());
+  const auto l = parse_settings_json(*out);
+  CHECK(l.settings.dark_theme);
+  CHECK(l.settings.profile.max_hr == 180);
+  // The rider's mistakes stay for them to fix; they are not replaced by defaults.
+  CHECK(out->find("\"colour\"") != std::string::npos);
+  CHECK(out->find("\"abc\"") != std::string::npos);
+  CHECK(has_error(l, "unknown setting \"colour\" ignored"));
+}
+
+TEST_CASE("settings: the theme is not saved over a file that cannot be read") {
+  CHECK_FALSE(set_theme_in_settings_json("{ftp_w: 250", true).has_value());
+  CHECK_FALSE(set_theme_in_settings_json(R"({"version": 2, "ftp_w": 300})", true).has_value());
+  CHECK_FALSE(set_theme_in_settings_json("[1, 2]", true).has_value());
+}
+
+TEST_CASE("settings: saving the theme with no file writes the defaults") {
+  const auto out = set_theme_in_settings_json("", true);
+  REQUIRE(out.has_value());
+  const auto l = parse_settings_json(*out);
+  CHECK(l.errors.empty());
+  CHECK(l.settings.dark_theme);
+  CHECK(l.settings.profile.ftp_w == doctest::Approx(250));
+}
+
+TEST_CASE("settings: saving the theme beside a key that differs only in case") {
+  const auto out = set_theme_in_settings_json(R"({"version": 1, "Theme": "light"})", true);
+  REQUIRE(out.has_value());
+  const auto l = parse_settings_json(*out);
+  CHECK(l.settings.dark_theme);
+  CHECK(out->find("\"Theme\"") != std::string::npos);  // the rider's own key is left alone
+
+  const auto again = set_theme_in_settings_json(*out, false);
+  REQUIRE(again.has_value());
+  CHECK_FALSE(parse_settings_json(*again).settings.dark_theme);
+}
+
+TEST_CASE("settings: whole-number settings refuse fractions") {
+  const auto l = parse_settings_json(R"({"version": 1, "max_hr": 180.9, "utc_offset_min": 60.5})");
+  CHECK(l.settings.profile.max_hr == 190);
+  CHECK(l.settings.utc_offset_min == 0);
+  CHECK(has_error(l, "max_hr: 180.9 is not a whole number, using 190"));
+  CHECK(l.errors.size() == 2);
+}

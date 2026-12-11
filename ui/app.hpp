@@ -1,0 +1,95 @@
+#pragma once
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "core/nav/prompter.hpp"
+#include "core/nav/route_library.hpp"
+#include "core/record/recorder.hpp"
+#include "core/ride/ride_engine.hpp"
+#include "hal/buzzer.hpp"
+#include "hal/input.hpp"
+#include "ui/choice_screen.hpp"
+#include "ui/layout.hpp"
+#include "ui/ride_screen.hpp"
+#include "ui/summary_screen.hpp"
+#include "ui/theme.hpp"
+
+namespace hog {
+
+enum class AppMode { kRide, kEndPrompt, kDiscardConfirm, kSummary, kRoutePicker, kRouteReceived };
+
+// Glue between buttons, the ride engine, the recorder and the screens.
+class App {
+ public:
+  // `recorder`, `buzzer` and `routes` may be null (no recording, sound or route list, for
+  // tests and screenshots).
+  App(RideEngine& engine, ThemeMode initial, int utc_offset_min = 0,
+      std::vector<PageLayout> pages = default_pages(), Recorder* recorder = nullptr,
+      Buzzer* buzzer = nullptr, RouteLibrary* routes = nullptr);
+  App(const App&) = delete;
+  App& operator=(const App&) = delete;
+
+  void handle(ButtonEvent e, Millis now);
+  // Call once per second after RideEngine::tick: records, expires the lap banner, redraws.
+  void tick(Millis now);
+  void refresh();
+
+  RideScreen& ride_screen() { return screen_; }
+  ThemeMode theme() const { return theme_; }
+  AppMode mode() const { return mode_; }
+  std::string summary_title() const { return summary_ ? summary_->title() : std::string(); }
+  // The question or list on screen, if any.
+  const ChoiceScreen* choice_screen() const { return choice_.get(); }
+  // A route file just arrived (from the phone): asks "Navigate" or "Later", with "Later"
+  // highlighted. Waits while another question is up. During a ride it is shown at once (it
+  // keeps recording underneath) and closed as "Later" after 10 s; there short Start and Lap
+  // still pause and lap (and close it), Power moves the highlight and only a long Start
+  // chooses.
+  void route_received(const std::string& path);
+  // Routes listed in the picker at most (three LVGL objects each); the one being followed is
+  // always among them.
+  static constexpr std::size_t kMaxPickerRoutes = 40;
+  const std::string& active_route_name() const { return active_route_name_; }
+  // Names a route given to the engine directly (not from the route list), for the picker.
+  void set_active_route_name(std::string name) { active_route_name_ = std::move(name); }
+
+ private:
+  void handle_ride(ButtonEvent e, Millis now);
+  void handle_choice(ButtonEvent e, Millis now);
+  void open_end_prompt();
+  void open_discard_confirm();
+  void save(Millis now);
+  void discard(Millis now);
+  void back_to_ride();
+  void open_route_picker();
+  void open_route_received(const std::string& path);
+  void handle_route_choice(ButtonEvent e, Millis now);
+  void stop_navigation();
+  bool follow(const std::string& path);
+
+  RideEngine& engine_;
+  ThemeMode theme_;
+  int utc_offset_min_;
+  Recorder* recorder_;
+  Buzzer* buzzer_;
+  Prompter prompter_;
+  RouteLibrary* routes_;
+  std::vector<RouteEntry> picker_entries_;
+  bool picker_has_stop_ = false;
+  std::string received_path_;
+  std::optional<std::string> pending_received_;
+  std::string active_route_name_;
+  std::string active_route_path_;  // empty when the route did not come from the list
+  RideScreen screen_;
+  AppMode mode_ = AppMode::kRide;
+  std::unique_ptr<ChoiceScreen> choice_;
+  std::unique_ptr<SummaryScreen> summary_;
+  std::optional<Millis> banner_until_;
+  static constexpr Millis kReceivedTimeoutMs = 10000;
+  std::optional<Millis> received_since_;
+};
+
+}  // namespace hog

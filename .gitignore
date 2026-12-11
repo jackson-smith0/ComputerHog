@@ -1,0 +1,7 @@
+build*/
+.cache/
+tools/fonts/.cache/
+out/
+.superpowers/
+__pycache__/
+hog_data/

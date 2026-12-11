@@ -1,0 +1,27 @@
+# Layout math has no LVGL dependency and is always built, so host tests can link it.
+add_library(hog_layout STATIC layout.cpp pages_file.cpp)
+target_link_libraries(hog_layout PUBLIC hog_core PRIVATE cjson)
+hog_set_warnings(hog_layout)
+
+if(HOG_BUILD_SIM)
+  add_library(hog_fonts STATIC
+    fonts/hog_num_96.c fonts/hog_num_72.c fonts/hog_num_56.c fonts/hog_num_44.c
+    fonts/hog_num_32.c fonts/hog_num_24.c
+    fonts/hog_text_18.c fonts/hog_text_14.c fonts/hog_text_12.c)
+  target_link_libraries(hog_fonts PUBLIC lvgl)
+
+  add_library(hog_ui STATIC
+    theme.cpp
+    fonts/fonts.cpp
+    field_view.cpp
+    status_bar.cpp
+    cue_icon.cpp
+    nav_banner.cpp
+    route_pages.cpp
+    ride_screen.cpp
+    choice_screen.cpp
+    summary_screen.cpp
+    app.cpp)
+  target_link_libraries(hog_ui PUBLIC hog_layout hog_core hog_fonts lvgl)
+  hog_set_warnings(hog_ui)
+endif()

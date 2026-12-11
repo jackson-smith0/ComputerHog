@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d10">
+  <title>ComputerHog: send a route</title>
+  <link rel="stylesheet" href="sender.css">
+</head>
+<body>
+  <main>
+    <header>
+      <p class="brand">ComputerHog</p>
+      <h1>Send a route</h1>
+      <p class="lede">Load a GPX, TCX or FIT file from Strava or RideWithGPS and send it to your bike computer over Bluetooth.</p>
+    </header>
+
+    <p id="no-bluetooth" class="note" hidden>This browser can't use Bluetooth. On iPhone, open this page in the free Bluefy browser. On Android or a computer, use Chrome.</p>
+
+    <section class="card" aria-labelledby="device-h">
+      <div class="step"><span class="num">1</span><h2 id="device-h">Bike computer</h2></div>
+      <div class="row">
+        <p id="device-status" class="status">Not connected</p>
+        <button id="connect" type="button" class="secondary">Connect</button>
+      </div>
+      <p class="hint">Turn the device on and keep it within a few metres.</p>
+    </section>
+
+    <section class="card" aria-labelledby="file-h">
+      <div class="step"><span class="num">2</span><h2 id="file-h">Route file</h2></div>
+      <label class="file-pick">
+        <input id="file" type="file" accept=".gpx,.tcx,.fit,application/gpx+xml,application/octet-stream">
+        <span>Choose a file</span>
+      </label>
+      <p id="file-status" class="status muted">No file chosen</p>
+
+      <div id="preview" hidden>
+        <canvas id="route-canvas" aria-label="Route line"></canvas>
+        <p id="route-name" class="route-name"></p>
+        <dl class="stats">
+          <div><dt>Distance</dt><dd id="stat-distance"></dd></div>
+          <div><dt>Climbing</dt><dd id="stat-climbing"></dd></div>
+          <div><dt>Turns</dt><dd id="stat-turns"></dd></div>
+        </dl>
+        <div class="units" role="group" aria-label="Units">
+          <button id="units-km" type="button" aria-pressed="true">km</button>
+          <button id="units-mi" type="button" aria-pressed="false">mi</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="send-h">
+      <div class="step"><span class="num">3</span><h2 id="send-h">Send</h2></div>
+      <button id="send" type="button" class="primary" disabled>Send to device</button>
+      <div class="bar"><div id="progress" class="fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
+      <p id="result" class="result" role="status" hidden></p>
+    </section>
+
+    <footer>Routes stay on your phone and the device. Nothing is uploaded anywhere.</footer>
+  </main>
+  <script src="protocol.js"></script>
+  <script src="route_preview.js"></script>
+  <script src="fake_device.js"></script>
+  <script src="sender.js"></script>
+</body>
+</html>

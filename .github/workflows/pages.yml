@@ -1,0 +1,40 @@
+name: Pages
+
+# Publishes the route sender (site root) and the page editor (/editor/) to GitHub Pages.
+# Turn on once in the repo: Settings, Pages, Source: GitHub Actions.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - name: Assemble the site
+        run: |
+          mkdir -p _site/editor
+          cp tools/route_sender/{index.html,sender.css,sender.js,protocol.js,route_preview.js} _site/
+          # The fake device is for tests only: leave it off the live site, so a ?fake=1 link
+          # cannot show a made-up "Saved as ...".
+          sed -i '/fake_device.js/d' _site/index.html
+          cp tools/page_editor/{index.html,fonts.css,editor.css,catalog.js,editor.js} _site/editor/
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b  # v5
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa  # v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e  # v4

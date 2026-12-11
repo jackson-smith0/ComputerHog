@@ -1,0 +1,759 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include <doctest/doctest.h>
+#include <lvgl.h>
+
+#include <array>
+#include <cstdint>
+
+#include "core/io/gpx.hpp"
+#include "core/nav/course.hpp"
+#include "core/nav/route_library.hpp"
+#include "core/record/recorder.hpp"
+#include "core/replay/replay.hpp"
+#include "hal/buzzer.hpp"
+#include "nav_fixtures.hpp"
+#include "core/ride/ride_engine.hpp"
+#include "hal/mem_storage.hpp"
+#include "ui/app.hpp"
+#include "ui/field_view.hpp"
+#include "ui/layout.hpp"
+
+#include <string>
+#include <vector>
+
+namespace {
+
+void flush_noop(lv_display_t* disp, const lv_area_t*, std::uint8_t*) { lv_display_flush_ready(disp); }
+
+// LVGL and one display, set up by whichever test runs first. Every test that touches LVGL
+// calls this, so any one of them can run alone (-tc=...) or in any order.
+lv_display_t* make_display() {
+  static std::array<std::uint8_t, 240 * 40 * 2> buf;
+  static lv_display_t* disp = nullptr;
+  if (disp != nullptr) return disp;
+  lv_init();
+  disp = lv_display_create(240, 320);
+  lv_display_set_buffers(disp, buf.data(), nullptr, buf.size(), LV_DISPLAY_RENDER_MODE_PARTIAL);
+  lv_display_set_flush_cb(disp, flush_noop);
+  return disp;
+}
+
+}  // namespace
+
+TEST_CASE("app builds and renders the first page") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.refresh();
+  lv_refr_now(nullptr);
+  CHECK(app.ride_screen().page_index() == 0);
+  CHECK(app.theme() == hog::ThemeMode::kDark);
+
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 0);
+  CHECK(app.ride_screen().page_index() == 1);
+  app.handle({hog::Key::kLap, hog::Press::kShort}, 0);  // Idle: previous page
+  CHECK(app.ride_screen().page_index() == 0);
+  app.handle({hog::Key::kLap, hog::Press::kShort}, 0);  // wraps to the last page
+  CHECK(app.ride_screen().page_index() == 3);
+
+  app.handle({hog::Key::kLap, hog::Press::kLong}, 0);
+  CHECK(app.theme() == hog::ThemeMode::kLight);
+
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 1000);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kPaused);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 2000);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+  app.handle({hog::Key::kStart, hog::Press::kLong}, 3000);  // opens the save prompt
+  CHECK(app.mode() == hog::AppMode::kEndPrompt);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kPaused);
+  lv_refr_now(nullptr);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 3000);  // "Save ride" is highlighted first
+  CHECK(app.mode() == hog::AppMode::kSummary);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kStopped);
+  lv_refr_now(nullptr);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 4000);  // done: ready for a new ride
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kIdle);
+  lv_refr_now(nullptr);
+}
+
+TEST_CASE("a value wider than its cell steps down a font size instead of clipping") {
+  make_display();
+  lv_obj_t* screen = lv_obj_create(nullptr);
+  const hog::CellRect rect{0, 0, 119, 58, hog::FieldId::kMovingTime};
+  hog::FieldView view{screen, rect};
+  hog::FormattedField f;
+  f.label = "TIME";
+  f.value = "10:04:12";
+  view.set(f, hog::palette(hog::ThemeMode::kLight));
+  lv_obj_update_layout(screen);
+  lv_obj_t* cell = lv_obj_get_child(screen, 0);
+  lv_obj_t* value = lv_obj_get_child(cell, 3);
+  CHECK(std::string(lv_label_get_text(value)) == "10:04:12");
+  CHECK(lv_obj_get_width(value) <= rect.w - 12);
+
+  // Back to a short value: the original size returns.
+  const lv_font_t* small = lv_obj_get_style_text_font(value, LV_PART_MAIN);
+  f.value = "5:00";
+  view.set(f, hog::palette(hog::ThemeMode::kLight));
+  CHECK(lv_obj_get_style_text_font(value, LV_PART_MAIN)->line_height > small->line_height);
+  lv_obj_delete(screen);
+}
+
+TEST_CASE("app shows custom pages") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  auto page = hog::make_page("BIG", "full", {hog::FieldId::kSpeed});
+  REQUIRE(page.has_value());
+  hog::App app{engine, hog::ThemeMode::kDark, 0, {*page}};
+  app.refresh();
+  lv_refr_now(nullptr);
+  CHECK(app.ride_screen().page_index() == 0);
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 0);  // one page: stays put
+  CHECK(app.ride_screen().page_index() == 0);
+  lv_refr_now(nullptr);
+}
+
+TEST_CASE("in a tall cell the value is centred below the label, not pinned to the bottom") {
+  make_display();
+  lv_obj_t* screen = lv_obj_create(nullptr);
+  const hog::CellRect rect{0, 0, 240, 300, hog::FieldId::kSpeed};
+  hog::FieldView view{screen, rect};
+  hog::FormattedField f;
+  f.label = "SPEED";
+  f.value = "18.0";
+  view.set(f, hog::palette(hog::ThemeMode::kLight));
+  lv_obj_update_layout(screen);
+  lv_obj_t* value = lv_obj_get_child(lv_obj_get_child(screen, 0), 3);
+  const lv_font_t* font = lv_obj_get_style_text_font(value, LV_PART_MAIN);
+  const int baseline = lv_obj_get_y(value) + font->line_height - font->base_line;
+  const int digit_h = hog::digit_height(96);
+  const int digit_mid = baseline - digit_h / 2;
+  CHECK(digit_mid > 22 + (300 - 28) / 2 - 8);
+  CHECK(digit_mid < 22 + (300 - 28) / 2 + 8);
+  lv_obj_delete(screen);
+}
+
+TEST_CASE("the state chip sits in the status bar and replaces the page dots") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kLight};  // Idle: PRESS START
+  lv_obj_t* root = app.ride_screen().root();
+  lv_obj_update_layout(root);
+  lv_obj_t* chip = lv_obj_get_child(root, -2);  // the lap banner is the last child
+  lv_obj_t* dots = lv_obj_get_child(root, -3);
+  CHECK(std::string(lv_label_get_text(chip)) == "PRESS START");
+  CHECK_FALSE(lv_obj_is_hidden(chip));
+  CHECK(lv_obj_get_y(chip) >= 0);
+  CHECK(lv_obj_get_y(chip) + lv_obj_get_height(chip) <= hog::kStatusBarH);
+  CHECK(lv_obj_is_hidden(dots));
+
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // Running: dots back, chip gone
+  CHECK(lv_obj_is_hidden(chip));
+  CHECK_FALSE(lv_obj_is_hidden(dots));
+}
+
+TEST_CASE("the Lap button closes a lap during a ride only") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.handle({hog::Key::kLap, hog::Press::kShort}, 0);  // idle: page change, no lap
+  CHECK(engine.laps().empty());
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
+  engine.tick(1000);
+  app.handle({hog::Key::kLap, hog::Press::kShort}, 1000);
+  CHECK(engine.laps().size() == 1);
+  CHECK(engine.snapshot().lap_number == 2);
+}
+
+namespace {
+
+std::optional<std::int64_t> test_clock() { return 1700000000; }
+
+// Starts a ride and runs it for `seconds` at 200 W, one App::tick per second.
+hog::Millis ride_for(hog::App& app, hog::RideEngine& engine, int seconds, hog::Millis t = 0) {
+  if (engine.snapshot().state == hog::RideTimer::State::kIdle) {
+    app.handle({hog::Key::kStart, hog::Press::kShort}, t);
+  }
+  for (int i = 0; i < seconds; ++i, t += 1000) {
+    engine.on_power({t, 200, std::nullopt});
+    engine.tick(t);
+    app.tick(t);
+  }
+  return t;
+}
+
+}  // namespace
+
+TEST_CASE("end prompt: Resume goes back to the ride") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  const hog::Millis t = ride_for(app, engine, 5);
+  app.handle({hog::Key::kStart, hog::Press::kLong}, t);
+  REQUIRE(app.mode() == hog::AppMode::kEndPrompt);
+  app.handle({hog::Key::kStart, hog::Press::kLong}, t);  // a second stop press changes nothing
+  CHECK(app.mode() == hog::AppMode::kEndPrompt);
+  app.handle({hog::Key::kPower, hog::Press::kShort}, t);  // Discard
+  app.handle({hog::Key::kPower, hog::Press::kShort}, t);  // Resume
+  app.handle({hog::Key::kPower, hog::Press::kShort}, t);  // stays on the last option
+  app.handle({hog::Key::kLap, hog::Press::kShort}, t);    // back up to Discard
+  app.handle({hog::Key::kPower, hog::Press::kShort}, t);  // Resume
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+}
+
+TEST_CASE("end prompt: Discard asks again, Keep returns, Discard deletes the ride") {
+  make_display();
+  hog::MemStorage st;
+  hog::Recorder rec{st, test_clock};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kLight, 0, hog::default_pages(), &rec};
+  const hog::Millis t = ride_for(app, engine, 15);
+  CHECK(st.exists(hog::Recorder::kCurrentFit));
+  app.handle({hog::Key::kStart, hog::Press::kLong}, t);
+  app.handle({hog::Key::kPower, hog::Press::kShort}, t);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);
+  REQUIRE(app.mode() == hog::AppMode::kDiscardConfirm);
+  lv_refr_now(nullptr);
+  app.handle({hog::Key::kPower, hog::Press::kShort}, t);  // Keep
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);
+  CHECK(app.mode() == hog::AppMode::kEndPrompt);
+  app.handle({hog::Key::kPower, hog::Press::kShort}, t);  // Discard
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // confirm Discard
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kIdle);
+  CHECK(st.list("rides").empty());
+}
+
+TEST_CASE("end prompt: Save writes the file and shows the summary") {
+  make_display();
+  hog::MemStorage st;
+  hog::Recorder rec{st, test_clock};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), &rec};
+  hog::Millis t = ride_for(app, engine, 30);
+  app.handle({hog::Key::kLap, hog::Press::kShort}, t - 1000);
+  t = ride_for(app, engine, 20, t);
+  app.handle({hog::Key::kStart, hog::Press::kLong}, t);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);
+  REQUIRE(app.mode() == hog::AppMode::kSummary);
+  CHECK(st.list("rides") == std::vector<std::string>{"2023-11-14-221320.fit"});
+  CHECK(app.summary_title() == "Ride saved");
+  lv_refr_now(nullptr);
+  app.handle({hog::Key::kPower, hog::Press::kShort}, t);  // scrolls to the laps
+  app.handle({hog::Key::kLap, hog::Press::kShort}, t);
+  lv_refr_now(nullptr);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);
+  CHECK(app.mode() == hog::AppMode::kRide);
+}
+
+TEST_CASE("stop while idle does nothing") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.handle({hog::Key::kStart, hog::Press::kLong}, 0);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kIdle);
+}
+
+TEST_CASE("lap banner shows the lap number and last lap time for 3 s") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  hog::Millis t = ride_for(app, engine, 61);
+  CHECK_FALSE(app.ride_screen().banner_visible());
+  app.handle({hog::Key::kLap, hog::Press::kShort}, t - 1000);
+  CHECK(app.ride_screen().banner_visible());
+  CHECK(app.ride_screen().banner_text() == "LAP 2 1:00");
+  lv_refr_now(nullptr);
+  t = ride_for(app, engine, 2, t);
+  CHECK(app.ride_screen().banner_visible());
+  t = ride_for(app, engine, 2, t);
+  CHECK_FALSE(app.ride_screen().banner_visible());
+}
+
+namespace {
+
+struct FakeBuzzer : hog::Buzzer {
+  std::vector<int> counts;
+  void beep(int count) override { counts.push_back(count); }
+};
+
+hog::Course nav_route() {
+  auto c = hog::parse_course(navfix::read("nav_route.gpx"), "Test route");
+  REQUIRE(c.has_value());
+  return std::move(*c);
+}
+
+// Rides nav_ride.gpx through the engine and app from `from_s` to `to_s`.
+void nav_ride(hog::App& app, hog::RideEngine& engine, hog::Replay& r, int from_s, int to_s) {
+  if (engine.snapshot().state == hog::RideTimer::State::kIdle) {
+    app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
+  }
+  for (int s = from_s; s <= to_s; ++s) {
+    const hog::Millis t = s * 1000LL;
+    r.advance_to(t, engine);
+    engine.tick(t);
+    app.tick(t);
+  }
+}
+
+hog::Replay nav_replay() { return hog::Replay{hog::parse_gpx_track(navfix::read_text("nav_ride.gpx"))}; }
+
+}  // namespace
+
+TEST_CASE("ui: turn banner floats over a data page") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(nav_route());
+  hog::App app{engine, hog::ThemeMode::kDark};
+  hog::Replay r = nav_replay();
+  REQUIRE(app.ride_screen().page_kind() == hog::PageKind::kMap);  // the default MAP page
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 0);
+  REQUIRE(app.ride_screen().page_kind() == hog::PageKind::kData);  // RIDE
+  nav_ride(app, engine, r, 0, 500);  // about 4000 m, 400 m before the first right
+  CHECK_FALSE(app.ride_screen().nav_visible());
+  nav_ride(app, engine, r, 501, 525);  // about 200 m before it
+  CHECK(app.ride_screen().page_index() == 1);
+  CHECK(app.ride_screen().nav_visible());
+  CHECK(app.ride_screen().nav_text().rfind("RIGHT ", 0) == 0);
+  CHECK(app.ride_screen().nav_text().find(" m") != std::string::npos);
+  lv_refr_now(nullptr);
+  // On the map page the turn is in the map's own strip, not floating over it.
+  app.handle({hog::Key::kLap, hog::Press::kLong}, 0);  // a long Lap press toggles the theme
+  app.ride_screen().prev_page();
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
+  CHECK_FALSE(app.ride_screen().nav_visible());
+  app.ride_screen().next_page();
+  CHECK(app.ride_screen().nav_visible());
+  nav_ride(app, engine, r, 526, 560);  // well past the turn
+  CHECK_FALSE(app.ride_screen().nav_visible());
+}
+
+TEST_CASE("ui: buzzer gets one then two beeps") {
+  make_display();
+  FakeBuzzer buzzer;
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(nav_route());
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, &buzzer};
+  hog::Replay r = nav_replay();
+  nav_ride(app, engine, r, 0, 560);
+  CHECK(buzzer.counts == std::vector<int>{1, 2});
+}
+
+TEST_CASE("ui: off course banner replaces the turn and clears") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(nav_route());
+  hog::App app{engine, hog::ThemeMode::kLight};
+  hog::Replay r = nav_replay();
+  bool saw_off = false;
+  bool saw_back = false;
+  for (int s = 0; s <= 1100; ++s) {
+    nav_ride(app, engine, r, s, s);
+    const std::string text = app.ride_screen().nav_text();
+    if (app.ride_screen().nav_visible() && text.rfind("OFF COURSE ", 0) == 0) {
+      saw_off = true;
+      lv_refr_now(nullptr);
+    }
+    if (saw_off && app.ride_screen().nav_visible() && text == "BACK ON COURSE") saw_back = true;
+  }
+  CHECK(saw_off);
+  CHECK(saw_back);
+  CHECK_FALSE(engine.snapshot().off_course);
+}
+
+TEST_CASE("ui: no route, no banner") {
+  make_display();
+  FakeBuzzer buzzer;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, &buzzer};
+  ride_for(app, engine, 30);
+  CHECK_FALSE(app.ride_screen().nav_visible());
+  CHECK(buzzer.counts.empty());
+}
+
+TEST_CASE("ui: map page renders with a route and says No route loaded without one") {
+  make_display();
+  using F = hog::FieldId;
+  const std::vector<hog::PageLayout> pages = {
+      *hog::make_page("MAP", "map_2", {F::kSpeed, F::kTurnDistance}),
+      *hog::make_page("UP", "elevation_2", {F::kDistRemaining, F::kAscentRemaining}),
+      *hog::make_page("HILL", "climb_2", {F::kClimbRemaining, F::kGrade}),
+      *hog::make_page("RIDE", "full", {F::kSpeed})};
+  {
+    hog::RideEngine engine{hog::UserProfile{}};
+    hog::App app{engine, hog::ThemeMode::kDark, 0, pages};
+    CHECK(app.ride_screen().page_count() == 4);
+    for (int i = 0; i < 3; ++i) {
+      CHECK(app.ride_screen().route_view_message() == "No route loaded");
+      lv_refr_now(nullptr);
+      app.ride_screen().next_page();
+    }
+    CHECK(app.ride_screen().page_kind() == hog::PageKind::kData);
+    CHECK(app.ride_screen().route_view_message().empty());
+  }
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(nav_route());
+  hog::App app{engine, hog::ThemeMode::kLight, 0, pages};
+  hog::Replay r = nav_replay();
+  nav_ride(app, engine, r, 0, 300);
+  CHECK(app.ride_screen().page_count() == 4);  // the rider already has a map page
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
+  CHECK(app.ride_screen().route_view_message().empty());
+  CHECK(app.ride_screen().map_point_count() > 10);
+  lv_refr_now(nullptr);
+  app.ride_screen().next_page();
+  CHECK(app.ride_screen().route_view_message().empty());
+  lv_refr_now(nullptr);
+  app.ride_screen().next_page();
+  CHECK(app.ride_screen().route_view_message().empty());  // on the first climb
+  lv_refr_now(nullptr);
+  nav_ride(app, engine, r, 301, 2700);  // past the last climb
+  CHECK(app.ride_screen().route_view_message() == "No climbs ahead");
+  lv_refr_now(nullptr);
+}
+
+TEST_CASE("ui: default map page is shown first when a route loads") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 0);
+  CHECK(app.ride_screen().page_count() == 4);
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kData);
+  engine.set_route(nav_route());
+  app.tick(0);
+  CHECK(app.ride_screen().page_count() == 5);
+  CHECK(app.ride_screen().page_index() == 0);
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
+  lv_refr_now(nullptr);
+  engine.set_route(std::nullopt);
+  app.tick(1000);
+  CHECK(app.ride_screen().page_count() == 4);
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kData);
+}
+
+namespace {
+
+void put_route(hog::MemStorage& st, const std::string& path, const std::string& fixture) {
+  const auto bytes = navfix::read(fixture);
+  REQUIRE(st.append(path, bytes));
+}
+
+void press(hog::App& app, hog::Key k, hog::Press p = hog::Press::kShort, hog::Millis t = 0) {
+  app.handle({k, p}, t);
+}
+
+}  // namespace
+
+TEST_CASE("ui: menu opens the route picker and Start loads the route") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  REQUIRE(st.append("routes/broken.gpx", std::vector<std::uint8_t>{'x'}));
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
+  const hog::ChoiceScreen* picker = app.choice_screen();
+  REQUIRE(picker != nullptr);
+  REQUIRE(picker->option_count() == 2);
+  CHECK(picker->option_text(0) == "broken");
+  CHECK(picker->option_detail(0) == "Can't read");
+  CHECK(picker->option_text(1) == "ComputerHog test route");
+  CHECK(picker->option_detail(1) == "21.0 km, 115 m");  // 2 m hysteresis drops 1 m
+  lv_refr_now(nullptr);
+
+  press(app, hog::Key::kStart);  // the unreadable one: nothing happens
+  CHECK(app.mode() == hog::AppMode::kRoutePicker);
+  CHECK(engine.navigator() == nullptr);
+  press(app, hog::Key::kPower);
+  press(app, hog::Key::kStart);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  REQUIRE(engine.navigator() != nullptr);
+  CHECK(app.active_route_name() == "ComputerHog test route");
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
+}
+
+TEST_CASE("ui: stop navigation clears the route") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kLight, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  press(app, hog::Key::kStart);
+  REQUIRE(engine.navigator() != nullptr);
+
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
+  REQUIRE(app.choice_screen()->option_count() == 2);
+  CHECK(app.choice_screen()->option_text(0) == "Stop navigation");
+  CHECK(app.choice_screen()->selected() == 1);  // the route being followed, not "Stop"
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kLap);  // up to "Stop navigation"
+  press(app, hog::Key::kStart);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() == nullptr);
+  CHECK(app.active_route_name().empty());
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kData);
+
+  // A long Lap press closes the picker without changing anything.
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  press(app, hog::Key::kLap, hog::Press::kLong);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(app.theme() == hog::ThemeMode::kLight);
+}
+
+TEST_CASE("ui: choosing the route already followed keeps its progress") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kLight, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  press(app, hog::Key::kStart);
+  const hog::Navigator* nav = engine.navigator();
+  REQUIRE(nav != nullptr);
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  REQUIRE(app.choice_screen()->selected() == 1);  // the route being followed
+  press(app, hog::Key::kStart);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() == nav);  // not reloaded, so the tracker was not reset
+  CHECK(app.active_route_name() == "ComputerHog test route");
+}
+
+TEST_CASE("ui: route received prompt Navigate and Later") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/sent.tcx", "nav_route_cues.tcx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  app.route_received("routes/sent.tcx");
+  REQUIRE(app.mode() == hog::AppMode::kRouteReceived);
+  REQUIRE(app.choice_screen()->option_count() == 2);
+  CHECK(app.choice_screen()->option_text(0) == "Navigate");
+  CHECK(app.choice_screen()->option_text(1) == "Later");
+  CHECK(app.choice_screen()->subtitle().find("21.0 km") != std::string::npos);
+  CHECK(app.choice_screen()->selected() == 1);  // "Later" until the rider picks "Navigate"
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kStart);  // Later
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() == nullptr);
+
+  app.route_received("routes/sent.tcx");
+  press(app, hog::Key::kLap);    // up to "Navigate"
+  press(app, hog::Key::kStart);  // Navigate
+  CHECK(app.mode() == hog::AppMode::kRide);
+  REQUIRE(engine.navigator() != nullptr);
+  CHECK(engine.navigator()->course().cues_from_file);
+}
+
+TEST_CASE("ui: menu during a ride keeps recording") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::Recorder rec{st, test_clock};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), &rec, nullptr, &lib};
+  hog::Millis t = ride_for(app, engine, 15);
+  const std::size_t before = st.read(hog::Recorder::kCurrentFit).value_or(std::vector<std::uint8_t>{}).size();
+  press(app, hog::Key::kPower, hog::Press::kLong, t);
+  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
+  t = ride_for(app, engine, 25, t);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+  CHECK(st.read(hog::Recorder::kCurrentFit).value_or(std::vector<std::uint8_t>{}).size() > before);
+  CHECK(app.mode() == hog::AppMode::kRoutePicker);
+  press(app, hog::Key::kStart, hog::Press::kShort, t);  // the route, mid-ride
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() != nullptr);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+}
+
+TEST_CASE("ui: a route with no elevation says so on the elevation and climb pages") {
+  make_display();
+  using F = hog::FieldId;
+  hog::RideEngine engine{hog::UserProfile{}};
+  auto c = hog::parse_course(navfix::read("nav_flat_noele.gpx"), "Flat");
+  REQUIRE(c.has_value());
+  engine.set_route(std::move(*c));
+  const std::vector<hog::PageLayout> pages{
+      *hog::make_page("UP", "elevation_2", {F::kAscentRemaining, F::kClimbAscentLeft}),
+      *hog::make_page("HILL", "climb_2", {F::kClimbRemaining, F::kClimbAscentLeft})};
+  hog::App app{engine, hog::ThemeMode::kLight, 0, pages};
+  app.refresh();
+  app.ride_screen().next_page();  // past the default MAP page added first
+  REQUIRE(app.ride_screen().page_kind() == hog::PageKind::kElevation);
+  CHECK(app.ride_screen().route_view_message() == "No elevation in this route");
+  lv_refr_now(nullptr);
+  app.ride_screen().next_page();
+  REQUIRE(app.ride_screen().page_kind() == hog::PageKind::kClimb);
+  CHECK(app.ride_screen().route_view_message() == "No elevation in this route");
+  const hog::RideSnapshot& s = engine.snapshot();
+  CHECK(hog::format_field(F::kAscentRemaining, s, hog::Units::kMetric).value == "--");
+  CHECK(hog::format_field(F::kClimbAscentLeft, s, hog::Units::kMetric).value == "--");
+  CHECK(hog::format_field(F::kClimbRemaining, s, hog::Units::kMetric).value == "--");
+}
+
+TEST_CASE("ui: a route received during a ride goes away by itself as Later") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/sent.tcx", "nav_route_cues.tcx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // riding
+  app.tick(1000);
+  app.route_received("routes/sent.tcx");
+  REQUIRE(app.mode() == hog::AppMode::kRouteReceived);
+  for (hog::Millis t = 2000; t <= 10000; t += 1000) {
+    engine.tick(t);
+    app.tick(t);
+  }
+  CHECK(app.mode() == hog::AppMode::kRouteReceived);  // up for 9 s so far
+  for (hog::Millis t = 11000; t <= 13000; t += 1000) {
+    engine.tick(t);
+    app.tick(t);
+  }
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() == nullptr);  // Later: kept in the list, not followed
+
+  // Before a ride starts the question waits for an answer.
+  hog::RideEngine idle{hog::UserProfile{}};
+  hog::App home{idle, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  home.route_received("routes/sent.tcx");
+  for (hog::Millis t = 0; t <= 30000; t += 1000) home.tick(t);
+  CHECK(home.mode() == hog::AppMode::kRouteReceived);
+}
+
+TEST_CASE("ui: a route received mid-ride does not take over Start and Lap") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  press(app, hog::Key::kStart);  // follow loop.gpx, the only route so far
+  put_route(st, "routes/sent.tcx", "nav_route_cues.tcx");
+  REQUIRE(engine.navigator() != nullptr);
+  REQUIRE_FALSE(engine.navigator()->course().cues_from_file);
+  press(app, hog::Key::kStart, hog::Press::kShort, 0);  // riding
+  engine.tick(1000);
+  app.tick(1000);
+
+  // Start pauses as usual and closes the question as "Later": the route followed is kept.
+  app.route_received("routes/sent.tcx");
+  REQUIRE(app.mode() == hog::AppMode::kRouteReceived);
+  press(app, hog::Key::kStart, hog::Press::kShort, 2000);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kPaused);
+  CHECK_FALSE(engine.navigator()->course().cues_from_file);  // still loop.gpx
+  press(app, hog::Key::kStart, hog::Press::kShort, 3000);  // resume
+  REQUIRE(engine.snapshot().state == hog::RideTimer::State::kRunning);
+
+  // Lap closes a lap.
+  app.route_received("routes/sent.tcx");
+  const int lap = engine.snapshot().lap_number;
+  press(app, hog::Key::kLap, hog::Press::kShort, 4000);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().lap_number == lap + 1);
+  CHECK_FALSE(engine.navigator()->course().cues_from_file);
+
+  // Power moves to "Navigate" and only a long Start takes it.
+  app.route_received("routes/sent.tcx");
+  press(app, hog::Key::kPower, hog::Press::kShort, 5000);
+  CHECK(app.choice_screen()->selected() == 0);
+  press(app, hog::Key::kStart, hog::Press::kLong, 6000);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);  // not an end-ride prompt
+  REQUIRE(engine.navigator() != nullptr);
+  CHECK(engine.navigator()->course().cues_from_file);  // the TCX, not the GPX followed before
+}
+
+TEST_CASE("ui: route picker for a route not in the list starts on Close") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  auto c = hog::parse_course(navfix::read("nav_flat_noele.gpx"), "Flat");
+  REQUIRE(c.has_value());
+  engine.set_route(std::move(*c));
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  app.set_active_route_name("Flat");
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
+  const hog::ChoiceScreen* picker = app.choice_screen();
+  REQUIRE(picker->option_count() == 3);
+  CHECK(picker->option_detail(0) == "Flat");
+  CHECK(picker->option_text(2) == "Close");
+  CHECK(picker->selected() == 2);
+  press(app, hog::Key::kStart);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() != nullptr);  // still navigating
+}
+
+namespace {
+std::size_t count_objects(lv_obj_t* o) {
+  std::size_t n = 1;
+  for (std::uint32_t i = 0; i < lv_obj_get_child_count(o); ++i) n += count_objects(lv_obj_get_child(o, static_cast<std::int32_t>(i)));
+  return n;
+}
+}  // namespace
+
+TEST_CASE("ui: a summary with hundreds of laps lists a bounded number of them") {
+  make_display();
+  std::vector<hog::LapSummary> laps(300);
+  for (std::size_t i = 0; i < laps.size(); ++i) {
+    laps[i].index = static_cast<int>(i);
+    laps[i].timer_ms = 60000;
+    laps[i].distance_m = 500;
+  }
+  hog::RideSnapshot totals;
+  hog::SummaryScreen few("Ride saved", "", totals, std::vector<hog::LapSummary>(laps.begin(), laps.begin() + 40),
+                         hog::Units::kMetric, hog::ThemeMode::kDark);
+  hog::SummaryScreen many("Ride saved", "", totals, laps, hog::Units::kMetric, hog::ThemeMode::kDark);
+  CHECK(count_objects(many.root()) == count_objects(few.root()) + 1);  // and the "more laps" line
+}
+
+TEST_CASE("ui: the route picker lists at most 40 routes, always with the one followed") {
+  make_display();
+  hog::MemStorage st;
+  for (int i = 0; i < 60; ++i) {
+    char name[32];
+    std::snprintf(name, sizeof name, "routes/r%02d.gpx", i);
+    put_route(st, name, "nav_flat_noele.gpx");
+  }
+  put_route(st, "routes/a.gpx", "nav_loop.gpx");  // "Test loop": sorts after every "Flat ..."
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
+  CHECK(app.choice_screen()->option_count() == 40);
+  CHECK(app.choice_screen()->subtitle() == "40 of 61 routes");
+  for (int i = 0; i < 40; ++i) CHECK(app.choice_screen()->option_text(i) != "Test loop");
+  press(app, hog::Key::kLap, hog::Press::kLong);
+  // Follow the last route by name (sent from the phone), then open the picker again: it is
+  // listed, in the last place shown, and highlighted.
+  app.route_received("routes/a.gpx");
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.active_route_name() == "Test loop");
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  const hog::ChoiceScreen* picker = app.choice_screen();
+  CHECK(picker->option_count() == 41);  // "Stop navigation" and 40 routes
+  CHECK(picker->selected() == 40);
+  CHECK(picker->option_text(40) == "Test loop");
+}

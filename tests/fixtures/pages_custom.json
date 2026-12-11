@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "pages": [
+    { "name": "BIG", "layout": "full", "visible": true, "fields": ["speed"] },
+    { "name": "HIDDEN", "layout": "two_rows", "visible": false, "fields": ["cadence", "grade"] },
+    { "name": "EIGHT", "layout": "grid_8", "visible": true,
+      "fields": ["speed", "avg_speed", "power_3s", "normalized_power", "heart_rate", "cadence",
+                 "moving_time", "distance"] }
+  ]
+}

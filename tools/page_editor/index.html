@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ComputerHog data pages</title>
+  <link rel="stylesheet" href="fonts.css">
+  <link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Data pages</h1>
+    <div class="actions">
+      <input type="file" id="load-file" accept=".json,application/json" hidden>
+      <button id="load" type="button">Load file</button>
+      <button id="reset" type="button" class="quiet">Start over</button>
+      <button id="save" type="button" class="primary">Save pages.json</button>
+    </div>
+  </header>
+
+  <p id="notice" class="notice" hidden></p>
+
+  <main class="workspace">
+    <section class="pages" aria-label="Pages">
+      <h2>Pages</h2>
+      <ol id="page-list" class="page-list"></ol>
+      <button id="add-page" type="button" class="add" aria-haspopup="menu">Add page</button>
+      <div id="add-menu" class="add-menu" role="menu" hidden></div>
+      <p class="hint">Pages show in this order. Press the top button on the device to move to the next one.
+        Route pages show the route you are following and say "No route loaded" without one.</p>
+    </section>
+
+    <section class="device" aria-label="Preview">
+      <div class="theme-switch" role="group" aria-label="Theme">
+        <button id="theme-light" type="button" class="on">Light</button>
+        <button id="theme-dark" type="button">Dark</button>
+      </div>
+      <div class="frame">
+        <svg id="preview" viewBox="0 0 240 320" width="480" height="640" role="img"
+             aria-label="Preview of the selected page"></svg>
+      </div>
+      <p id="hidden-note" class="hint" hidden>This page is hidden. It stays in the file but the device skips it.</p>
+      <p class="hint">Tap a field to change it. Values come from a sample ride.</p>
+    </section>
+
+    <section class="layouts" aria-label="Layout">
+      <h2>Layout</h2>
+      <div id="layout-list" class="layout-list"></div>
+    </section>
+  </main>
+
+  <div id="picker" class="picker" hidden>
+    <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="picker-title">
+      <div class="picker-head">
+        <h2 id="picker-title">Choose a field</h2>
+        <button id="picker-close" type="button" class="quiet" aria-label="Close">Close</button>
+      </div>
+      <div id="picker-groups" class="picker-groups"></div>
+    </div>
+  </div>
+
+  <script src="catalog.js"></script>
+  <script src="editor.js"></script>
+</body>
+</html>
