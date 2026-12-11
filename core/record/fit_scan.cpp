@@ -12,6 +12,7 @@ FitScan fit_scan(std::span<const std::uint8_t> file) {
       case 0:  // file_id
         if (seen_file_id) return false;
         seen_file_id = true;
+        if (auto c = m.uint(4)) out.time_created = static_cast<std::uint32_t>(*c);
         break;
       case 20: {  // record
         FitRecord r;

@@ -341,8 +341,14 @@ bool Recorder::append_pending() {
 void Recorder::flush(const RideEngine& e) {
   const auto bytes = enc_.take();
   pending_.insert(pending_.end(), bytes.begin(), bytes.end());
-  // The state file must only describe bytes that are really in current.fit.
-  if (!append_pending() || !st_.sync(kCurrentFit)) return;
+  // The state file must only describe bytes that are really in current.fit. A failed append
+  // leaves the file as the state file says; a failed sync leaves more bytes than it says, and
+  // recovery would cut them off: without a state file it rebuilds from the records instead.
+  if (!append_pending()) return;
+  if (!st_.sync(kCurrentFit)) {
+    st_.remove(kCurrentState);
+    return;
+  }
   StateWriter w;
   w.put("fit_bytes", static_cast<double>(fit_bytes_));
   w.put("anchor", static_cast<double>(anchor_));
@@ -413,15 +419,33 @@ void Recorder::discard() {
 }
 
 std::optional<std::string> Recorder::recover() {
-  // Saved already, but power was cut before current.fit was removed: finish the clean-up.
+  // Saved already, but power was cut before the clean-up finished.
   if (const auto marker = st_.read(kSaving)) {
     const std::string name(marker->begin(), marker->end());
     const auto saved = name.empty() ? std::nullopt : st_.read(name);
     st_.remove(kSaving);
-    if (saved && fit_scan(*saved).complete) {
-      st_.remove(kCurrentFit);
+    // current.fit already gone: the ride was saved and reported then; only finish the clean-up.
+    if (!st_.exists(kCurrentFit)) {
       st_.remove(kCurrentState);
-      return name;
+      return std::nullopt;
+    }
+    // The named file must be this ride's, complete. A marker left by a failed remove could name
+    // an older ride. The saved file is current.fit's messages with the ride's end added, so its
+    // messages must start with every whole message of current.fit (time_created alone can't
+    // tell two rides apart that started before any time source).
+    const auto current = st_.read(kCurrentFit);
+    if (saved && current && !current->empty() && fit_scan(*saved).complete) {
+      const std::size_t hdr = (*current)[0];
+      const std::size_t end = fit_scan(*current).whole_end;
+      const bool same = end > hdr && saved->size() >= end && (*saved)[0] == hdr &&
+                        std::equal(current->begin() + static_cast<std::ptrdiff_t>(hdr),
+                                   current->begin() + static_cast<std::ptrdiff_t>(end),
+                                   saved->begin() + static_cast<std::ptrdiff_t>(hdr));
+      if (same) {
+        st_.remove(kCurrentFit);
+        st_.remove(kCurrentState);
+        return name;
+      }
     }
   }
   if (!st_.exists(kCurrentFit)) {

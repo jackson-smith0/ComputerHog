@@ -343,6 +343,10 @@ void App::handle_route_choice(ButtonEvent e, Millis now) {
     return;
   }
   const RouteEntry& entry = picker_entries_[static_cast<std::size_t>(index)];
+  if (picker_has_stop_ && entry.path == active_route_path_) {
+    back_to_ride();  // already following it: reloading would reset the progress along it
+    return;
+  }
   if (!entry.readable || !follow(entry.path)) return;
   back_to_ride();
 }

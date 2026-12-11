@@ -1,5 +1,8 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cmath>
+
 #include "core/ride/elevation.hpp"
 
 using namespace hog;
@@ -172,4 +175,46 @@ TEST_CASE("implausible barometer readings are ignored") {
   CHECK(e.ascent_m() == 0.f);
   CHECK(e.descent_m() == 0.f);
   CHECK(*e.altitude_m() == doctest::Approx(110.9f).epsilon(0.01));
+}
+
+namespace {
+// A 340 m climb at 0.5 m/s on a calibrated barometer, GNSS reading 3 m high with +-1.5 m of
+// noise. The barometer is silent for `off_s` seconds out of every `period_s`.
+float climb_with_baro_gaps(int off_s, int period_s) {
+  ElevationTracker e;
+  const float sea = 101325.f;
+  const auto pressure_at = [&](float alt) { return sea * std::pow(1.f - alt / 44330.f, 5.255f); };
+  for (int i = 0; i <= 700; ++i) {
+    const Millis t = i * 1000;
+    const float alt = 200.f + (i < 20 ? 0.f : std::min(340.f, 0.5f * (i - 20)));
+    const bool silent = i >= 30 && i % period_s >= period_s - off_s;
+    if (!silent) e.on_baro(BaroSample{t, pressure_at(alt), 18.f});
+    e.on_gnss(alt_fix(t, alt + 3.f + 1.5f * std::sin(i * 1.7f), 1.0f));
+    e.on_distance(5.0 * i, true);
+  }
+  return e.ascent_m();
+}
+}  // namespace
+
+TEST_CASE("a barometer that keeps dropping out still counts the whole climb") {
+  CHECK(climb_with_baro_gaps(4, 8) == doctest::Approx(340.f).epsilon(0.03));
+  CHECK(climb_with_baro_gaps(10, 20) == doctest::Approx(340.f).epsilon(0.03));
+  CHECK(climb_with_baro_gaps(30, 60) == doctest::Approx(340.f).epsilon(0.03));
+}
+
+TEST_CASE("grade is kept through a barometer dropout") {
+  ElevationTracker e;
+  for (int i = 0; i <= 200; ++i) {
+    const Millis t = i * 1000;
+    const float alt = 300.f + 0.4f * i;  // 8 % at 5 m/s
+    if (i < 100 || i >= 110) e.on_baro(BaroSample{t, 101325.f * std::pow(1.f - alt / 44330.f, 5.255f), 18.f});
+    e.on_gnss(alt_fix(t, alt + 4.f, 1.0f));
+    e.on_distance(5.0 * i, true);
+    if (i >= 100 && i < 110) {
+      // The barometer counts as live for 3 s after its last sample, so the altitude stands
+      // still that long and the grade sags a little, but it never goes blank.
+      REQUIRE(e.grade_pct().has_value());
+      CHECK(*e.grade_pct() > 5.f);
+    }
+  }
 }

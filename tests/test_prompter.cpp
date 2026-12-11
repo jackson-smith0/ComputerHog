@@ -187,3 +187,16 @@ TEST_CASE("prompter: reset forgets the old route") {
   p.update(at(100, 9000), 2000);
   CHECK(p.prompt().alert == NavAlert::kNone);
 }
+
+TEST_CASE("prompter: a cue ridden again after the route position moves back beeps again") {
+  // A figure 8 matched onto its first loop again, or a move to the other leg: the position goes
+  // back 400 m without an off course or wrong way alert, and the turn is ridden again.
+  Prompter p;
+  Millis t = 0;
+  int first = 0;
+  for (double a = 4700; a <= 5010; a += 10) first += p.update(at(a), t += 1000);
+  CHECK(first == 3);
+  int again = 0;
+  for (double a = 4610; a <= 5010; a += 10) again += p.update(at(a), t += 1000);
+  CHECK(again == 3);
+}

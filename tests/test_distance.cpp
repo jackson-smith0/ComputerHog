@@ -115,3 +115,33 @@ TEST_CASE("an implausible gnss speed field does not set max speed") {
   d.on_gnss(fix_at(2000, 16.0), true);
   CHECK(d.max_speed_mps() == doctest::Approx(8.0f));
 }
+
+namespace {
+// 100 s at 4 wheel revolutions a second (8.42 m/s), with the wheel sensor silent from `gap_from`
+// for `gap_s` seconds. GNSS, when there is any, gives a fix every second along the same line.
+double ride_with_wheel_gap(int gap_from, int gap_s, bool with_gnss) {
+  constexpr double kCirc = 2.105;
+  DistanceTracker d;
+  for (int s = 0; s <= 100; ++s) {
+    const Millis t = s * 1000;
+    if (with_gnss) d.on_gnss(fix_at(t, s * 4 * kCirc, 8.42f), true);
+    const bool silent = s > gap_from && s < gap_from + gap_s;
+    if (s > 0 && !silent) {
+      const int since = s - (s == gap_from + gap_s ? gap_s : 1);
+      d.on_wheel(SpeedSample{t, 8.42f, static_cast<float>((s - since) * 4 * kCirc)}, true);
+    }
+  }
+  return d.distance_m();
+}
+}  // namespace
+
+TEST_CASE("a wheel sensor gap is counted once, with or without gnss") {
+  const double truth = 100 * 4 * 2.105;  // 842 m
+  for (const int gap : {4, 29}) {
+    for (const bool gnss : {true, false}) {
+      CAPTURE(gap);
+      CAPTURE(gnss);
+      CHECK(ride_with_wheel_gap(40, gap, gnss) == doctest::Approx(truth).epsilon(0.002));
+    }
+  }
+}

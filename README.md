@@ -69,7 +69,10 @@ shows each route's distance and climbing; "Stop navigation" ends the current one
 
 The route sender is a web page that sends a route file to the bike computer over Bluetooth. Download the
 route from the Strava or RideWithGPS app to Files, open the page, tap **Connect**, choose the file, check
-the preview and tap **Send**. The device saves it and asks whether to navigate it now.
+the preview and tap **Send**. The device saves it and asks whether to navigate it now. During a ride the
+question keeps out of the way: a short **Start** or **Lap** closes it and pauses or laps as usual, **Power**
+moves between Navigate and Later and holding **Start** chooses. To end the ride, close the question first,
+then hold **Start**. It closes by itself after 10 seconds.
 
 <img src="docs/route-sender.png" width="300" alt="The route sender page after sending a route">
 

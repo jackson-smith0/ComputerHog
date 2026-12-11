@@ -103,7 +103,9 @@ void RideEngine::reset() {
   fresh_engine.last_cadence_ = last_cadence_;
   fresh_engine.battery_pct_ = battery_pct_;
   fresh_engine.snap_ = RideSnapshot{};
-  fresh_engine.nav_ = std::move(nav_);
+  // The route stays loaded, but the next ride starts it afresh: progress, finished and the
+  // distance ridden belong to the ride that ended.
+  if (nav_) fresh_engine.nav_ = std::make_unique<Navigator>(nav_->course());
   *this = std::move(fresh_engine);
 }
 
