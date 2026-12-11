@@ -195,3 +195,19 @@ TEST_CASE("crank cadence after coasting over 64 s does not spike") {
   REQUIRE(r);
   CHECK((!r->cadence_rpm || *r->cadence_rpm < 10.f));
 }
+
+TEST_CASE("csc packets after a 29 s dropout do not add the gap's revolutions") {
+  // GNSS covers the distance while the sensor is silent, so the revolutions counted during
+  // the gap must not be added when packets come back.
+  CscDecoder c;
+  c.feed(csc_wheel(100, 0), 0, kCirc);
+  c.feed(csc_wheel(104, 1024), 1000, kCirc);
+  auto back = c.feed(csc_wheel(214, std::uint16_t(30 * 1024)), 30000, kCirc);
+  REQUIRE(back);
+  CHECK(back->distance_delta_m == 0.f);
+  CHECK_FALSE(back->speed_mps.has_value());
+  auto next = c.feed(csc_wheel(218, std::uint16_t(31 * 1024)), 31000, kCirc);
+  REQUIRE(next);
+  CHECK(next->distance_delta_m == doctest::Approx(4 * kCirc));
+  CHECK(*next->speed_mps == doctest::Approx(8.42f));
+}
