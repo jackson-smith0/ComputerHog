@@ -11,6 +11,9 @@ constexpr float kCalibrationHdop = 2.0f;
 constexpr int kCalibrationFixes = 10;
 constexpr double kGradeWindowM = 50.0;
 constexpr float kMaxGradePct = 30.0f;
+// Pressures outside this range are failed reads (0 Pa would read as about 44 km), not weather.
+constexpr float kMinPressurePa = 30000.0f;
+constexpr float kMaxPressurePa = 110000.0f;
 }  // namespace
 
 float ElevationTracker::pressure_to_altitude_m(float pressure_pa, float sea_level_pa) {
@@ -21,8 +24,21 @@ bool ElevationTracker::baro_active(Millis now) const {
   return last_baro_ && now - last_baro_->t <= kStaleMs && (calibrated_ || !seen_gnss_alt_);
 }
 
-void ElevationTracker::feed_altitude(float alt) {
-  smoothed_ = smoothed_ ? *smoothed_ + kAlpha * (alt - *smoothed_) : alt;
+void ElevationTracker::snap_to(float alt, Source source) {
+  source_ = source;
+  smoothed_ = alt;
+  // Only re-seat an anchor that exists: the first altitude of the ride seeds it in on_distance.
+  if (anchor_) anchor_ = alt;
+  history_.clear();
+  grade_.reset();
+}
+
+void ElevationTracker::feed_altitude(float alt, Source source) {
+  if (!smoothed_ || source != source_) {
+    snap_to(alt, source);
+    return;
+  }
+  smoothed_ = *smoothed_ + kAlpha * (alt - *smoothed_);
 }
 
 void ElevationTracker::try_calibrate() {
@@ -33,9 +49,7 @@ void ElevationTracker::try_calibrate() {
                                      std::pow(1.0 - target / 44330.0, 5.255));
   calibrated_ = true;
   // Jump straight to the calibrated altitude without counting the jump as climbing.
-  smoothed_ = pressure_to_altitude_m(last_baro_->pressure_pa, sea_level_pa_);
-  anchor_ = smoothed_;
-  history_.clear();
+  snap_to(pressure_to_altitude_m(last_baro_->pressure_pa, sea_level_pa_), Source::kBaro);
 }
 
 void ElevationTracker::on_gnss(const GnssFix& fix) {
@@ -47,14 +61,15 @@ void ElevationTracker::on_gnss(const GnssFix& fix) {
     try_calibrate();
   }
   if (baro_active(fix.t)) return;
-  feed_altitude(*fix.alt_m);
+  feed_altitude(*fix.alt_m, Source::kGnss);
 }
 
 void ElevationTracker::on_baro(const BaroSample& s) {
+  if (!(s.pressure_pa >= kMinPressurePa && s.pressure_pa <= kMaxPressurePa)) return;
   last_baro_ = s;
   try_calibrate();
   if (!baro_active(s.t)) return;
-  feed_altitude(pressure_to_altitude_m(s.pressure_pa, sea_level_pa_));
+  feed_altitude(pressure_to_altitude_m(s.pressure_pa, sea_level_pa_), Source::kBaro);
 }
 
 void ElevationTracker::on_distance(double distance_m, bool recording) {
