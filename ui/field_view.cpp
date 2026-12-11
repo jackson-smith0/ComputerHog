@@ -71,8 +71,13 @@ void FieldView::fit_value(const std::string& text) {
   size_ = size;
   const lv_font_t* font = numeral_font(size);
   lv_obj_set_style_text_font(value_, font, 0);
-  // Baseline stays 6 px above the cell bottom whatever the size.
-  const int value_y = rect_.h - kPad - (font->line_height - font->base_line);
+  // Centre the digits in the space below the label row; in short cells that puts the
+  // baseline 6 px above the bottom edge, which is as low as it goes.
+  constexpr int kLabelRow = 22;
+  const int digit_h = digit_height(numeral_px(size));
+  const int centred = kLabelRow + (rect_.h - kPad - kLabelRow + digit_h) / 2;
+  const int baseline = centred < rect_.h - kPad ? centred : rect_.h - kPad;
+  const int value_y = baseline - (font->line_height - font->base_line);
   lv_obj_align(value_, LV_ALIGN_TOP_MID, 0, value_y);
 }
 

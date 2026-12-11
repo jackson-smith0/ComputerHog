@@ -12,7 +12,8 @@ add_executable(hog_tests
   test_gpx.cpp
   test_replay.cpp
   test_input.cpp
-  test_layout.cpp)
+  test_layout.cpp
+  test_pages_file.cpp)
 target_link_libraries(hog_tests PRIVATE hog_core hog_layout doctest::doctest)
 # Project code builds without exceptions (as on ESP-IDF); REQUIRE then aborts the run on failure.
 target_compile_definitions(hog_tests PRIVATE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS)
@@ -39,4 +40,11 @@ if(HOG_BUILD_SIM)
     COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:hog_sim> -DOUT=${CMAKE_BINARY_DIR}/readme_screens
             -DDOCS=${PROJECT_SOURCE_DIR}/docs/screens
             -P ${CMAKE_CURRENT_SOURCE_DIR}/test_readme_screens.cmake)
+endif()
+
+if(HOG_BUILD_SIM)
+  add_test(NAME sim_custom_pages
+    COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:hog_sim> -DOUT=${CMAKE_BINARY_DIR}/custom_pages
+            -DPAGES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/pages_custom.json
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sim_custom_pages.cmake)
 endif()

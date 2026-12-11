@@ -1,6 +1,8 @@
 #pragma once
 
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "core/ride/fields.hpp"
@@ -10,9 +12,28 @@ namespace hog {
 
 struct PageLayout {
   std::string name;
+  std::string layout_key;  // a LayoutTemplate key
   std::vector<std::vector<FieldId>> rows;
   std::vector<int> row_weights;  // same length as rows
 };
+
+// The fixed set of page layouts a rider can choose from. Each is tuned so every field keeps
+// numerals of 32 px or more.
+struct LayoutTemplate {
+  std::string_view key;
+  std::string_view name;
+  std::vector<int> row_slots;    // fields per row
+  std::vector<int> row_weights;  // relative row heights
+  int slot_count() const;
+};
+
+const std::vector<LayoutTemplate>& layout_templates();
+const LayoutTemplate* find_template(std::string_view key);
+
+// Fills a template's slots, row by row, with `fields`. Empty when the key is unknown or the
+// number of fields does not match the template.
+std::optional<PageLayout> make_page(std::string name, std::string_view layout_key,
+                                    const std::vector<FieldId>& fields);
 
 std::vector<PageLayout> default_pages();
 

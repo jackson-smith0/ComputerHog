@@ -1,5 +1,8 @@
 #include <doctest/doctest.h>
 
+#include <set>
+#include <string>
+
 #include "core/ride/fields.hpp"
 
 using namespace hog;
@@ -111,4 +114,24 @@ TEST_CASE("max value chars") {
   CHECK(max_value_chars(FieldId::kMovingTime) == 6);
   CHECK(max_value_chars(FieldId::kHeartRate) == 3);
   CHECK(max_value_chars(FieldId::kGrade) == 5);
+}
+
+TEST_CASE("field keys are unique and round-trip") {
+  std::set<std::string> keys;
+  for (int i = 0; i < kFieldCount; ++i) {
+    const auto id = static_cast<FieldId>(i);
+    const std::string key{field_key(id)};
+    CHECK_FALSE(key.empty());
+    CHECK(keys.insert(key).second);
+    REQUIRE(field_from_key(key).has_value());
+    CHECK(*field_from_key(key) == id);
+    CHECK_FALSE(std::string(field_name(id)).empty());
+    CHECK_FALSE(std::string(field_group(id)).empty());
+  }
+  CHECK(keys.size() == 27);
+  CHECK(field_key(FieldId::kSpeed) == "speed");
+  CHECK(field_key(FieldId::kPower3s) == "power_3s");
+  CHECK(field_key(FieldId::kHeartRate) == "heart_rate");
+  CHECK_FALSE(field_from_key("warp_speed").has_value());
+  CHECK_FALSE(field_from_key("").has_value());
 }

@@ -3,22 +3,66 @@
 #include <cmath>
 #include <cstddef>
 #include <numeric>
+#include <utility>
 
 namespace hog {
+
+int LayoutTemplate::slot_count() const {
+  return std::accumulate(row_slots.begin(), row_slots.end(), 0);
+}
+
+const std::vector<LayoutTemplate>& layout_templates() {
+  static const std::vector<LayoutTemplate> kTemplates = {
+      {"full", "1 field", {1}, {1}},
+      {"two_rows", "2 fields", {1, 1}, {1, 1}},
+      {"three_rows", "3 fields in rows", {1, 1, 1}, {1, 1, 1}},
+      {"hero_2", "Big field and 2", {1, 2}, {3, 2}},
+      {"two_rows_2", "2 rows and 2", {1, 1, 2}, {1, 1, 1}},
+      {"grid_4", "4 fields grid", {2, 2}, {1, 1}},
+      {"hero_4", "Big field and 4", {1, 2, 2}, {2, 1, 1}},
+      {"grid_6", "6 fields grid", {2, 2, 2}, {1, 1, 1}},
+      {"hero_6", "Big field and 6", {1, 2, 2, 2}, {2, 1, 1, 1}},
+      {"grid_8", "8 fields grid", {2, 2, 2, 2}, {1, 1, 1, 1}},
+  };
+  return kTemplates;
+}
+
+const LayoutTemplate* find_template(std::string_view key) {
+  for (const LayoutTemplate& t : layout_templates()) {
+    if (t.key == key) return &t;
+  }
+  return nullptr;
+}
+
+std::optional<PageLayout> make_page(std::string name, std::string_view layout_key,
+                                    const std::vector<FieldId>& fields) {
+  const LayoutTemplate* t = find_template(layout_key);
+  if (t == nullptr || static_cast<int>(fields.size()) != t->slot_count()) return std::nullopt;
+  PageLayout page;
+  page.name = std::move(name);
+  page.layout_key = std::string(layout_key);
+  page.row_weights = t->row_weights;
+  std::size_t next = 0;
+  for (int n : t->row_slots) {
+    page.rows.emplace_back(fields.begin() + static_cast<std::ptrdiff_t>(next),
+                           fields.begin() + static_cast<std::ptrdiff_t>(next + n));
+    next += static_cast<std::size_t>(n);
+  }
+  return page;
+}
 
 std::vector<PageLayout> default_pages() {
   using F = FieldId;
   return {
-      {"RIDE",
-       {{F::kSpeed}, {F::kPower3s, F::kHeartRate}, {F::kDistance, F::kMovingTime},
-        {F::kAvgSpeed, F::kAscent}},
-       {2, 1, 1, 1}},
-      {"POWER",
-       {{F::kPower3s}, {F::kAvgPower, F::kNormalizedPower}, {F::kCadence, F::kKilojoules},
-        {F::kIntensityFactor, F::kTss}},
-       {2, 1, 1, 1}},
-      {"CLIMB", {{F::kGrade}, {F::kAltitude, F::kAscent}, {F::kSpeed, F::kHeartRate}}, {2, 1, 1}},
-      {"TIME", {{F::kMovingTime}, {F::kElapsedTime}, {F::kTimeOfDay, F::kDistance}}, {1, 1, 1}},
+      *make_page("RIDE", "hero_6",
+                 {F::kSpeed, F::kPower3s, F::kHeartRate, F::kDistance, F::kMovingTime,
+                  F::kAvgSpeed, F::kAscent}),
+      *make_page("POWER", "hero_6",
+                 {F::kPower3s, F::kAvgPower, F::kNormalizedPower, F::kCadence, F::kKilojoules,
+                  F::kIntensityFactor, F::kTss}),
+      *make_page("CLIMB", "hero_4", {F::kGrade, F::kAltitude, F::kAscent, F::kSpeed, F::kHeartRate}),
+      *make_page("TIME", "two_rows_2",
+                 {F::kMovingTime, F::kElapsedTime, F::kTimeOfDay, F::kDistance}),
   };
 }
 

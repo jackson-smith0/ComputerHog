@@ -20,11 +20,13 @@
 #include "platform/sim/sdl_input.hpp"
 #include "ui/app.hpp"
 #include "ui/layout.hpp"
+#include "ui/pages_file.hpp"
 
 namespace {
 
 struct Options {
   std::string replay = HOG_DEFAULT_REPLAY;
+  std::string pages_file;
   double rate = 1.0;
   hog::ThemeMode theme = hog::ThemeMode::kLight;
   bool headless = false;
@@ -35,7 +37,7 @@ struct Options {
 
 void usage() {
   std::fprintf(stderr,
-               "usage: hog_sim [--replay file.gpx] [--rate x] [--theme light|dark]\n"
+               "usage: hog_sim [--replay file.gpx] [--pages pages.json] [--rate x] [--theme light|dark]\n"
                "               [--headless --at s1,s2,... --out dir [--scale n]]\n"
                "keys: 1 = Power, 2 = Lap, 3 = Start (hold for long press), Esc quits\n");
 }
@@ -46,6 +48,8 @@ bool parse_args(int argc, char** argv, Options& o) {
     const bool has_value = i + 1 < argc;
     if (a == "--replay" && has_value) {
       o.replay = argv[++i];
+    } else if (a == "--pages" && has_value) {
+      o.pages_file = argv[++i];
     } else if (a == "--rate" && has_value) {
       o.rate = std::atof(argv[++i]);
       if (o.rate <= 0) return false;
@@ -95,6 +99,21 @@ bool load_track(const std::string& path, std::vector<hog::TrackPoint>& out) {
   return true;
 }
 
+// Reads the rider's pages, printing any problems; falls back to the default pages.
+std::vector<hog::PageLayout> load_pages(const std::string& path) {
+  if (path.empty()) return hog::default_pages();
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    std::fprintf(stderr, "cannot open %s: using the default pages\n", path.c_str());
+    return hog::default_pages();
+  }
+  std::stringstream ss;
+  ss << in.rdbuf();
+  hog::PagesLoad load = hog::parse_pages_json(ss.str());
+  for (const std::string& e : load.errors) std::fprintf(stderr, "%s: %s\n", path.c_str(), e.c_str());
+  return std::move(load.pages);
+}
+
 const char* theme_name(hog::ThemeMode m) { return m == hog::ThemeMode::kLight ? "light" : "dark"; }
 
 int run_headless(const Options& o, std::vector<hog::TrackPoint> track) {
@@ -102,8 +121,8 @@ int run_headless(const Options& o, std::vector<hog::TrackPoint> track) {
   hog::HeadlessDisplay display;
   hog::RideEngine engine{hog::UserProfile{}};
   hog::Replay replay{std::move(track)};
-  hog::App app{engine, o.theme};
-  const auto pages = hog::default_pages();
+  const auto pages = load_pages(o.pages_file);
+  hog::App app{engine, o.theme, 0, pages};
 
   std::error_code ec;
   std::filesystem::create_directories(o.out, ec);
@@ -151,7 +170,7 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
 
   hog::RideEngine engine{hog::UserProfile{}};
   hog::Replay replay{std::move(track)};
-  hog::App app{engine, o.theme};
+  hog::App app{engine, o.theme, 0, load_pages(o.pages_file)};
   app.ride_screen().set_theme(o.theme);
   hog::ButtonDecoder buttons;
 

@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "core/ride/profile.hpp"
 #include "core/ride/snapshot.hpp"
@@ -14,6 +15,15 @@ enum class FieldId {
   kPower3s, kPower10s, kPower, kAvgPower, kMaxPower, kNormalizedPower, kIntensityFactor,
   kTss, kKilojoules, kCadence, kAvgCadence, kTemperature, kBattery
 };
+
+inline constexpr int kFieldCount = static_cast<int>(FieldId::kBattery) + 1;
+
+// Stable key used in pages.json. Never change a key once shipped.
+std::string_view field_key(FieldId id);
+std::optional<FieldId> field_from_key(std::string_view key);
+// Human name and group for the page editor.
+std::string_view field_name(FieldId id);
+std::string_view field_group(FieldId id);
 
 enum class ZoneKind { kNone, kHeartRate, kPower };
 

@@ -14,6 +14,9 @@ include(cmake/deps.cmake)
 
 set(tinyxml2_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(tinyxml2)
+FetchContent_MakeAvailable(cjson)
+add_library(cjson STATIC ${cjson_SOURCE_DIR}/cJSON.c)
+target_include_directories(cjson SYSTEM PUBLIC ${cjson_SOURCE_DIR})
 
 add_subdirectory(core)
 

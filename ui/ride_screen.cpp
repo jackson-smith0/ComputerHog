@@ -61,15 +61,16 @@ RideScreen::RideScreen(std::vector<PageLayout> pages, Units units, int utc_offse
     dot_objs_.push_back(d);
   }
 
-  // In the band between the first (full-width) field's label and its value.
+  // Centre of the status bar, in place of the page dots while the ride is not running. That
+  // spot is free whatever layout the rider picked.
   chip_ = lv_label_create(root_);
   lv_obj_set_style_text_font(chip_, &hog_text_12, 0);
   lv_obj_set_style_text_letter_space(chip_, 1, 0);
   lv_obj_set_style_bg_opa(chip_, LV_OPA_COVER, 0);
   lv_obj_set_style_radius(chip_, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_pad_hor(chip_, 10, 0);
-  lv_obj_set_style_pad_ver(chip_, 2, 0);
-  lv_obj_align(chip_, LV_ALIGN_TOP_MID, 0, kStatusBarH + 20);
+  lv_obj_set_style_pad_ver(chip_, 1, 0);
+  lv_obj_align(chip_, LV_ALIGN_TOP_MID, 0, 1);
   lv_label_set_text(chip_, "");
 
   show_page(0);
@@ -144,6 +145,7 @@ void RideScreen::apply_chip(RideTimer::State state) {
     case S::kStopped: text = "SAVED"; bg = p.text_muted; break;
     case S::kRunning: break;
   }
+  lv_obj_set_hidden(dots_, state != S::kRunning);
   if (state == S::kRunning) {
     lv_obj_set_hidden(chip_, true);
     return;

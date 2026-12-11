@@ -83,3 +83,62 @@ TEST_CASE("half width time cell") {
 TEST_CASE("nothing fits returns smallest") {
   CHECK(hog::choose_numeral_size(20, 10, 5) == NumeralSize::k24);
 }
+
+TEST_CASE("layout templates") {
+  const auto& ts = hog::layout_templates();
+  REQUIRE(ts.size() == 10);
+  const std::vector<std::pair<std::string_view, int>> expected = {
+      {"full", 1},   {"two_rows", 2}, {"three_rows", 3}, {"hero_2", 3}, {"two_rows_2", 4},
+      {"grid_4", 4}, {"hero_4", 5},   {"grid_6", 6},     {"hero_6", 7}, {"grid_8", 8}};
+  for (std::size_t i = 0; i < ts.size(); ++i) {
+    CHECK(ts[i].key == expected[i].first);
+    CHECK(ts[i].slot_count() == expected[i].second);
+    CHECK(ts[i].row_slots.size() == ts[i].row_weights.size());
+    CHECK_FALSE(ts[i].name.empty());
+  }
+}
+
+TEST_CASE("every template keeps every field at 32 px numerals or larger") {
+  for (const auto& t : hog::layout_templates()) {
+    std::vector<FieldId> fields(static_cast<std::size_t>(t.slot_count()), FieldId::kSpeed);
+    auto page = hog::make_page("X", t.key, fields);
+    REQUIRE(page.has_value());
+    auto cells = hog::compute_cells(*page, 240, 300, 2);
+    REQUIRE(static_cast<int>(cells.size()) == t.slot_count());
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+      for (std::size_t j = i + 1; j < cells.size(); ++j) {
+        const auto& a = cells[i];
+        const auto& b = cells[j];
+        CHECK_FALSE((a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h));
+      }
+      for (int f = 0; f < hog::kFieldCount; ++f) {
+        const auto id = static_cast<FieldId>(f);
+        INFO(t.key, " cell ", i, " field ", hog::field_key(id));
+        CHECK(static_cast<int>(hog::choose_numeral_size(cells[i].w, cells[i].h,
+                                                        hog::max_value_chars(id))) >=
+              static_cast<int>(NumeralSize::k32));
+      }
+    }
+    CHECK(cells.back().y + cells.back().h == 300);
+  }
+}
+
+TEST_CASE("make_page rejects unknown layouts and wrong field counts") {
+  CHECK_FALSE(hog::make_page("X", "hexagon", {FieldId::kSpeed}).has_value());
+  CHECK_FALSE(hog::make_page("X", "grid_4", {FieldId::kSpeed}).has_value());
+  auto p = hog::make_page("MINE", "hero_2", {FieldId::kSpeed, FieldId::kCadence, FieldId::kHeartRate});
+  REQUIRE(p.has_value());
+  CHECK(p->name == "MINE");
+  CHECK(p->layout_key == "hero_2");
+  using R = std::vector<std::vector<FieldId>>;
+  CHECK(p->rows == R{{FieldId::kSpeed}, {FieldId::kCadence, FieldId::kHeartRate}});
+  CHECK(p->row_weights == std::vector<int>{3, 2});
+}
+
+TEST_CASE("default pages are built from templates") {
+  auto pages = hog::default_pages();
+  CHECK(pages[0].layout_key == "hero_6");
+  CHECK(pages[1].layout_key == "hero_6");
+  CHECK(pages[2].layout_key == "hero_4");
+  CHECK(pages[3].layout_key == "two_rows_2");
+}

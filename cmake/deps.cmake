@@ -18,3 +18,10 @@ FetchContent_Declare(lvgl
 FetchContent_Declare(stb
   GIT_REPOSITORY https://github.com/nothings/stb.git
   GIT_TAG 6b5799bae8a1fe3792691ef4b72ae26434c3e799)
+
+# cJSON: built from its single source file (ESP-IDF ships the same library).
+FetchContent_Declare(cjson
+  GIT_REPOSITORY https://github.com/DaveGamble/cJSON.git
+  GIT_TAG v1.7.19
+  GIT_SHALLOW TRUE
+  SOURCE_SUBDIR do-not-add)

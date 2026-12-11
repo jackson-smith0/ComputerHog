@@ -1,11 +1,13 @@
 #include "ui/app.hpp"
 
+#include <utility>
+
 namespace hog {
 
-App::App(RideEngine& engine, ThemeMode initial, int utc_offset_min)
+App::App(RideEngine& engine, ThemeMode initial, int utc_offset_min, std::vector<PageLayout> pages)
     : engine_(engine),
       theme_(initial),
-      screen_(default_pages(), engine.profile().units, utc_offset_min) {
+      screen_(std::move(pages), engine.profile().units, utc_offset_min) {
   screen_.set_theme(theme_);
   lv_screen_load(screen_.root());
   refresh();

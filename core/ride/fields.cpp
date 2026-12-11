@@ -212,3 +212,67 @@ int max_value_chars(FieldId id) {
 }
 
 }  // namespace hog
+
+namespace hog {
+namespace {
+
+struct FieldInfo {
+  FieldId id;
+  std::string_view key, name, group;
+};
+
+constexpr std::string_view kSpeedG = "Speed";
+constexpr std::string_view kDistG = "Distance and time";
+constexpr std::string_view kElevG = "Elevation";
+constexpr std::string_view kHrG = "Heart rate";
+constexpr std::string_view kPowerG = "Power";
+constexpr std::string_view kCadG = "Cadence";
+constexpr std::string_view kDevG = "Device";
+
+constexpr FieldInfo kFields[] = {
+    {FieldId::kSpeed, "speed", "Speed", kSpeedG},
+    {FieldId::kAvgSpeed, "avg_speed", "Average speed", kSpeedG},
+    {FieldId::kMaxSpeed, "max_speed", "Maximum speed", kSpeedG},
+    {FieldId::kDistance, "distance", "Distance", kDistG},
+    {FieldId::kMovingTime, "moving_time", "Moving time", kDistG},
+    {FieldId::kElapsedTime, "elapsed_time", "Elapsed time", kDistG},
+    {FieldId::kTimeOfDay, "time_of_day", "Time of day", kDistG},
+    {FieldId::kAltitude, "altitude", "Altitude", kElevG},
+    {FieldId::kAscent, "ascent", "Total ascent", kElevG},
+    {FieldId::kDescent, "descent", "Total descent", kElevG},
+    {FieldId::kGrade, "grade", "Grade", kElevG},
+    {FieldId::kHeartRate, "heart_rate", "Heart rate", kHrG},
+    {FieldId::kAvgHeartRate, "avg_heart_rate", "Average heart rate", kHrG},
+    {FieldId::kMaxHeartRate, "max_heart_rate", "Maximum heart rate", kHrG},
+    {FieldId::kPower3s, "power_3s", "Power, 3 s average", kPowerG},
+    {FieldId::kPower10s, "power_10s", "Power, 10 s average", kPowerG},
+    {FieldId::kPower, "power", "Power, instant", kPowerG},
+    {FieldId::kAvgPower, "avg_power", "Average power", kPowerG},
+    {FieldId::kMaxPower, "max_power", "Maximum power", kPowerG},
+    {FieldId::kNormalizedPower, "normalized_power", "Normalized power", kPowerG},
+    {FieldId::kIntensityFactor, "intensity_factor", "Intensity factor", kPowerG},
+    {FieldId::kTss, "tss", "Training stress score", kPowerG},
+    {FieldId::kKilojoules, "kilojoules", "Work (kJ)", kPowerG},
+    {FieldId::kCadence, "cadence", "Cadence", kCadG},
+    {FieldId::kAvgCadence, "avg_cadence", "Average cadence", kCadG},
+    {FieldId::kTemperature, "temperature", "Temperature", kDevG},
+    {FieldId::kBattery, "battery", "Battery", kDevG},
+};
+static_assert(sizeof kFields / sizeof kFields[0] == kFieldCount, "every FieldId needs an entry");
+
+const FieldInfo& info(FieldId id) { return kFields[static_cast<int>(id)]; }
+
+}  // namespace
+
+std::string_view field_key(FieldId id) { return info(id).key; }
+std::string_view field_name(FieldId id) { return info(id).name; }
+std::string_view field_group(FieldId id) { return info(id).group; }
+
+std::optional<FieldId> field_from_key(std::string_view key) {
+  for (const FieldInfo& f : kFields) {
+    if (f.key == key) return f.id;
+  }
+  return std::nullopt;
+}
+
+}  // namespace hog

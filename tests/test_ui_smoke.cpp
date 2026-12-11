@@ -8,6 +8,7 @@
 #include "core/ride/ride_engine.hpp"
 #include "ui/app.hpp"
 #include "ui/field_view.hpp"
+#include "ui/layout.hpp"
 
 #include <string>
 
@@ -76,4 +77,54 @@ TEST_CASE("a value wider than its cell steps down a font size instead of clippin
   view.set(f, hog::palette(hog::ThemeMode::kLight));
   CHECK(lv_obj_get_style_text_font(value, LV_PART_MAIN)->line_height > small->line_height);
   lv_obj_delete(screen);
+}
+
+TEST_CASE("app shows custom pages") {
+  hog::RideEngine engine{hog::UserProfile{}};
+  auto page = hog::make_page("BIG", "full", {hog::FieldId::kSpeed});
+  REQUIRE(page.has_value());
+  hog::App app{engine, hog::ThemeMode::kDark, 0, {*page}};
+  app.refresh();
+  lv_refr_now(nullptr);
+  CHECK(app.ride_screen().page_index() == 0);
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 0);  // one page: stays put
+  CHECK(app.ride_screen().page_index() == 0);
+  lv_refr_now(nullptr);
+}
+
+TEST_CASE("in a tall cell the value is centred below the label, not pinned to the bottom") {
+  lv_obj_t* screen = lv_obj_create(nullptr);
+  const hog::CellRect rect{0, 0, 240, 300, hog::FieldId::kSpeed};
+  hog::FieldView view{screen, rect};
+  hog::FormattedField f;
+  f.label = "SPEED";
+  f.value = "18.0";
+  view.set(f, hog::palette(hog::ThemeMode::kLight));
+  lv_obj_update_layout(screen);
+  lv_obj_t* value = lv_obj_get_child(lv_obj_get_child(screen, 0), 3);
+  const lv_font_t* font = lv_obj_get_style_text_font(value, LV_PART_MAIN);
+  const int baseline = lv_obj_get_y(value) + font->line_height - font->base_line;
+  const int digit_h = hog::digit_height(96);
+  const int digit_mid = baseline - digit_h / 2;
+  CHECK(digit_mid > 22 + (300 - 28) / 2 - 8);
+  CHECK(digit_mid < 22 + (300 - 28) / 2 + 8);
+  lv_obj_delete(screen);
+}
+
+TEST_CASE("the state chip sits in the status bar and replaces the page dots") {
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kLight};  // Idle: PRESS START
+  lv_obj_t* root = app.ride_screen().root();
+  lv_obj_update_layout(root);
+  lv_obj_t* chip = lv_obj_get_child(root, -1);
+  lv_obj_t* dots = lv_obj_get_child(root, -2);
+  CHECK(std::string(lv_label_get_text(chip)) == "PRESS START");
+  CHECK_FALSE(lv_obj_is_hidden(chip));
+  CHECK(lv_obj_get_y(chip) >= 0);
+  CHECK(lv_obj_get_y(chip) + lv_obj_get_height(chip) <= hog::kStatusBarH);
+  CHECK(lv_obj_is_hidden(dots));
+
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // Running: dots back, chip gone
+  CHECK(lv_obj_is_hidden(chip));
+  CHECK_FALSE(lv_obj_is_hidden(dots));
 }
