@@ -156,15 +156,52 @@ RouteHit nearest_on_course(const Course& c, LatLon p, double min_along_m) {
 
 void place_file_cues(Course& c, const std::vector<FileCue>& raw) {
   constexpr double kCueSnapM = 30;
-  double min_along = 0;
-  for (const auto& r : raw) {
-    if (!valid_position(r.pos)) continue;
-    const RouteHit h = nearest_on_course(c, r.pos, min_along);
-    if (h.off_m > kCueSnapM) continue;
-    min_along = h.along_m;
-    c.cues.push_back({h.along_m, refine_cue_kind(r.kind, r.note), r.note});
+  if (c.pts.size() >= 2) {
+    const LocalFrame frame(c.pts.front().pos);
+    std::vector<XY> xy;
+    xy.reserve(c.pts.size());
+    for (const auto& p : c.pts) xy.push_back(frame.to_xy(p.pos));
+    struct Pass {
+      double along_m;
+      double off_m;
+    };
+    std::vector<Pass> passes;
+    double min_along = 0;
+    for (const auto& r : raw) {
+      if (!valid_position(r.pos)) continue;
+      // Each pass of the route by the cue is a local minimum of the distance to it.
+      const XY q = frame.to_xy(r.pos);
+      passes.clear();
+      double prev_off = 1e18;
+      std::optional<Pass> falling;  // the current run of segments getting closer
+      for (std::size_t i = 0; i + 1 < xy.size(); ++i) {
+        const SegmentHit h = nearest_on_segment(xy[i], xy[i + 1], q);
+        if (h.dist_m <= prev_off) {
+          falling = Pass{c.pts[i].dist_m + (c.pts[i + 1].dist_m - c.pts[i].dist_m) * h.t, h.dist_m};
+        } else if (falling) {
+          if (falling->off_m <= kCueSnapM) passes.push_back(*falling);
+          falling.reset();
+        }
+        prev_off = h.dist_m;
+      }
+      if (falling && falling->off_m <= kCueSnapM) passes.push_back(*falling);
+      if (passes.empty()) continue;
+      const CueKind kind = refine_cue_kind(r.kind, r.note);
+      const auto next = std::find_if(passes.begin(), passes.end(),
+                                     [&](const Pass& p) { return p.along_m >= min_along - 1.0; });
+      double at = 0;
+      if (next != passes.end()) {
+        at = next->along_m;
+        if (is_turn(kind) || kind == CueKind::kFinish) min_along = at;
+      } else {
+        at = std::min_element(passes.begin(), passes.end(), [](const Pass& a, const Pass& b) {
+               return a.off_m < b.off_m;
+             })->along_m;
+      }
+      c.cues.push_back({at, kind, r.note});
+    }
   }
-  c.cues_from_file = !c.cues.empty();
+  c.cues_from_file = std::any_of(c.cues.begin(), c.cues.end(), [](const Cue& q) { return is_turn(q.kind); });
   finalize_course(c);
 }
 

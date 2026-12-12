@@ -1,4 +1,5 @@
 // GPX and TCX course readers.
+#include <algorithm>
 #include <cctype>
 #include <string>
 
@@ -43,11 +44,16 @@ std::optional<double> attr_number(const XmlTag& t, std::string_view name) {
 }
 
 // Pre-sizes the point list from how often `tag` appears, so a big file is not copied while
-// the list grows. Each point appears as a start and an end tag.
+// the list grows. Each point appears as a start and an end tag. The count is not checked
+// against the document yet (the name could fill a comment), so the reserve is capped: by what
+// the file could hold at 40 bytes a point (`<trkpt lat="45.5" lon="-122.6"/>` is 34), and at
+// 20000 points. A longer route still reads; its list just grows.
 std::size_t estimate(std::string_view xml, std::string_view tag) {
+  constexpr std::size_t kMinPointBytes = 40;
+  constexpr std::size_t kMaxReserve = 20000;
   std::size_t n = 0;
   for (auto at = xml.find(tag); at != std::string_view::npos; at = xml.find(tag, at + tag.size())) ++n;
-  return n / 2 + 1;
+  return std::min({n / 2 + 1, xml.size() / kMinPointBytes + 1, kMaxReserve});
 }
 
 // A point being read: lat/lon, elevation.

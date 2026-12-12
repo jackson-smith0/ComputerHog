@@ -14,6 +14,9 @@ Design: [docs/superpowers/specs/2026-12-11-computerhog-design.md](docs/superpowe
 
 The current UI, rendered by the simulator 15 minutes into the built-in test ride (2x scale). These images
 are regenerated with `tools/update_screens.sh`, and CI fails if they no longer match what the UI renders.
+The check compares PNG bytes, which depend on the floating-point maths of the machine that drew them:
+regenerate them on x86-64 Linux, as CI uses. Images made on macOS or an ARM machine can differ by a
+pixel and fail the check.
 
 | RIDE | POWER | CLIMB | TIME |
 |---|---|---|---|
@@ -105,7 +108,10 @@ the device side included, is built and tested on a computer.
 
 The same page sends a route file to the bike computer over Bluetooth. Download the route from the Strava
 or RideWithGPS app to Files, open the page's **Routes** tab, choose the file, check the preview and tap
-**Send to device**. The device saves it and asks whether to navigate it now.
+**Send to device**. The device saves it and asks whether to navigate it now. During a ride the
+question keeps out of the way: a short **Start** or **Lap** closes it and pauses or laps as usual, **Power**
+moves between Navigate and Later and holding **Start** chooses. To end the ride, close the question first,
+then hold **Start**. It closes by itself after 10 seconds.
 
 <img src="docs/phone-routes.png" width="300" alt="The Routes tab after sending a route">
 

@@ -29,7 +29,7 @@ ChoiceScreen::ChoiceScreen(const std::string& title, const std::string& subtitle
 
 ChoiceScreen::ChoiceScreen(const std::string& title, const std::string& subtitle,
                            std::vector<ChoiceOption> options, int alert_option, ThemeMode mode,
-                           const std::string& hint_text)
+                           const std::string& hint_text, int initial)
     : mode_(mode), alert_option_(alert_option), subtitle_(subtitle), options_(std::move(options)) {
   const Palette& p = palette(mode_);
   root_ = lv_obj_create(nullptr);
@@ -104,16 +104,18 @@ ChoiceScreen::ChoiceScreen(const std::string& title, const std::string& subtitle
   lv_obj_set_style_text_color(hint, p.text_muted, 0);
   lv_label_set_text(hint, hint_text.c_str());
   lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -12);
-  paint();
+  select(initial);
 }
 
 ChoiceScreen::~ChoiceScreen() {
   if (root_ != nullptr) lv_obj_delete(root_);
 }
 
-void ChoiceScreen::move(int delta) {
+void ChoiceScreen::move(int delta) { select(selected_ + delta); }
+
+void ChoiceScreen::select(int i) {
   if (boxes_.empty()) return;
-  selected_ = std::clamp(selected_ + delta, 0, static_cast<int>(boxes_.size()) - 1);
+  selected_ = std::clamp(i, 0, static_cast<int>(boxes_.size()) - 1);
   lv_obj_scroll_to_view(boxes_[static_cast<std::size_t>(selected_)], LV_ANIM_OFF);
   paint();
 }

@@ -103,6 +103,13 @@ std::optional<std::string> FitMessage::str(std::uint8_t num) const {
 }
 
 FitWalk fit_walk(std::span<const std::uint8_t> file, const std::function<void(const FitMessage&)>& on) {
+  return fit_walk_until(file, [&on](const FitMessage& m) {
+    on(m);
+    return true;
+  });
+}
+
+FitWalk fit_walk_until(std::span<const std::uint8_t> file, const std::function<bool(const FitMessage&)>& on) {
   FitWalk out;
   if (file.size() < 12) return out;
   const std::size_t hsize = file[0];
@@ -193,7 +200,10 @@ FitWalk fit_walk(std::span<const std::uint8_t> file, const std::function<void(co
       m.timestamp = static_cast<std::uint32_t>(*t);
     }
     if (m.timestamp) last_ts = m.timestamp;
-    on(m);
+    if (!on(m)) {
+      out.stopped_early = true;
+      break;
+    }
     pos += 1 + d.size;
     out.whole_end = pos;
   }

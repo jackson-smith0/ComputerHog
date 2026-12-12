@@ -23,16 +23,21 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - name: Assemble the site
         run: |
           mkdir -p _site/editor _site/phone
-          cp tools/phone/{index.html,phone.css,app.js,device.js,routes.js,rides.js,strava.js,protocol.js,route_preview.js,fake_device.js,fake_strava.js,bridge.js} _site/
+          cp tools/phone/{index.html,phone.css,app.js,device.js,routes.js,rides.js,strava.js,settings.js,protocol.js,route_preview.js} _site/
           cp tools/page_editor/{index.html,fonts.css,editor.css,catalog.js,editor.js} _site/editor/
-          cp tools/phone/{protocol.js,fake_device.js,device.js} _site/phone/
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+          cp tools/phone/{protocol.js,device.js} _site/phone/
+          # The fake device, the fake Strava and the simulator bridge are for tests and local use
+          # only: leave them off the live site, so a ?fake=1 link cannot show made-up results and a
+          # ?bridge= link cannot point the page at someone else's server.
+          sed -i -e '/fake_device.js/d' -e '/fake_strava.js/d' -e '/bridge.js/d' _site/index.html
+          sed -i '/fake_device.js/d' _site/editor/index.html
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b  # v5
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa  # v3
         with:
           path: _site
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e  # v4

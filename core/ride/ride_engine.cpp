@@ -42,7 +42,19 @@ void RideEngine::start(Millis now) {
              elevation_.ascent_m(), elevation_.descent_m());
   rebuild(now);
 }
+void RideEngine::commit_held() {
+  for (const HeldSecond& h : held_) {
+    if (h.watts) power_.add_recorded(*h.watts);
+    hr_.add_second(h.bpm, true);
+    cadence_.add_second(h.rpm, true);
+    lap_.add_second(h.speed_mps, h.bpm, h.rpm, h.watts);
+  }
+  held_.clear();
+}
+
 void RideEngine::pause(Millis now) {
+  // A manual pause is not backdated: the held seconds were moving time.
+  commit_held();
   timer_.pause(now);
   rebuild(now);
 }
@@ -53,6 +65,7 @@ void RideEngine::resume(Millis now) {
 void RideEngine::stop(Millis now) {
   const bool in_ride = timer_.state() != RideTimer::State::kIdle &&
                        timer_.state() != RideTimer::State::kStopped;
+  commit_held();
   timer_.stop(now);
   if (in_ride) close_lap(now, true);
   rebuild(now);
@@ -61,6 +74,7 @@ void RideEngine::stop(Millis now) {
 void RideEngine::lap(Millis now) {
   const auto st = timer_.state();
   if (st == RideTimer::State::kIdle || st == RideTimer::State::kStopped) return;
+  commit_held();
   close_lap(now, false);
   lap_.begin(timer_.elapsed_ms(now), timer_.moving_ms(now), distance_.distance_m(),
              elevation_.ascent_m(), elevation_.descent_m());
@@ -89,14 +103,24 @@ void RideEngine::reset() {
   fresh_engine.last_cadence_ = last_cadence_;
   fresh_engine.battery_pct_ = battery_pct_;
   fresh_engine.snap_ = RideSnapshot{};
-  fresh_engine.nav_ = std::move(nav_);
+  // The route stays loaded, but the next ride starts it afresh: progress, finished and the
+  // distance ridden belong to the ride that ended.
+  if (nav_) fresh_engine.nav_ = std::make_unique<Navigator>(nav_->course());
   *this = std::move(fresh_engine);
 }
 
 void RideEngine::tick(Millis now) {
   timer_.update(now, distance_.speed_mps(now));
   lap_.clamp_start(timer_.moving_ms(now));
-  const bool rec = timer_.is_recording();
+  if (!held_.empty() && !timer_.slowing()) {
+    if (timer_.is_recording()) {
+      commit_held();  // sped up again before the delay ran out
+    } else {
+      held_.clear();  // auto-paused: moving time was backdated over them
+    }
+  }
+  const bool slowing = timer_.slowing();
+  const bool rec = timer_.is_recording() && !slowing;
 
   std::optional<int> watts;
   if (fresh(last_power_, now)) watts = last_power_->watts;
@@ -109,11 +133,12 @@ void RideEngine::tick(Millis now) {
     rpm = last_power_->cadence_rpm;
   }
 
-  power_.add_second(watts, rec);
+  power_.add_second(watts, rec);  // live averages either way
   hr_.add_second(bpm, rec);
   cadence_.add_second(rpm, rec);
-  elevation_.on_distance(distance_.distance_m(), rec);
+  elevation_.on_distance(distance_.distance_m(), timer_.is_recording());
   if (rec) lap_.add_second(distance_.speed_mps(now), bpm, rpm, watts);
+  if (slowing) held_.push_back({watts, bpm, rpm, distance_.speed_mps(now)});
   if (nav_) nav_->tick(now);
   rebuild(now);
 }

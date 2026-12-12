@@ -42,6 +42,7 @@ void DistanceTracker::on_gnss(const GnssFix& fix, bool recording) {
   gnss_speed_t_ = fix.t;
   if (recording && !wheel_fresh(fix.t)) {
     distance_m_ += d;
+    gnss_while_stale_m_ += d;
     max_speed_mps_ = std::max(max_speed_mps_, *gnss_speed_mps_);
   }
   prev_fix_ = fix;
@@ -49,8 +50,10 @@ void DistanceTracker::on_gnss(const GnssFix& fix, bool recording) {
 
 void DistanceTracker::on_wheel(const SpeedSample& s, bool recording) {
   last_wheel_ = s;
+  const double filled = gnss_while_stale_m_;
+  gnss_while_stale_m_ = 0;
   if (!recording) return;
-  distance_m_ += s.distance_delta_m;
+  distance_m_ += std::max(0.0, static_cast<double>(s.distance_delta_m) - filled);
   max_speed_mps_ = std::max(max_speed_mps_, s.speed_mps);
 }
 

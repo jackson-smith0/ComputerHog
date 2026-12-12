@@ -23,6 +23,15 @@
       this.waiters = [];
       this.unclaimedError = null;
       this.incoming = null;  // the Out transfer being received
+      // One handler of each kind for every connection, so they can be removed again: Chrome gives
+      // back the same characteristics on reconnecting, old listeners included.
+      this.onControlEvent = (e) => this.onControl(e.target.value);
+      this.onOutEvent = (e) => this.onOut(e.target.value);
+      this.onDisconnected = (e) => {
+        // A late event from a device left behind by Reconnect, or one already connected again.
+        if (!e || e.target !== this.device || e.target.gatt.connected) return;
+        this.detach();
+      };
     }
 
     get available() { return !!navigator.bluetooth; }
@@ -65,23 +74,39 @@
       }
     }
 
+    // Reconnect: stop listening to the old connection and close it before making a new one, so
+    // notifications are not handled twice.
+    dropConnection() {
+      if (this.control) this.control.removeEventListener('characteristicvaluechanged', this.onControlEvent);
+      if (this.out) this.out.removeEventListener('characteristicvaluechanged', this.onOutEvent);
+      const old = this.device;
+      const pending = this.waiters;
+      Object.assign(this, { device: null, control: null, data: null, out: null, waiters: [], unclaimedError: null });
+      for (const w of pending) w({ type: 'error', explain: GONE });
+      if (this.incoming) this.incoming.fail(fail(GONE));
+      if (old && old.gatt.connected) old.gatt.disconnect();
+    }
+
     async attach(device) {
-      device.addEventListener('gattserverdisconnected', () => this.detach());
+      this.dropConnection();
+      device.addEventListener('gattserverdisconnected', this.onDisconnected);
       const server = await device.gatt.connect();
       const service = await server.getPrimaryService(P.SERVICE);
       const control = await service.getCharacteristic(P.CONTROL);
       const data = await service.getCharacteristic(P.DATA);
       const out = await service.getCharacteristic(P.OUT);
       await control.startNotifications();
-      control.addEventListener('characteristicvaluechanged', (e) => this.onControl(e.target.value));
+      control.addEventListener('characteristicvaluechanged', this.onControlEvent);
       await out.startNotifications();
-      out.addEventListener('characteristicvaluechanged', (e) => this.onOut(e.target.value));
+      out.addEventListener('characteristicvaluechanged', this.onOutEvent);
       Object.assign(this, { device, control, data, out, name: device.name || 'ComputerHog' });
       try { if (device.id) localStorage.setItem(STORE_KEY, device.id); } catch (e) { /* private mode */ }
       this.emit('connected', 'Connected to ' + this.name);
     }
 
     detach() {
+      if (this.control) this.control.removeEventListener('characteristicvaluechanged', this.onControlEvent);
+      if (this.out) this.out.removeEventListener('characteristicvaluechanged', this.onOutEvent);
       this.control = this.data = this.out = null;
       const pending = this.waiters;
       this.waiters = [];
@@ -155,6 +180,8 @@
     exclusive(fn) {
       const run = this.queue.then(() => {
         if (!this.connected) throw fail('Not connected to the device.');
+        // Waits left by an earlier transfer that failed part way must not take this one's answers.
+        this.waiters = [];
         this.unclaimedError = null;
         return fn();
       });
@@ -172,6 +199,7 @@
           const limit = format === 'settings' || format === 'pages' ? P.MAX_CONFIG_BYTES : P.MAX_FILE_BYTES;
           if (bytes.length > limit) throw fail(P.ERRORS[1]);
           const ready = this.waitFor((m) => m.type === 'ready');
+          ready.catch(() => {});  // handled when awaited below; the start write may throw first
           await this.write(P.startFrame({ size: bytes.length, crc: P.crc32(bytes), format, name }));
           const { maxPayload } = await ready;
           let sent = 0, acked = 0;
@@ -189,11 +217,13 @@
             progress((crosses ? acked : sent) / bytes.length * 0.98);
           }
           const done = this.waitFor((m) => m.type === 'done', 20000);
+          done.catch(() => {});  // likewise, if the end write throws
           await this.write(P.endFrame());
           const result = await done;
           progress(1);
           return result.name;
         } catch (e) {
+          this.waiters = [];
           if (this.control && !(e && e.type === 'error')) this.write(P.abortFrame()).catch(() => {});
           throw e;
         }

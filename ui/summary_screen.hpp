@@ -20,6 +20,8 @@ class SummaryScreen {
       "Open the ComputerHog page on your phone to upload to Strava";
   static constexpr const char* kUploadedNote = "Uploaded to Strava";
 
+  // Laps listed at most; the rest are counted in one line.
+  static constexpr std::size_t kMaxLapRows = 40;
   SummaryScreen(const std::string& title, const std::string& subtitle, const RideSnapshot& totals,
                 const std::vector<LapSummary>& laps, Units units, ThemeMode mode);
   ~SummaryScreen();

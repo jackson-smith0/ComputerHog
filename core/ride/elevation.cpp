@@ -11,6 +11,10 @@ constexpr float kCalibrationHdop = 2.0f;
 constexpr int kCalibrationFixes = 10;
 constexpr double kGradeWindowM = 50.0;
 constexpr float kMaxGradePct = 30.0f;
+// Pressures outside this range are failed reads (0 Pa would read as about 44 km), not weather.
+constexpr float kMinPressurePa = 30000.0f;
+constexpr float kMaxPressurePa = 110000.0f;
+constexpr float kOffsetAlpha = 0.2f;  // how fast the GNSS-minus-barometer offset follows
 }  // namespace
 
 float ElevationTracker::pressure_to_altitude_m(float pressure_pa, float sea_level_pa) {
@@ -21,8 +25,24 @@ bool ElevationTracker::baro_active(Millis now) const {
   return last_baro_ && now - last_baro_->t <= kStaleMs && (calibrated_ || !seen_gnss_alt_);
 }
 
-void ElevationTracker::feed_altitude(float alt) {
-  smoothed_ = smoothed_ ? *smoothed_ + kAlpha * (alt - *smoothed_) : alt;
+void ElevationTracker::shift_to(float alt, Source source) {
+  source_ = source;
+  if (!smoothed_) {
+    smoothed_ = alt;  // the first altitude of the ride seeds the anchor in on_distance
+    return;
+  }
+  const float step = alt - *smoothed_;
+  smoothed_ = alt;
+  if (anchor_) *anchor_ += step;
+  for (auto& h : history_) h.second += step;
+}
+
+void ElevationTracker::feed_altitude(float alt, Source source) {
+  if (!smoothed_ || source != source_) {
+    shift_to(alt, source);
+    return;
+  }
+  smoothed_ = *smoothed_ + kAlpha * (alt - *smoothed_);
 }
 
 void ElevationTracker::try_calibrate() {
@@ -32,10 +52,9 @@ void ElevationTracker::try_calibrate() {
   sea_level_pa_ = static_cast<float>(last_baro_->pressure_pa /
                                      std::pow(1.0 - target / 44330.0, 5.255));
   calibrated_ = true;
+  gnss_minus_baro_ = 0.f;  // the barometer now reads as the GNSS average
   // Jump straight to the calibrated altitude without counting the jump as climbing.
-  smoothed_ = pressure_to_altitude_m(last_baro_->pressure_pa, sea_level_pa_);
-  anchor_ = smoothed_;
-  history_.clear();
+  shift_to(pressure_to_altitude_m(last_baro_->pressure_pa, sea_level_pa_), Source::kBaro);
 }
 
 void ElevationTracker::on_gnss(const GnssFix& fix) {
@@ -46,15 +65,27 @@ void ElevationTracker::on_gnss(const GnssFix& fix) {
     calib_sum_ += *fix.alt_m;
     try_calibrate();
   }
-  if (baro_active(fix.t)) return;
-  feed_altitude(*fix.alt_m);
+  if (baro_active(fix.t)) {
+    if (calibrated_ && gnss_minus_baro_) {
+      const float baro = pressure_to_altitude_m(last_baro_->pressure_pa, sea_level_pa_);
+      *gnss_minus_baro_ += kOffsetAlpha * ((*fix.alt_m - baro) - *gnss_minus_baro_);
+    }
+    return;
+  }
+  if (calibrated_ && gnss_minus_baro_ && source_ == Source::kBaro) {
+    // Barometer dropout: carry on with GNSS on the barometer's reference.
+    feed_altitude(*fix.alt_m - *gnss_minus_baro_, Source::kBaro);
+    return;
+  }
+  feed_altitude(*fix.alt_m, Source::kGnss);
 }
 
 void ElevationTracker::on_baro(const BaroSample& s) {
+  if (!(s.pressure_pa >= kMinPressurePa && s.pressure_pa <= kMaxPressurePa)) return;
   last_baro_ = s;
   try_calibrate();
   if (!baro_active(s.t)) return;
-  feed_altitude(pressure_to_altitude_m(s.pressure_pa, sea_level_pa_));
+  feed_altitude(pressure_to_altitude_m(s.pressure_pa, sea_level_pa_), Source::kBaro);
 }
 
 void ElevationTracker::on_distance(double distance_m, bool recording) {

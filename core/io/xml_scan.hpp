@@ -30,8 +30,13 @@ class XmlHandler {
   virtual void text(const std::vector<std::string_view>& path, std::string_view raw, bool cdata) = 0;
 };
 
+// Elements nested deeper than this make the document unreadable: GPX and TCX need fewer than
+// 10, and a hostile file must not grow the open-element list without bound.
+inline constexpr std::size_t kXmlMaxDepth = 64;
+
 // Walks `doc` without building a tree, so memory stays small however big the file is.
-// False when the document is not well formed (unclosed or mismatched tags, no root element).
+// False when the document is not well formed (unclosed or mismatched tags, no root element)
+// or nests deeper than kXmlMaxDepth.
 bool xml_scan(std::string_view doc, XmlHandler& h);
 
 // Decodes &amp; &lt; &gt; &quot; &apos; and numeric character references.

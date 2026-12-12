@@ -51,11 +51,18 @@ class App {
   void config_received(const std::string& file, Millis now);
   // The question or list on screen, if any.
   const ChoiceScreen* choice_screen() const { return choice_.get(); }
-  // A route file just arrived (from the phone): asks "Navigate" or "Later". Shown at once
-  // during a ride (it keeps recording underneath) and closed as "Later" after 10 s there;
-  // waits while another question is up.
+  // A route file just arrived (from the phone): asks "Navigate" or "Later", with "Later"
+  // highlighted. Waits while another question is up. During a ride it is shown at once (it
+  // keeps recording underneath) and closed as "Later" after 10 s; there short Start and Lap
+  // still pause and lap (and close it), Power moves the highlight and only a long Start
+  // chooses.
   void route_received(const std::string& path);
+  // Routes listed in the picker at most (three LVGL objects each); the one being followed is
+  // always among them.
+  static constexpr std::size_t kMaxPickerRoutes = 40;
   const std::string& active_route_name() const { return active_route_name_; }
+  // Names a route given to the engine directly (not from the route list), for the picker.
+  void set_active_route_name(std::string name) { active_route_name_ = std::move(name); }
 
  private:
   void handle_ride(ButtonEvent e, Millis now);
@@ -67,7 +74,8 @@ class App {
   void back_to_ride();
   void open_route_picker();
   void open_route_received(const std::string& path);
-  void handle_route_choice(ButtonEvent e);
+  void handle_route_choice(ButtonEvent e, Millis now);
+  void stop_navigation();
   bool follow(const std::string& path);
 
   RideEngine& engine_;
@@ -82,6 +90,7 @@ class App {
   std::string received_path_;
   std::optional<std::string> pending_received_;
   std::string active_route_name_;
+  std::string active_route_path_;  // empty when the route did not come from the list
   RideScreen screen_;
   AppMode mode_ = AppMode::kRide;
   std::unique_ptr<ChoiceScreen> choice_;

@@ -10,10 +10,13 @@ namespace hog {
 // Each add_second() call is one second of data. An empty value means the sensor was stale
 // that second and is skipped entirely (neither zero nor counted). Ride totals only include
 // seconds while recording; the short rolling averages also run before the ride starts so
-// the rider can see live numbers at the start line.
+// the rider can see live numbers at the start line, and start again after a dropout.
 class PowerStats {
  public:
   void add_second(std::optional<int> watts, bool recording);
+  // The ride-total part of add_second(watts, true), for a second first added with recording
+  // false and found later to be moving time (see RideEngine and auto-pause).
+  void add_recorded(int watts);
 
   std::optional<int> avg_3s() const { return rolling(3); }
   std::optional<int> avg_10s() const { return rolling(10); }
@@ -28,7 +31,7 @@ class PowerStats {
   std::optional<int> rolling(std::size_t n) const;
   std::optional<double> normalized_exact() const;
 
-  std::deque<int> recent_;       // last 10 present samples, any state
+  std::deque<int> recent_;       // last 10 samples since the last missing one, any state
   bool last_present_ = false;
   std::int64_t count_ = 0;       // present seconds while recording
   double sum_ = 0;

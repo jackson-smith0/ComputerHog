@@ -24,7 +24,7 @@
         if (ws !== socket) return;
         ws = null;
         device.gatt.connected = false;
-        disconnects.forEach((fn) => fn());
+        disconnects.forEach((fn) => fn({ target: device }));
       };
       socket.onmessage = (e) => {
         const bytes = new Uint8Array(e.data);
@@ -71,7 +71,14 @@
           getPrimaryService: () => Promise.resolve({ getCharacteristic: (u) => Promise.resolve(characteristic(u)) }),
         };
       },
-      disconnect() { if (ws) ws.close(); },
+      disconnect() {
+        const socket = ws;
+        if (!socket) return;
+        ws = null;  // a reconnect opens a new socket rather than reusing this closing one
+        this.connected = false;
+        socket.close();
+        setTimeout(() => disconnects.forEach((fn) => fn({ target: device })), 0);
+      },
     },
   };
   Object.defineProperty(navigator, 'bluetooth', {

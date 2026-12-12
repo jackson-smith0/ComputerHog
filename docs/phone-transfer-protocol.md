@@ -88,7 +88,8 @@ arrive after an error are ignored.
    sends ACK; wait for it before sending more, so a slow storage write never drops frames.
 4. Write END. The device checks the size and CRC, reads the file as a route, and saves it under
    `routes/`. It answers ACK and DONE, or ERROR.
-5. The rider sees "Route received" on the device and picks Navigate or Later.
+5. The rider sees "Route received" on the device and picks Navigate or Later (during a ride, Later is
+   preselected and the question closes itself after 10 s).
 
 The device keeps the partial file in `routes/incoming.part` and deletes it on any error, ABORT or
 disconnect, so an interrupted transfer starts again from the beginning.

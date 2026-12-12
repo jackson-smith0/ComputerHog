@@ -195,3 +195,29 @@ TEST_CASE("crank cadence after coasting over 64 s does not spike") {
   REQUIRE(r);
   CHECK((!r->cadence_rpm || *r->cadence_rpm < 10.f));
 }
+
+TEST_CASE("csc packets after a 29 s dropout report the gap's revolutions") {
+  // The decoder reports what the wheel did during the gap; DistanceTracker decides how much of
+  // it GNSS already covered. A trainer with no GNSS needs all of it.
+  CscDecoder c;
+  c.feed(csc_wheel(100, 0), 0, kCirc);
+  c.feed(csc_wheel(104, 1024), 1000, kCirc);
+  auto back = c.feed(csc_wheel(214, std::uint16_t(30 * 1024)), 30000, kCirc);
+  REQUIRE(back);
+  CHECK(back->distance_delta_m == doctest::Approx(110 * kCirc));
+  REQUIRE(back->speed_mps);
+  CHECK(*back->speed_mps == doctest::Approx(110 * kCirc / 29));
+  auto next = c.feed(csc_wheel(218, std::uint16_t(31 * 1024)), 31000, kCirc);
+  REQUIRE(next);
+  CHECK(next->distance_delta_m == doctest::Approx(4 * kCirc));
+}
+
+TEST_CASE("a sensor that went quiet while the wheel was still keeps its first packet") {
+  CscDecoder c;
+  c.feed(csc_wheel(100, 0), 0, kCirc);
+  c.feed(csc_wheel(104, 1024), 1000, kCirc);
+  // Stopped at a light: no notifications for 20 s, then the wheel turns again.
+  auto r = c.feed(csc_wheel(105, std::uint16_t(21 * 1024)), 21000, kCirc);
+  REQUIRE(r);
+  CHECK(r->distance_delta_m == doctest::Approx(kCirc));
+}

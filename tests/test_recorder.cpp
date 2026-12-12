@@ -7,6 +7,7 @@
 
 #include "core/io/gpx.hpp"
 #include "core/record/fit.hpp"
+#include "core/record/fit_reader.hpp"
 #include "core/record/fit_scan.hpp"
 #include "core/record/recorder.hpp"
 #include "core/replay/replay.hpp"
@@ -327,4 +328,296 @@ TEST_CASE("recorder: failed appends are retried and lose no records") {
   const int extra = static_cast<int>(scan.records.size()) - moving_s(e);
   CHECK(extra >= 0);
   CHECK(extra <= 5);
+}
+
+namespace {
+
+// FIT totals read back from a saved file: session and per-lap times (s) and distances (m).
+struct FitTotals {
+  double session_elapsed_s = 0, session_timer_s = 0, session_distance_m = 0;
+  std::vector<double> lap_timer_s, lap_distance_m;
+  int file_ids = 0;
+};
+
+FitTotals read_totals(const std::vector<std::uint8_t>& bytes) {
+  FitTotals out;
+  fit_walk(bytes, [&out](const FitMessage& m) {
+    if (m.global == 0) ++out.file_ids;
+    if (m.global == 18) {
+      out.session_elapsed_s = static_cast<double>(m.uint(7).value_or(0)) / 1000.0;
+      out.session_timer_s = static_cast<double>(m.uint(8).value_or(0)) / 1000.0;
+      out.session_distance_m = static_cast<double>(m.uint(9).value_or(0)) / 100.0;
+    }
+    if (m.global == 19) {
+      out.lap_timer_s.push_back(static_cast<double>(m.uint(8).value_or(0)) / 1000.0);
+      out.lap_distance_m.push_back(static_cast<double>(m.uint(9).value_or(0)) / 100.0);
+    }
+  });
+  return out;
+}
+
+// Storage whose writes of current.state, and removes, can be made to fail.
+class CrashyStorage : public MemStorage {
+ public:
+  bool fail_state = false;
+  bool fail_removes = false;
+  bool fail_sync = false;           // reports failure, though the bytes did reach the card
+  std::string keep;                 // with fail_removes: this path is still removed
+  bool sync(std::string_view path) override {
+    MemStorage::sync(path);
+    return !fail_sync;
+  }
+  bool write_atomic(std::string_view path, std::span<const std::uint8_t> data) override {
+    if (fail_state && path == Recorder::kCurrentState) return false;
+    return MemStorage::write_atomic(path, data);
+  }
+  bool remove(std::string_view path) override {
+    if (fail_removes && path != keep) return false;  // as if power were cut before the removes
+    return MemStorage::remove(path);
+  }
+};
+
+// Rides `until_s` then cuts the power and removes the state file, so recovery rebuilds the
+// ride from its records.
+std::vector<std::uint8_t> recover_from_records(int until_s, const std::vector<std::uint8_t>& tail = {}) {
+  MemStorage st;
+  {
+    RideEngine e{UserProfile{}};
+    Replay r{load_synthetic()};
+    Recorder rec{st, no_clock};
+    ride(e, rec, r, until_s);
+  }
+  st.power_cut();
+  if (!tail.empty()) st.append(Recorder::kCurrentFit, tail);
+  st.remove(Recorder::kCurrentState);
+  Recorder rec{st, no_clock};
+  const auto path = rec.recover();
+  REQUIRE(path.has_value());
+  return *st.read(*path);
+}
+
+}  // namespace
+
+TEST_CASE("recorder: a failed state write does not cut synced records at recovery") {
+  // The same 1500 s ride twice, cut off by a power cut; in the second the small state file
+  // stops updating from 100 s (disk nearly full).
+  std::size_t records[2] = {0, 0};
+  for (int run = 0; run < 2; ++run) {
+    CrashyStorage st;
+    {
+      RideEngine e{UserProfile{}};
+      Replay r{load_synthetic()};
+      Recorder rec{st, no_clock};
+      e.start(0);
+      for (int s = 0; s <= 1500; ++s) {
+        const Millis t = s * 1000LL;
+        st.fail_state = run == 1 && s >= 100;
+        r.advance_to(t, e);
+        e.tick(t);
+        rec.on_tick(e, t);
+      }
+    }
+    st.power_cut();
+    st.fail_state = false;
+    Recorder rec{st, no_clock};
+    const auto path = rec.recover();
+    REQUIRE(path.has_value());
+    const FitScan scan = fit_scan(*st.read(*path));
+    CHECK(scan.complete);
+    records[run] = scan.records.size();
+  }
+  CHECK(records[0] > 1000);
+  CHECK(records[1] == records[0]);
+}
+
+TEST_CASE("recorder: a power cut right after saving does not save the ride twice") {
+  CrashyStorage st;
+  {
+    RideEngine e{UserProfile{}};
+    Replay r{load_synthetic()};
+    Recorder rec{st, no_clock};
+    ride(e, rec, r, 120);
+    e.stop(120000);
+    st.fail_removes = true;
+    REQUIRE(rec.finish(e, 120000).has_value());
+  }
+  st.fail_removes = false;
+  REQUIRE(st.exists(Recorder::kCurrentFit));
+  Recorder rec{st, no_clock};
+  const auto again = rec.recover();
+  REQUIRE(again.has_value());
+  CHECK_FALSE(st.exists(Recorder::kCurrentFit));
+  CHECK_FALSE(st.exists(Recorder::kCurrentState));
+  CHECK_FALSE(st.exists(Recorder::kSaving));
+  CHECK(fit_files(st) == std::vector<std::string>{*again});
+}
+
+TEST_CASE("recorder: rebuilt recovery has timer time no longer than elapsed") {
+  const auto bytes = recover_from_records(700);
+  CHECK(fit_crc(bytes) == 0);
+  const FitTotals t = read_totals(bytes);
+  CHECK(t.session_timer_s <= t.session_elapsed_s);
+  CHECK(t.session_elapsed_s - t.session_timer_s == doctest::Approx(30).epsilon(0.1));  // the pause
+  for (const double lap : t.lap_timer_s) CHECK(lap <= t.session_timer_s);
+}
+
+TEST_CASE("recorder: rebuilt recovery after a lap counts no record in two laps") {
+  // The lap at 600 s is the last message synced before the cut at 605 s.
+  const auto bytes = recover_from_records(605);
+  const FitTotals t = read_totals(bytes);
+  REQUIRE(t.lap_distance_m.size() == 2);
+  CHECK(t.lap_distance_m[1] == doctest::Approx(0));
+  CHECK(t.lap_timer_s[1] == doctest::Approx(0));
+  CHECK(t.lap_distance_m[0] + t.lap_distance_m[1] == doctest::Approx(t.session_distance_m).epsilon(0.001));
+  CHECK(t.lap_timer_s[0] + t.lap_timer_s[1] == doctest::Approx(t.session_timer_s).epsilon(0.002));
+}
+
+TEST_CASE("recorder: a zero-filled tail is not read as messages") {
+  const auto bytes = recover_from_records(400, std::vector<std::uint8_t>(4096, 0));
+  CHECK(fit_crc(bytes) == 0);
+  const FitTotals t = read_totals(bytes);
+  CHECK(t.file_ids == 1);
+  const FitScan scan = fit_scan(bytes);
+  CHECK(scan.complete);
+  CHECK(scan.records.size() <= 371);  // 400 s less the 30 s pause, plus the first record
+}
+
+TEST_CASE("recorder: rebuilt recovery of a paused ride writes one stop") {
+  const auto bytes = recover_from_records(320);  // paused since 300 s
+  const FitScan scan = fit_scan(bytes);
+  CHECK(scan.complete);
+  CHECK(scan.timer_starts == 1);
+  CHECK(scan.timer_stops == 1);
+}
+
+TEST_CASE("recorder: a sync that reports failure does not cut records at recovery") {
+  std::size_t records[2] = {0, 0};
+  for (int run = 0; run < 2; ++run) {
+    CrashyStorage st;
+    {
+      RideEngine e{UserProfile{}};
+      Replay r{load_synthetic()};
+      Recorder rec{st, no_clock};
+      e.start(0);
+      for (int s = 0; s <= 1500; ++s) {
+        const Millis t = s * 1000LL;
+        st.fail_sync = run == 1 && s >= 100;
+        r.advance_to(t, e);
+        e.tick(t);
+        rec.on_tick(e, t);
+      }
+    }
+    st.power_cut();
+    st.fail_sync = false;
+    Recorder rec{st, no_clock};
+    const auto path = rec.recover();
+    REQUIRE(path.has_value());
+    records[run] = fit_scan(*st.read(*path)).records.size();
+  }
+  CHECK(records[0] > 1000);
+  CHECK(records[1] == records[0]);
+}
+
+TEST_CASE("recorder: a stale save marker for an older ride does not delete the current one") {
+  CrashyStorage st;
+  std::string first;
+  {
+    RideEngine e{UserProfile{}};
+    Replay r{load_synthetic()};
+    Recorder rec{st, no_clock};
+    ride(e, rec, r, 120);
+    e.stop(120000);
+    first = *rec.finish(e, 120000);
+  }
+  {
+    // The second ride starts two hours later.
+    auto later = load_synthetic();
+    for (TrackPoint& p : later) p.utc_s += 7200;
+    RideEngine e{UserProfile{}};
+    Replay r{std::move(later)};
+    Recorder rec{st, no_clock};
+    ride(e, rec, r, 200);
+  }
+  // A marker naming the first ride is still there (removes failing), and the second ride is cut off.
+  REQUIRE(st.write_atomic(Recorder::kSaving, std::vector<std::uint8_t>(first.begin(), first.end())));
+  st.power_cut();
+  Recorder rec{st, no_clock};
+  const auto second = rec.recover();
+  REQUIRE(second.has_value());
+  CHECK(*second != first);
+  CHECK(fit_files(st).size() == 2);
+  CHECK(fit_scan(*st.read(*second)).records.size() > 100);
+}
+
+TEST_CASE("recorder: a cut after current.fit was removed is clean-up, not a recovered ride") {
+  CrashyStorage st;
+  std::string saved;
+  {
+    RideEngine e{UserProfile{}};
+    Replay r{load_synthetic()};
+    Recorder rec{st, no_clock};
+    ride(e, rec, r, 120);
+    e.stop(120000);
+    st.fail_removes = true;
+    st.keep = std::string(Recorder::kCurrentFit);  // only current.fit was removed before the cut
+    saved = *rec.finish(e, 120000);
+  }
+  st.fail_removes = false;
+  REQUIRE_FALSE(st.exists(Recorder::kCurrentFit));
+  REQUIRE(st.exists(Recorder::kSaving));
+  Recorder rec{st, no_clock};
+  CHECK_FALSE(rec.recover().has_value());
+  CHECK_FALSE(st.exists(Recorder::kCurrentState));
+  CHECK_FALSE(st.exists(Recorder::kSaving));
+  CHECK(fit_files(st) == std::vector<std::string>{saved});
+}
+
+TEST_CASE("recorder: rebuilt recovery of a ride with no pause has timer time equal to elapsed") {
+  const auto bytes = recover_from_records(250);  // before the pause at 300 s
+  const FitTotals t = read_totals(bytes);
+  CHECK(t.session_timer_s <= t.session_elapsed_s);
+  for (const double lap : t.lap_timer_s) CHECK(lap <= t.session_elapsed_s);
+}
+
+namespace {
+// A ride with no time source at all (no clock, no UTC in the fixes), heart rate `bpm`.
+void ride_without_time(Storage& st, int bpm, int seconds, bool finish) {
+  RideEngine e{UserProfile{}};
+  Recorder rec{st, no_clock};
+  e.start(0);
+  for (int s = 0; s <= seconds; ++s) {
+    const Millis t = s * 1000LL;
+    GnssFix f{};
+    f.t = t;
+    f.valid = true;
+    f.pos = offset_north_m(LatLon{45.0, 7.0}, s * 6.0);
+    f.speed_mps = 6.f;
+    f.hdop = 0.9f;
+    f.sats = 10;
+    e.on_gnss(f);
+    e.on_heart_rate({t, bpm});
+    e.tick(t);
+    rec.on_tick(e, t);
+  }
+  if (finish) {
+    e.stop(seconds * 1000LL);
+    REQUIRE(rec.finish(e, seconds * 1000LL).has_value());
+  }
+}
+}  // namespace
+
+TEST_CASE("recorder: a stale save marker is not taken for a ride with the same start time") {
+  // Two rides before any time source both start at FIT time 0.
+  CrashyStorage st;
+  ride_without_time(st, 120, 100, true);
+  const auto first = fit_files(st);
+  REQUIRE(first.size() == 1);
+  ride_without_time(st, 150, 100, false);
+  REQUIRE(st.write_atomic(Recorder::kSaving, std::vector<std::uint8_t>(first[0].begin(), first[0].end())));
+  st.power_cut();
+  Recorder rec{st, no_clock};
+  const auto second = rec.recover();
+  REQUIRE(second.has_value());
+  CHECK(*second != first[0]);
+  CHECK(fit_files(st).size() == 2);
 }

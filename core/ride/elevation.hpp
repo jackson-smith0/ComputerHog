@@ -25,7 +25,12 @@ class ElevationTracker {
   static float pressure_to_altitude_m(float pressure_pa, float sea_level_pa);
 
  private:
-  void feed_altitude(float alt);
+  enum class Source { kNone, kBaro, kGnss };
+  // Smooths `alt` into the altitude. When `source` differs from the last one, jumps straight to
+  // `alt` and shifts the ascent anchor and grade history by the same step, so the offset between
+  // barometer and GNSS is never counted as climbing, and climbing not yet counted is kept.
+  void feed_altitude(float alt, Source source);
+  void shift_to(float alt, Source source);
   void try_calibrate();
   bool baro_active(Millis now) const;
 
@@ -35,7 +40,11 @@ class ElevationTracker {
   bool seen_gnss_alt_ = false;
   int calib_count_ = 0;
   double calib_sum_ = 0;
+  // GNSS altitude minus the calibrated barometer's, followed slowly while both are live. During
+  // a barometer dropout GNSS minus this keeps the altitude on the barometer's reference.
+  std::optional<float> gnss_minus_baro_;
 
+  Source source_ = Source::kNone;
   std::optional<float> smoothed_;
   std::optional<float> anchor_;
   float ascent_m_ = 0;

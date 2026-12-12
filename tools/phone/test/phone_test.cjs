@@ -97,9 +97,10 @@ async function sendFile(page, file) {
       const d = await page.$eval('#stat-distance', (e) => e.textContent);
       check(d === '21.0 km', fmt + ' distance: ' + d);
     }
-    await page.click('#send');
-    await page.waitForFunction(() => /Saved as/.test(document.querySelector('#result').textContent) &&
-                               /-2|\.fit/.test(document.querySelector('#result').textContent));
+    let result2 = await sendFile(page, 'nav_route.fit');
+    check(/^Saved as ComputerHog_test_route\.fit\./.test(result2), 'fit result: ' + result2);
+    result2 = await sendFile(page, 'nav_route.fit');  // the same name and format again
+    check(/^Saved as ComputerHog_test_route-2\.fit\./.test(result2), 'second fit result: ' + result2);
     // Units switch to miles.
     await page.click('#units-mi');
     const mi = await page.$eval('#stat-distance', (e) => e.textContent);
@@ -132,6 +133,37 @@ async function sendFile(page, file) {
     const result = await page.$eval('#result', (e) => e.textContent);
     check(/storage is full/.test(result), 'mid-transfer error result: ' + result);
     check(Date.now() - t0 < 4000, 'mid-transfer error took ' + (Date.now() - t0) + ' ms');
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // An end write that fails leaves no wait behind to swallow the next send's device error.
+  {
+    const { page, errors } = await open(browser, '?fake=1&throwend=1&faildata=6&faildataon=2');
+    await connect(page);
+    // First send: the radio drops the end write. Second: the device fails part way.
+    const first = await sendFile(page, 'nav_flat_noele.gpx');
+    check(/^Sending failed/.test(first), 'first result: ' + first);
+    const t0 = Date.now();
+    const second = await sendFile(page, 'nav_route.gpx');
+    check(/storage is full/.test(second), 'second send error result: ' + second);
+    check(Date.now() - t0 < 4000, 'second send error took ' + (Date.now() - t0) + ' ms');
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // Reconnect closes the old connection and keeps one notification listener.
+  {
+    const { page, errors } = await open(browser, '?fake=1');
+    await connect(page);
+    await page.click('#connect');
+    await page.waitForFunction(() => window.__fakeDisconnects === 1);
+    await page.waitForTimeout(50);
+    const status = await page.$eval('#device-status', (e) => e.textContent);
+    check(/Connected/.test(status), 'status after reconnect: ' + status);
+    check(await page.evaluate(() => window.__fakeListeners()) === 1, 'listeners after reconnect');
+    const result = await sendFile(page, 'nav_flat_noele.gpx');
+    check(/^Saved as Flat_no_elevation\.gpx\./.test(result), 'send after reconnect: ' + result);
     check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
     await page.close();
   }

@@ -10,8 +10,10 @@ constexpr double kShowM = 250;
 constexpr double kNearM = 30;
 constexpr Millis kBackMs = 3000;
 constexpr Millis kFinishMs = 5000;
+constexpr double kBackJumpM = 100;  // the route position moving back this far forgets the beeps
 
-bool same_cue(const std::optional<double>& a, double b) { return a && std::abs(*a - b) < 1.0; }
+// True when the cue at route distance `b` is at or before the furthest cue that beeped.
+bool beeped(const std::optional<double>& upto, double b) { return upto && b < *upto + 1.0; }
 
 float relative(float bearing, std::optional<float> heading) {
   if (!heading) return bearing;
@@ -27,11 +29,19 @@ int Prompter::update(const RideSnapshot& s, Millis now) {
   p_ = NavPrompt{};
   if (!s.nav_active) {
     was_off_ = was_wrong_ = was_finished_ = false;
+    last_along_.reset();
     back_until_.reset();
     finish_until_.reset();
     return 0;
   }
   int beeps = 0;
+  const bool moved_back = last_along_ && s.route_along_m < *last_along_ - kBackJumpM;
+  last_along_ = s.route_along_m;
+  if ((s.off_course && !was_off_) || (s.wrong_way && !was_wrong_) || moved_back) {
+    // The rider may come back to the route before cues that already beeped.
+    beeped_far_.reset();
+    beeped_near_.reset();
+  }
   if (s.off_course && !was_off_) beeps = 2;
   if (!s.off_course && was_off_) back_until_ = now + kBackMs;
   if (s.wrong_way && !was_wrong_ && !s.off_course) beeps = 2;
@@ -73,10 +83,10 @@ int Prompter::update(const RideSnapshot& s, Millis now) {
     p_.distance_m = d < 0 ? 0 : d;
     p_.note = s.next_cue_note;
     if (s.cue_after_gap_m && s.cue_after) p_.then_kind = s.cue_after;
-    if (d <= kNearM && !same_cue(beeped_near_, cue_at)) {
+    if (d <= kNearM && !beeped(beeped_near_, cue_at)) {
       beeped_near_ = beeped_far_ = cue_at;
       beeps = std::max(beeps, 2);
-    } else if (!same_cue(beeped_far_, cue_at) && !same_cue(beeped_near_, cue_at)) {
+    } else if (!beeped(beeped_far_, cue_at) && !beeped(beeped_near_, cue_at)) {
       beeped_far_ = cue_at;
       beeps = std::max(beeps, 1);
     }
