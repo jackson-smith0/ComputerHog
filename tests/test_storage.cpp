@@ -43,6 +43,16 @@ void exercise(Storage& st) {
   CHECK_FALSE(st.exists("rides/b.fit"));
   CHECK(st.list("rides") == std::vector<std::string>{"c.fit"});
   CHECK(st.list("nothing").empty());
+
+  // read_at and size
+  CHECK(st.write_atomic("rides/r.fit", bytes("0123456789")));
+  CHECK(text(st.read_at("rides/r.fit", 2, 3)) == "234");
+  CHECK(text(st.read_at("rides/r.fit", 8, 10)) == "89");
+  CHECK(text(st.read_at("rides/r.fit", 10, 4)) == "");
+  CHECK(text(st.read_at("rides/r.fit", 50, 4)) == "");
+  CHECK(text(st.read_at("rides/missing.fit", 0, 4)) == "<none>");
+  CHECK(st.size("rides/r.fit") == std::optional<std::size_t>(10));
+  CHECK_FALSE(st.size("rides/missing.fit").has_value());
 }
 
 }  // namespace

@@ -41,6 +41,24 @@ std::optional<std::vector<std::uint8_t>> MemStorage::read(std::string_view path)
   return it->second.data;
 }
 
+std::optional<std::vector<std::uint8_t>> MemStorage::read_at(std::string_view path,
+                                                             std::size_t offset,
+                                                             std::size_t len) {
+  auto it = files_.find(path);
+  if (it == files_.end()) return std::nullopt;
+  const auto& d = it->second.data;
+  if (offset >= d.size()) return std::vector<std::uint8_t>{};
+  const std::size_t n = std::min(len, d.size() - offset);
+  return std::vector<std::uint8_t>(d.begin() + static_cast<std::ptrdiff_t>(offset),
+                                   d.begin() + static_cast<std::ptrdiff_t>(offset + n));
+}
+
+std::optional<std::size_t> MemStorage::size(std::string_view path) {
+  auto it = files_.find(path);
+  if (it == files_.end()) return std::nullopt;
+  return it->second.data.size();
+}
+
 bool MemStorage::write_atomic(std::string_view path, std::span<const std::uint8_t> data) {
   File f;
   f.data.assign(data.begin(), data.end());
