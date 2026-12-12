@@ -184,3 +184,5 @@ dd { margin: 2px 0 0; font-size: 19px; font-weight: 700; font-variant-numeric: t
 #settings-form .primary, #pages-send { margin-top: 6px; }
 footer { margin-top: 18px; text-align: center; color: var(--muted); font-size: 13px; }
 .bad-text { color: var(--alert); }
+
+.hint a { color: var(--accent); font-weight: 600; }

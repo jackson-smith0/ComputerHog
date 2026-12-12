@@ -321,8 +321,12 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     if (!shot("SUMMARY")) return 1;
     app.handle({hog::Key::kPower, hog::Press::kShort}, t);
     if (!shot("LAPS")) return 1;
+    // Back to the top, then the phone page uploads the ride.
+    app.handle({hog::Key::kLap, hog::Press::kShort}, t);
+    app.rides_synced(1, t);
+    if (!shot("SYNCED")) return 1;
   }
-  std::printf("wrote 8 flow screenshots to %s\n", o.out.c_str());
+  std::printf("wrote 10 flow screenshots to %s\n", o.out.c_str());
   return 0;
 }
 

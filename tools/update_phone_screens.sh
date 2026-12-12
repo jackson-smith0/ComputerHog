@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Regenerates the README pictures of the phone page. Needs Node and Playwright.
+# Regenerates the README pictures of the phone page (docs/phone-*.png). Needs Node and Playwright.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-node tools/phone/screenshot.cjs docs/route-sender.png
-echo "wrote docs/route-sender.png"
+node tools/phone/screenshot.cjs docs
+echo "wrote docs/phone-rides.png, docs/phone-routes.png and docs/phone-device.png"
