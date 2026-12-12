@@ -1,6 +1,9 @@
 // A pretend relay and Strava for testing the page: open it with ?fake_strava=<mode>. The relay
 // address is https://relay.fake. Modes: 1 (uploads work), duplicate, error, slow (never
-// finishes processing), refreshfail (renewing the sign-in is refused). Uploads land in
+// finishes processing), refreshfail (renewing the sign-in is refused), revoke (the first access
+// token is refused with 401 though it has not expired), errorthenslow (the first upload fails, the
+// rest never finish processing). Each renewal makes a new refresh token
+// and refuses the old one, as Strava does. ?refreshms=N makes each renewal take N ms. Uploads land in
 // window.__fakeUploads (name, unzipped bytes, token) and renewals are counted in
 // window.__fakeRefreshes.
 (function () {
@@ -19,6 +22,7 @@
   const realFetch = window.fetch.bind(window);
   const json = (body, status) => new Response(JSON.stringify(body), { status: status || 200, headers: { 'Content-Type': 'application/json' } });
   const valid = new Set(['A1', 'A2']);
+  let refreshToken = null;  // the one refresh token Strava accepts, once one renewal has been made
 
   // Strava's authorize page answers at once, as if the rider tapped Authorize.
   window.__hogFakeAuthorize = (q) => {
@@ -43,9 +47,18 @@
     }
     if (path === '/refresh' && method === 'POST') {
       window.__fakeRefreshes++;
+      if (params.has('refreshms')) await new Promise((r) => setTimeout(r, +params.get('refreshms')));
       if (mode === 'refreshfail') return json({ error: 'Bad Request (refresh_token invalid)', status: 400 }, 400);
-      return json({ access_token: 'A2', refresh_token: 'R2', expires_at: Math.floor(Date.now() / 1000) + 21600 });
+      // Like Strava, each renewal replaces the refresh token: the old one is refused after that.
+      const given = JSON.parse(init.body).refresh_token;
+      if (refreshToken && given !== refreshToken) return json({ error: 'Bad Request (refresh_token invalid)', status: 400 }, 400);
+      refreshToken = 'R' + (window.__fakeRefreshes + 1);
+      const access = 'A' + (window.__fakeRefreshes + 1);
+      valid.add(access);
+      return json({ access_token: access, refresh_token: refreshToken, expires_at: Math.floor(Date.now() / 1000) + 21600 });
     }
+    // revoke: Strava ends the first access token early, though its expiry time has not passed.
+    if (mode === 'revoke' && token === 'A1') valid.delete('A1');
     if (!valid.has(token)) return json({ error: 'Authorization Error', status: 401 }, 401);
     if (path === '/upload' && method === 'POST') {
       const form = init.body;
@@ -60,7 +73,8 @@
     if (m && uploads[m[1]]) {
       const u = uploads[m[1]];
       u.polls++;
-      if (mode === 'slow' || u.polls < 2) return json({ id: +m[1], status: 'Your activity is still being processed.', error: null, activity_id: null });
+      if (mode === 'errorthenslow' && +m[1] === 1) return json({ id: 1, status: 'There was an error processing your activity.', error: 'Time information is missing from the file.', activity_id: null });
+      if (mode === 'slow' || mode === 'errorthenslow' || u.polls < 2) return json({ id: +m[1], status: 'Your activity is still being processed.', error: null, activity_id: null });
       if (mode === 'duplicate') return json({ id: +m[1], status: 'There was an error processing your activity.', error: 'ride.fit.gz duplicate of activity 4242', activity_id: null });
       if (mode === 'error') return json({ id: +m[1], status: 'There was an error processing your activity.', error: 'Time information is missing from the file.', activity_id: null });
       return json({ id: +m[1], status: 'Your activity is ready.', error: null, activity_id: 9000 + +m[1] });

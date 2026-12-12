@@ -2,6 +2,7 @@
 // 1. The phone page, in Chromium, opens with ?bridge=: it connects by itself, pulls the ride
 //    recorded by hog_sim --record, uploads it to the fake Strava and marks it synced.
 //    (Skipped when Playwright is not installed.)
+// 0. A WebSocket without the bridge's token, or from another website, is refused.
 // 2. A plain WebSocket client lists the rides (now synced), pulls the ride byte for byte with
 //    ACK_IN flow control and sends a settings.json, which the simulator saves.
 // Usage: node sim_bridge_client.mjs <hog_sim> <data dir> <tools/phone dir> <settings.json>
@@ -16,9 +17,14 @@ const P = require(path.resolve(phoneDir, 'protocol.js'));
 const failures = [];
 const check = (cond, msg) => { if (!cond) failures.push(msg); };
 
+// Every hog_sim started, so an early failure does not leave one running.
+const children = new Set();
+
 function startBridge() {
   return new Promise((resolve, reject) => {
     const child = spawn(sim, ['--headless', '--bridge', '0', '--data-dir', dataDir], { stdio: ['ignore', 'pipe', 'inherit'] });
+    children.add(child);
+    child.on('exit', () => children.delete(child));
     let out = '';
     const exited = new Promise((r) => child.on('exit', (code) => r(code)));
     child.stdout.on('data', (d) => {
@@ -29,6 +35,29 @@ function startBridge() {
     child.on('error', reject);
     setTimeout(() => reject(new Error('the bridge did not start: ' + out)), 10000);
   });
+}
+
+// A page that does not have the bridge's token, or another website, is refused.
+async function refusalPhase() {
+  const bridge = await startBridge();
+  const u = new URL(bridge.url);
+  const attempts = [
+    ['no token', u.origin + '/', {}],
+    ['wrong token', u.origin + '/?t=' + '0'.repeat(32), {}],
+    ['another website', bridge.url, { headers: { Origin: 'https://evil.example' } }],
+  ];
+  for (const [what, url, opts] of attempts) {
+    const outcome = await new Promise((resolve) => {
+      let ws;
+      try { ws = new WebSocket(url, opts); } catch (e) { resolve('error'); return; }
+      ws.onopen = () => { ws.close(); resolve('open'); };
+      ws.onerror = () => resolve('error');
+      setTimeout(() => resolve('timeout'), 5000);
+    });
+    check(outcome === 'error', what + ': ' + outcome);
+  }
+  bridge.child.kill();
+  await bridge.exited;
 }
 
 const rides = () => fs.readdirSync(path.join(dataDir, 'rides')).filter((f) => f.endsWith('.fit'));
@@ -131,6 +160,7 @@ async function clientPhase() {
 }
 
 try {
+  await refusalPhase();
   await pagePhase();
   const name = await clientPhase();
   const index = JSON.parse(fs.readFileSync(path.join(dataDir, 'rides', 'index.json'), 'utf8'));
@@ -139,6 +169,8 @@ try {
   if (pageRan) check(entry && entry.synced === true, 'ride marked synced by the page');
 } catch (e) {
   failures.push(String(e && e.stack || e));
+} finally {
+  for (const child of children) child.kill();
 }
 if (failures.length) {
   console.error(failures.join('\n'));

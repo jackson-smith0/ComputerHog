@@ -19,6 +19,8 @@ struct Settings {
 struct SettingsLoad {
   Settings settings;
   std::vector<std::string> errors;  // one line per problem; each problem keeps the default
+  // Keys this version does not know. They are ignored, and their lines come last in errors.
+  std::vector<std::string> unknown_keys;
 };
 
 // Reads settings.json. Empty text (no file yet) gives the defaults without errors.

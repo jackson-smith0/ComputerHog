@@ -22,15 +22,11 @@ std::uint32_t read_u32(std::span<const std::uint8_t> b, std::size_t at) {
          static_cast<std::uint32_t>(b[at + 2]) << 16 | static_cast<std::uint32_t>(b[at + 3]) << 24;
 }
 
-// [op, len, name] with a plain ride file name: no folders, ends in .fit, not the live ride.
+// [op, len, name] with a ride file name as LIST shows them (is_ride_file_name).
 std::optional<std::string> ride_name(std::span<const std::uint8_t> frame) {
   if (frame.size() < 2 || frame.size() != 2u + frame[1]) return std::nullopt;
   std::string n(frame.begin() + 2, frame.end());
-  if (n.size() <= 4 || n.size() > kMaxNameBytes || n.substr(n.size() - 4) != ".fit" ||
-      n == "current.fit" || n.find('/') != std::string::npos ||
-      n.find('\\') != std::string::npos || n[0] == '.') {
-    return std::nullopt;
-  }
+  if (!is_ride_file_name(n)) return std::nullopt;
   return n;
 }
 
@@ -70,7 +66,8 @@ void SyncServer::begin(std::uint32_t size, std::uint32_t crc, std::uint8_t kind,
 
 void SyncServer::fill(Outgoing& o) {
   if (!active_) return;
-  while (sent_ < size_ && sent_ - acked_ < kAckEveryBytes) {
+  std::size_t frames = 0;
+  while (sent_ < size_ && sent_ - acked_ < kAckEveryBytes && frames++ < kFramesPerCall) {
     const std::size_t n = std::min<std::size_t>(
         {payload_, size_ - sent_, kAckEveryBytes - (sent_ - acked_)});
     Bytes f{static_cast<std::uint8_t>(seq_), static_cast<std::uint8_t>(seq_ >> 8)};
@@ -79,8 +76,10 @@ void SyncServer::fill(Outgoing& o) {
     } else {
       const auto chunk = st_.read_at(path_, sent_, n);
       if (!chunk || chunk->size() != n) {
+        // Deleted since LIST, or the storage failed.
+        const bool gone = !st_.exists(path_);
         reset();
-        o.control.push_back(error_note(kWriteFailed));
+        o.control.push_back(gone ? error_note(kNoSuchRide) : error_note(kWriteFailed, "could not read the ride", payload_ - 1));
         return;
       }
       f.insert(f.end(), chunk->begin(), chunk->end());

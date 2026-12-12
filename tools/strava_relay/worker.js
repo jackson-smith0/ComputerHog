@@ -9,6 +9,8 @@
 //   STRAVA_BASE           optional, for tests; defaults to https://www.strava.com
 
 const DEFAULT_BASE = 'https://www.strava.com';
+// A gzipped ride is far smaller: the device keeps rides of at most 4 MiB before compression.
+const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 
 function allowedOrigin(request, env) {
   const origin = request.headers.get('Origin');
@@ -76,6 +78,29 @@ async function tokens(origin, env, grant) {
   });
 }
 
+// The upload form, checked before anything goes to Strava: multipart, not too large, with a file.
+async function readUpload(request) {
+  const type = request.headers.get('Content-Type') || '';
+  if (!/^multipart\/form-data;/i.test(type)) return { error: 'Send the ride as multipart/form-data.', status: 415 };
+  const declared = Number(request.headers.get('Content-Length'));
+  if (declared > MAX_UPLOAD_BYTES) return { error: 'The ride is too large to upload.', status: 413 };
+  let bytes;
+  try {
+    bytes = await request.arrayBuffer();
+  } catch {
+    return { error: 'The upload was cut off. Try again.', status: 400 };
+  }
+  if (bytes.byteLength > MAX_UPLOAD_BYTES) return { error: 'The ride is too large to upload.', status: 413 };
+  let body;
+  try {
+    body = await new Response(bytes, { headers: { 'Content-Type': type } }).formData();
+  } catch {
+    return { error: 'The upload is not a valid form.', status: 400 };
+  }
+  if (!(body.get('file') instanceof Blob)) return { error: 'The upload has no file.', status: 400 };
+  return { body };
+}
+
 async function readJson(request) {
   try {
     return await request.json();
@@ -116,7 +141,11 @@ export default {
         return reply(origin, { error: 'Not connected to Strava.', status: 401 }, 401);
       }
       const init = { method: request.method, headers: { Authorization: auth } };
-      if (upload) init.body = await request.formData();
+      if (upload) {
+        const form = await readUpload(request);
+        if (form.error) return reply(origin, { error: form.error, status: form.status }, form.status);
+        init.body = form.body;
+      }
       const target = upload ? `${base}/api/v3/uploads` : `${base}/api/v3/uploads/${path.split('/')[2]}`;
       const r = await callStrava(origin, target, init);
       if (r.error) return r.error;

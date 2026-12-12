@@ -378,6 +378,7 @@ std::optional<std::string> Recorder::close_file(std::vector<std::uint8_t> file,
   st_.remove(kCurrentFit);
   st_.remove(kCurrentState);
   st_.remove(kSaving);
+  if (on_saved_) on_saved_(name, file);
   return name;
 }
 

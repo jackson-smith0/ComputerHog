@@ -198,37 +198,61 @@ TEST_CASE("sync: abort stops the transfer") {
   CHECK(f.srv.pump().out.empty());
 }
 
-TEST_CASE("sync: get of a 3 MB ride holds one chunk") {
+TEST_CASE("sync: get of a 3 MB ride holds one chunk, at any MTU") {
   MemStorage st;
   Bytes big(3 * 1024 * 1024 + 123);
   for (std::size_t i = 0; i < big.size(); ++i) big[i] = static_cast<std::uint8_t>(i * 7);
   st.write_atomic("rides/2024-01-01-000000.fit", big);
   RideIndex idx(st);
   idx.refresh();
-  SyncServer srv(st, idx);
-  std::uint32_t crc = kCrc32Init, got = 0, acked = 0;
-  bool ended = false;
-  alloc::reset_peak();
-  const std::size_t before = alloc::live();
-  auto take = [&](const Outgoing& o) {
-    for (const auto& c : o.control) ended = ended || c[0] == 0x15;
-    for (const auto& fr : o.out) {
-      crc = crc32_update(crc, std::span(fr).subspan(2));
-      got += static_cast<std::uint32_t>(fr.size() - 2);
+  for (const std::uint16_t mtu : {std::uint16_t{247}, std::uint16_t{23}}) {
+    CAPTURE(mtu);
+    SyncServer srv(st, idx);
+    std::uint32_t crc = kCrc32Init, got = 0, acked = 0;
+    bool ended = false;
+    std::size_t most_frames = 0;
+    alloc::reset_peak();
+    const std::size_t before = alloc::live();
+    auto take = [&](const Outgoing& o) {
+      most_frames = std::max(most_frames, o.out.size());
+      for (const auto& c : o.control) ended = ended || c[0] == 0x15;
+      for (const auto& fr : o.out) {
+        crc = crc32_update(crc, std::span(fr).subspan(2));
+        got += static_cast<std::uint32_t>(fr.size() - 2);
+      }
+    };
+    take(srv.on_control(named(0x05, "2024-01-01-000000.fit"), mtu));
+    while (!ended) {
+      if (got - acked >= 4096 || got == big.size()) {
+        acked = got;
+        take(srv.on_control(ack_in(acked), mtu));
+      } else {
+        take(srv.pump());
+      }
     }
-  };
-  take(srv.on_control(named(0x05, "2024-01-01-000000.fit"), 247));
-  while (!ended) {
-    if (got - acked >= 4096 || got == big.size()) {
-      acked = got;
-      take(srv.on_control(ack_in(acked), 247));
-    } else {
-      take(srv.pump());
-    }
+    const std::size_t peak = alloc::peak() - before;
+    CHECK(peak < 8192);
+    MESSAGE("MTU " << mtu << ": peak " << peak << " bytes");
+    CHECK(most_frames <= SyncServer::kFramesPerCall);
+    CHECK(got == big.size());
+    CHECK(crc32_final(crc) == crc32(big));
   }
-  CHECK(alloc::peak() - before < 8192);
-  CHECK(got == big.size());
-  CHECK(crc32_final(crc) == crc32(big));
+}
+
+TEST_CASE("sync: a ride deleted during GET is error 10, not storage full") {
+  Fixture f;
+  Phone p(f.srv);
+  p.take(f.srv.on_control(Bytes{0x04}, kMtu));  // index the rides
+  for (int i = 0; i < 100 && f.srv.busy(); ++i) p.take(f.srv.pump());
+  p.acked = 0;
+  Phone get(f.srv);
+  get.take(f.srv.on_control(named(0x05, "2024-01-01-000000.fit"), kMtu));
+  f.st.remove("rides/2024-01-01-000000.fit");
+  get.take(f.srv.pump());
+  for (int i = 0; i < 100 && get.errors.empty(); ++i) get.take(f.srv.on_control(ack_in(static_cast<std::uint32_t>(get.got.size())), kMtu));
+  REQUIRE(get.errors.size() == 1);
+  CHECK(get.errors[0][1] == 10);
+  CHECK_FALSE(f.srv.busy());
 }
 
 TEST_CASE("sync: read settings streams settings.json as kind 2") {

@@ -621,3 +621,39 @@ TEST_CASE("recorder: a stale save marker is not taken for a ride with the same s
   CHECK(*second != first[0]);
   CHECK(fit_files(st).size() == 2);
 }
+
+TEST_CASE("recorder: the saved hook gets each saved ride's path and bytes") {
+  MemStorage st;
+  RideEngine e{UserProfile{}};
+  Replay r{load_synthetic()};
+  Recorder rec{st, fixed_clock};
+  std::vector<std::pair<std::string, std::vector<std::uint8_t>>> saved;
+  rec.set_on_saved([&](std::string_view path, std::span<const std::uint8_t> file) {
+    saved.emplace_back(std::string(path), std::vector<std::uint8_t>(file.begin(), file.end()));
+  });
+  ride(e, rec, r, 120);
+  e.stop(120000);
+  const auto path = rec.finish(e, 120000);
+  REQUIRE(path.has_value());
+  REQUIRE(saved.size() == 1);
+  CHECK(saved[0].first == *path);
+  CHECK(saved[0].second == *st.read(*path));
+
+  // A recovered ride is reported too.
+  Recorder rec2{st, fixed_clock};
+  rec2.set_on_saved([&](std::string_view path2, std::span<const std::uint8_t> file) {
+    saved.emplace_back(std::string(path2), std::vector<std::uint8_t>(file.begin(), file.end()));
+  });
+  RideEngine e2{UserProfile{}};
+  Replay r2{load_synthetic()};
+  ride(e2, rec2, r2, 60);
+  Recorder after_cut{st, fixed_clock};
+  after_cut.set_on_saved([&](std::string_view path2, std::span<const std::uint8_t> file) {
+    saved.emplace_back(std::string(path2), std::vector<std::uint8_t>(file.begin(), file.end()));
+  });
+  const auto recovered = after_cut.recover();
+  REQUIRE(recovered.has_value());
+  REQUIRE(saved.size() == 2);
+  CHECK(saved[1].first == *recovered);
+  CHECK(saved[1].second == *st.read(*recovered));
+}
