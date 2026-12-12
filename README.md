@@ -78,7 +78,7 @@ the preview and tap **Send**. The device saves it and asks whether to navigate i
   then, open `tools/route_sender/index.html` from a copy of the repository on a computer.
 
 The phone talks to the device with a small protocol of its own, described in
-[docs/route-transfer-protocol.md](docs/route-transfer-protocol.md). Routes never leave your phone and the
+[docs/phone-transfer-protocol.md](docs/phone-transfer-protocol.md). Routes never leave your phone and the
 device. A native iPhone app with a Share button from the Strava and RideWithGPS apps is planned.
 
 ## Recording rides

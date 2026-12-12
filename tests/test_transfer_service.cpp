@@ -6,6 +6,9 @@
 #include "core/transfer/crc32.hpp"
 #include "core/transfer/transfer_service.hpp"
 #include "tests/ride_fixtures.hpp"
+#include "nav_fixtures.hpp"
+#include <fstream>
+#include <iterator>
 #include "ui/config_checks.hpp"
 
 using namespace hog;
@@ -169,4 +172,78 @@ TEST_CASE("transfer service: device checks use the real settings and pages parse
   CHECK_FALSE(c.pages("{\"version\":1,\"pages\":[{\"name\":\"A\",\"layout\":\"full\",\"fields\":[\"nope\"]}]}", why));
   CHECK_FALSE(why.empty());
   CHECK_FALSE(c.pages("not json", why));
+}
+
+namespace {
+
+std::optional<std::vector<std::pair<int, Bytes>>> golden_frames(const std::string& file) {
+  std::ifstream in(std::string(HOG_BUILD_DIR) + "/route_frames/" + file, std::ios::binary);
+  if (!in) return std::nullopt;
+  const Bytes all{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+  std::vector<std::pair<int, Bytes>> out;
+  for (std::size_t i = 0; i + 3 <= all.size();) {
+    const std::size_t len = all[i + 1] | all[i + 2] << 8;
+    out.emplace_back(all[i], Bytes(all.begin() + static_cast<std::ptrdiff_t>(i + 3),
+                                   all.begin() + static_cast<std::ptrdiff_t>(i + 3 + len)));
+    i += 3 + len;
+  }
+  return out;
+}
+
+bool have_golden(const std::optional<std::vector<std::pair<int, Bytes>>>& f, const char* name) {
+  if (f) return true;
+#ifdef HOG_HAVE_NODE
+  const std::string why = std::string("golden frames missing (ctest makes them first): ") + name;
+  FAIL_CHECK(why);
+#else
+  const std::string why = std::string("golden frames skipped, node not installed: ") + name;
+  MESSAGE(why);
+#endif
+  return false;
+}
+
+}  // namespace
+
+TEST_CASE("transfer service: golden sync frames from the phone page") {
+  const auto frames = golden_frames("sync.frames");
+  if (!have_golden(frames, "sync.frames")) return;
+  REQUIRE(frames->size() == 4);  // LIST, GET, ACK_IN 4096, MARK_SYNCED
+  Fixture f;
+  std::vector<Outgoing> got;
+  for (const auto& [ch, fr] : *frames) {
+    REQUIRE(ch == 0);
+    got.push_back(f.svc.on_control(fr, 247));
+    if (got.size() == 1) {
+      while (!got.back().control.empty() && got.back().control.back()[0] != 0x15) {
+        got.back() = f.svc.pump();
+      }
+    }
+  }
+  CHECK(got[1].control.at(0)[0] == 0x14);
+  CHECK(got[1].control.at(0)[9] == 1);  // kind: FIT
+  std::size_t first = 0;
+  for (const auto& o : got[1].out) first += o.size() - 2;
+  CHECK(first == 4096);
+  CHECK_FALSE(got[2].out.empty());  // ACK_IN 4096 opens the window again
+  f.svc.on_disconnect();
+  const Outgoing mark = f.svc.on_control(frames->at(3).second, 247);
+  REQUIRE(mark.control.size() == 1);
+  CHECK(mark.control[0][0] == 0x12);
+  CHECK(f.idx.unsynced() == 0);
+}
+
+TEST_CASE("transfer service: golden settings upload from the phone page") {
+  const auto frames = golden_frames("settings.frames");
+  if (!have_golden(frames, "settings.frames")) return;
+  MemStorage st;
+  RouteLibrary lib{st};
+  RideIndex idx{st};
+  TransferService svc{st, lib, idx, device_config_checks()};
+  Outgoing last;
+  for (const auto& [ch, fr] : *frames) last = ch == 0 ? svc.on_control(fr, 185) : svc.on_data(fr);
+  REQUIRE_FALSE(last.control.empty());
+  CHECK(last.control.back()[0] == 0x12);
+  const auto saved = st.read("settings.json");
+  REQUIRE(saved.has_value());
+  CHECK(*saved == navfix::read("phone_settings.json"));
 }

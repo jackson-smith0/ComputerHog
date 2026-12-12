@@ -10,7 +10,7 @@
 #include "core/nav/route_library.hpp"
 #include "hal/storage.hpp"
 
-// The device side of the Bluetooth route transfer (docs/route-transfer-protocol.md). The radio
+// The device side of the Bluetooth route transfer (docs/phone-transfer-protocol.md). The radio
 // code hands it the bytes written to the control and data characteristics and sends back the
 // notifications it returns.
 namespace hog {

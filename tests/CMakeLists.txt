@@ -54,7 +54,9 @@ if(NODE_EXECUTABLE)
     sh -c "mkdir -p ${frames} && \
       ${NODE_EXECUTABLE} ${make_frames} nav_route.gpx gpx 'Sunday loop' 180 ${frames}/gpx.frames && \
       ${NODE_EXECUTABLE} ${make_frames} nav_route_cues.tcx tcx 'Col du Test' 180 ${frames}/tcx.frames && \
-      ${NODE_EXECUTABLE} ${make_frames} nav_route.fit fit course 180 ${frames}/fit.frames")
+      ${NODE_EXECUTABLE} ${make_frames} nav_route.fit fit course 180 ${frames}/fit.frames && \
+      ${NODE_EXECUTABLE} ${make_frames} phone_settings.json settings settings.json 180 ${frames}/settings.frames && \
+      ${NODE_EXECUTABLE} ${make_frames} --sync 2024-01-01-000000.fit ${frames}/sync.frames")
   # Ordering only: if Node fails, hog_tests still runs and its golden-frame test says why.
   set_tests_properties(hog_tests PROPERTIES DEPENDS route_frames)
   target_compile_definitions(hog_tests PRIVATE HOG_HAVE_NODE=1)
