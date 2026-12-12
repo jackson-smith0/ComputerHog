@@ -133,4 +133,37 @@ dd { margin: 2px 0 0; font-size: 19px; font-weight: 700; font-variant-numeric: t
   border: 1px solid #ffd2b8;
   font-weight: 600;
 }
+.link { background: none; color: var(--accent); min-height: 32px; padding: 0 4px; font-size: 15px; }
+.wide { width: 100%; }
+.field { display: block; margin: 12px 0 10px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.field input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+}
+.strava { width: 100%; margin-top: 12px; background: #fc5200; color: #fff; min-height: 48px; }
+#strava-forget { margin-top: 8px; }
+.rides { list-style: none; margin: 8px 0 0; padding: 0; }
+.rides li { padding: 12px 0; border-top: 1px solid var(--line); }
+.rides li:first-child { border-top: 0; }
+.ride-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.ride-date { font-weight: 700; }
+.ride-stats { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ride-bottom { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; min-height: 32px; }
+.ride-status { margin: 0; font-size: 14px; color: var(--muted); }
+.ride-status.ok { color: var(--ok); font-weight: 600; }
+.ride-status.bad { color: var(--alert); }
+.ride-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.ride-actions a, .ride-actions button { font-size: 14px; min-height: 32px; padding: 0 8px; }
+.ride-actions a { display: inline-flex; align-items: center; color: #fc5200; font-weight: 600; text-decoration: none; }
+.mini { height: 4px; margin-top: 6px; border-radius: 2px; background: var(--bg); overflow: hidden; }
+.mini > div { height: 100%; width: 0; background: var(--accent); }
 footer { margin-top: 18px; text-align: center; color: var(--muted); font-size: 13px; }
+.bad-text { color: var(--alert); }

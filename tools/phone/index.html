@@ -33,9 +33,32 @@
     </nav>
 
     <div id="panel-rides" role="tabpanel" aria-labelledby="tab-rides">
-      <section class="card">
-        <p class="hint">Rides appear here when the bike computer is connected.</p>
+      <section class="card" aria-labelledby="rides-h">
+        <div class="row">
+          <h2 id="rides-h">On the device</h2>
+          <button id="rides-refresh" type="button" class="link" hidden>Sync now</button>
+        </div>
+        <p id="rides-summary" class="hint">Connect the bike computer to see its rides.</p>
+        <ul id="rides-list" class="rides"></ul>
       </section>
+
+      <section id="strava-card" class="card" aria-labelledby="strava-h">
+        <div class="row">
+          <h2 id="strava-h">Strava</h2>
+          <button id="strava-disconnect" type="button" class="link" hidden>Disconnect</button>
+        </div>
+        <p id="strava-status" class="hint">Rides upload to Strava as soon as they reach this phone.</p>
+        <form id="strava-setup-form" hidden>
+          <label class="field">Relay address
+            <input id="relay-url" type="url" inputmode="url" autocomplete="off" placeholder="https://computerhog-strava.you.workers.dev" required>
+          </label>
+          <button id="strava-save" type="submit" class="secondary wide">Set up Strava</button>
+          <p class="hint">One-time setup with your own free relay. <a href="https://github.com/jackson-smith0/ComputerHog/blob/main/docs/strava-setup.md" target="_blank" rel="noopener">How to set it up</a></p>
+        </form>
+        <button id="strava-connect" type="button" class="strava" hidden>Connect Strava</button>
+        <button id="strava-forget" type="button" class="link" hidden>Use another relay</button>
+      </section>
+      <footer>Rides go from the device to this phone over Bluetooth, then to Strava.</footer>
     </div>
 
     <div id="panel-routes" role="tabpanel" aria-labelledby="tab-routes" hidden>
@@ -81,8 +104,11 @@
   <script src="protocol.js"></script>
   <script src="route_preview.js"></script>
   <script src="fake_device.js"></script>
+  <script src="fake_strava.js"></script>
+  <script src="strava.js"></script>
   <script src="device.js"></script>
   <script src="app.js"></script>
   <script src="routes.js"></script>
+  <script src="rides.js"></script>
 </body>
 </html>

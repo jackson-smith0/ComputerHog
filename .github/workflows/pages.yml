@@ -27,7 +27,7 @@ jobs:
       - name: Assemble the site
         run: |
           mkdir -p _site/editor
-          cp tools/phone/{index.html,phone.css,app.js,device.js,routes.js,protocol.js,route_preview.js,fake_device.js} _site/
+          cp tools/phone/{index.html,phone.css,app.js,device.js,routes.js,rides.js,strava.js,protocol.js,route_preview.js,fake_device.js,fake_strava.js} _site/
           cp tools/page_editor/{index.html,fonts.css,editor.css,catalog.js,editor.js} _site/editor/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

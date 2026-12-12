@@ -1,7 +1,8 @@
 // A pretend ComputerHog for testing the page without hardware: open the page with ?fake=1.
-// It answers like the device's route receiver (core/transfer/route_receiver.cpp) and records
-// every frame it is sent in window.__fakeFrames. ?fail=N makes it answer the END with error N,
-// ?faildata=N the third data frame.
+// It answers like the device (core/transfer/transfer_service.cpp) and records every frame it is
+// sent in window.__fakeFrames. ?fail=N makes it answer the END with error N, ?faildata=N the
+// third data frame. It holds two rides (window.__fakeRides); ?rides=N holds N instead,
+// ?synced=1 marks the oldest one synced already, ?failget=N answers GET with error N.
 (function () {
   'use strict';
   const params = new URLSearchParams(location.search);
@@ -11,10 +12,34 @@
   const failDataCode = +params.get('faildata') || 0;  // answer the third data frame with this error
   const MAX_PAYLOAD = 180;
   const saved = new Set();
+  const failGet = +params.get('failget') || 0;
   window.__fakeFrames = [];
+
+  // Rides: made-up bytes of a few kilobytes each, newest first, like rides/index.json.
+  const rideCount = params.has('rides') ? +params.get('rides') : 2;
+  const rides = [];
+  window.__fakeRides = {};
+  for (let i = 0; i < rideCount; i++) {
+    const day = 11 - i;
+    const name = `2026-12-${String(day).padStart(2, '0')}-073000.fit`;
+    const bytes = new Uint8Array(9000 + 1500 * i);
+    for (let k = 0; k < bytes.length; k++) bytes[k] = (k * 31 + i * 7) & 0xff;
+    window.__fakeRides[name] = bytes;
+    rides.push({
+      name, size: bytes.length, crc: P.crc32(bytes), start: Date.UTC(2026, 11, day, 7, 30) / 1000,
+      distance_m: 42195.5 - 10000 * i, moving_s: 5400 - 900 * i,
+      synced: params.has('synced') && i === rideCount - 1,
+    });
+  }
+  window.__fakeIndex = rides;
+  let out = null;  // { bytes, sent, acked, seq }
 
   const listeners = [];
   const outListeners = [];
+  const notifyOut = (bytes) => setTimeout(() => {
+    const value = new DataView(Uint8Array.from(bytes).buffer);
+    for (const fn of outListeners) fn({ target: { value } });
+  }, 0);
   let t = null;
   const notify = (bytes) => setTimeout(() => {
     const value = new DataView(Uint8Array.from(bytes).buffer);
@@ -33,7 +58,56 @@
     return f;
   }
 
+  // Sends Out frames up to 4096 bytes past the last ACK_IN, then OUT_END.
+  function pump() {
+    if (!out) return;
+    while (out.sent < out.bytes.length && out.sent - out.acked < 4096) {
+      const n = Math.min(MAX_PAYLOAD, out.bytes.length - out.sent, 4096 - (out.sent - out.acked));
+      notifyOut([out.seq & 0xff, (out.seq >> 8) & 0xff, ...out.bytes.subarray(out.sent, out.sent + n)]);
+      out.sent += n;
+      out.seq++;
+    }
+    if (out.sent === out.bytes.length) {
+      notify([0x15]);
+      out = null;
+    }
+  }
+
+  function startOut(bytes, kind) {
+    out = { bytes, sent: 0, acked: 0, seq: 0 };
+    notify([0x14, ...u32(bytes.length), ...u32(P.crc32(bytes)), kind]);
+    pump();
+  }
+
+  const nameOf = (b) => new TextDecoder().decode(b.subarray(2, 2 + b[1]));
+  const errorNote = (code, text) => { const m = enc(text); notify([0x13, code, m.length, ...m]); };
+
   function onControl(b) {
+    if (b[0] === 0x04 || b[0] === 0x05 || b[0] === 0x06) {
+      if (out || t) { errorNote(7, 'busy'); return; }
+      if (b[0] === 0x04) {
+        startOut(new TextEncoder().encode(JSON.stringify({ version: 1, rides })), 0);
+        return;
+      }
+      const ride = rides.find((r) => r.name === nameOf(b));
+      if (!ride) { errorNote(10, 'no such ride'); return; }
+      if (b[0] === 0x05) {
+        if (failGet) { errorNote(failGet, 'error'); return; }
+        startOut(window.__fakeRides[ride.name], 1);
+      } else {
+        ride.synced = true;
+        const n = enc(ride.name);
+        notify([0x12, n.length, ...n]);
+      }
+      return;
+    }
+    if (b[0] === 0x07) {
+      if (out) {
+        out.acked = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(1, true);
+        pump();
+      }
+      return;
+    }
     if (b[0] === 0x01) {
       const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
       t = { size: v.getUint32(1, true), format: b[9], name: new TextDecoder().decode(b.subarray(11, 11 + b[10])), received: 0, frames: 0 };
@@ -50,6 +124,7 @@
       t = null;
     } else if (b[0] === 0x03) {
       t = null;
+      out = null;
     }
   }
 
@@ -90,6 +165,7 @@
   }
 
   const device = {
+    id: 'fake-computerhog',
     name: 'ComputerHog',
     addEventListener: () => {},
     gatt: {
@@ -104,6 +180,9 @@
   };
   Object.defineProperty(navigator, 'bluetooth', {
     configurable: true,
-    value: { requestDevice: () => { window.__fakeRequests = (window.__fakeRequests || 0) + 1; return Promise.resolve(device); } },
+    value: {
+      requestDevice: () => { window.__fakeRequests = (window.__fakeRequests || 0) + 1; return Promise.resolve(device); },
+      getDevices: () => Promise.resolve(params.has('nogetdevices') ? [] : [device]),
+    },
   });
 })();

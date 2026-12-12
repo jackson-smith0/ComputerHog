@@ -21,12 +21,12 @@ function check(cond, msg) {
 }
 const url = (query) => 'file://' + path.resolve(senderDir, 'index.html') + (query || '');
 
-async function open(browser, query, init) {
+async function open(browser, query, init, arg) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  if (init) await page.addInitScript(init);
+  if (init) await page.addInitScript(init, arg);
   await page.goto(url(query));
   return { page, errors };
 }
@@ -80,7 +80,9 @@ async function sendFile(page, file) {
     check(progress === '100', 'progress at the end: ' + progress);
 
     // The fake device received exactly what protocol.js makes for this file.
-    const got = await page.evaluate(() => window.__fakeFrames.map((f) => [f.ch, Array.from(f.bytes)]));
+    // The Rides tab lists rides on connecting; the route send starts at START.
+    const all = await page.evaluate(() => window.__fakeFrames.map((f) => [f.ch, Array.from(f.bytes)]));
+    const got = all.slice(all.findIndex(([ch, b]) => ch === 0 && b[0] === 0x01));
     const bytes = new Uint8Array(fs.readFileSync(path.join(fixtures, 'nav_route_cues.tcx')));
     const want = [[0, P.startFrame({ size: bytes.length, crc: P.crc32(bytes), format: 'tcx', name: 'ComputerHog test route' })]]
       .concat(P.dataFrames(bytes, 180).map((f) => [1, f]))
@@ -152,6 +154,141 @@ async function sendFile(page, file) {
     const note = await page.$eval('#no-bluetooth', (e) => (e.hidden ? '' : e.textContent));
     check(/Bluefy/.test(note), 'no-bluetooth note: ' + note);
     check(await page.$eval('#connect', (e) => e.disabled), 'connect disabled without Bluetooth');
+    await page.close();
+  }
+
+  // ---- Rides tab: sync on open and upload to Strava ----
+
+  const CONNECTED = { relay: 'https://relay.fake', client_id: '999', access_token: 'A1', refresh_token: 'R1', expires_at: 4102444800 };
+  // Init script: the device was paired before, and Strava is set up as given (or not at all).
+  const remember = (s) => {
+    if (sessionStorage.getItem('hog.test.init')) return;  // only on the first load, not after Strava redirects
+    sessionStorage.setItem('hog.test.init', '1');
+    localStorage.setItem('hog.device', 'fake-computerhog');
+    if (s) localStorage.setItem('hog.strava', JSON.stringify(s));
+  };
+  const rideStatus = (page) => page.$$eval('#rides-list li', (lis) => lis.map((li) => [li.dataset.name, li.querySelector('.ride-status').textContent]));
+  const markFrames = (page) => page.evaluate(() => window.__fakeFrames.filter((f) => f.ch === 0 && f.bytes[0] === 6)
+    .map((f) => new TextDecoder().decode(f.bytes.subarray(2))));
+  const waitStatuses = (page, re, n) => page.waitForFunction(([src, count]) => {
+    const r = new RegExp(src);
+    const s = [...document.querySelectorAll('#rides-list .ride-status')].map((e) => e.textContent);
+    return s.length === count && s.every((t) => r.test(t));
+  }, [re.source, n], { timeout: 15000 });
+
+  // Opening the page syncs two new rides with no taps.
+  {
+    const { page, errors } = await open(browser, '?fake=1&fake_strava=1', remember, CONNECTED);
+    await waitStatuses(page, /On Strava/, 2);
+    const uploads = await page.evaluate(() => window.__fakeUploads);
+    const rides = await page.evaluate(() => Object.fromEntries(Object.entries(window.__fakeRides).map(([k, v]) => [k, Array.from(v)])));
+    check(uploads.length === 2, 'two uploads: ' + uploads.length);
+    for (const u of uploads) {
+      check(u.type === 'fit.gz', 'upload type ' + u.type);
+      check(JSON.stringify(u.bytes) === JSON.stringify(rides[u.name]), 'uploaded bytes match the ride ' + u.name);
+    }
+    const marks = await markFrames(page);
+    check(marks.length === 2 && marks.includes('2026-12-11-073000.fit') && marks.includes('2026-12-10-073000.fit'), 'both rides marked: ' + marks);
+    check(!(await page.evaluate(() => window.__fakeRequests)), 'no device picker needed');
+    const links = await page.$$eval('#rides-list a.view', (as) => as.map((a) => a.href));
+    check(links.length === 2 && links.every((h) => /^https:\/\/www\.strava\.com\/activities\/900\d$/.test(h)), 'view links: ' + links);
+    const first = await page.$eval('#rides-list li', (li) => li.textContent);
+    check(/42\.2 km/.test(first) && /1:30:00/.test(first), 'ride row shows distance and time: ' + first);
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // A ride already synced is not uploaded again.
+  {
+    const { page } = await open(browser, '?fake=1&fake_strava=1&synced=1', remember, CONNECTED);
+    await waitStatuses(page, /On Strava|Synced/, 2);
+    await page.waitForTimeout(200);
+    const uploads = await page.evaluate(() => window.__fakeUploads.map((u) => u.name));
+    check(JSON.stringify(uploads) === '["2026-12-11-073000.fit"]', 'only the new ride uploaded: ' + uploads);
+    await page.close();
+  }
+
+  // Strava says duplicate: counted as synced, linked to the existing activity.
+  {
+    const { page } = await open(browser, '?fake=1&fake_strava=duplicate&rides=1', remember, CONNECTED);
+    await waitStatuses(page, /On Strava/, 1);
+    const link = await page.$eval('#rides-list a.view', (a) => a.href);
+    check(link === 'https://www.strava.com/activities/4242', 'duplicate link: ' + link);
+    check((await markFrames(page)).length === 1, 'duplicate marked synced');
+    await page.close();
+  }
+
+  // Strava refuses the file: the ride stays unsynced with a Retry button.
+  {
+    const { page, errors } = await open(browser, '?fake=1&fake_strava=error&rides=1', remember, CONNECTED);
+    await waitStatuses(page, /Time information is missing/, 1);
+    check(await page.$('#rides-list button.retry') !== null, 'retry button shown');
+    check((await markFrames(page)).length === 0, 'failed ride not marked');
+    await page.click('#rides-list button.retry');
+    await page.waitForFunction(() => window.__fakeUploads.length === 2);
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // An expired sign-in is renewed before uploading.
+  {
+    const { page } = await open(browser, '?fake=1&fake_strava=1&rides=1', remember, { ...CONNECTED, access_token: 'OLD', expires_at: 1000 });
+    await waitStatuses(page, /On Strava/, 1);
+    check(await page.evaluate(() => window.__fakeRefreshes) === 1, 'renewed once');
+    check(await page.evaluate(() => window.__fakeUploads[0].token) === 'A2', 'uploaded with the new token');
+    await page.close();
+  }
+
+  // Renewal refused: asks to connect Strava again, uploads and marks nothing.
+  {
+    const { page } = await open(browser, '?fake=1&fake_strava=refreshfail&rides=1', remember, { ...CONNECTED, access_token: 'OLD', expires_at: 1000 });
+    await page.waitForSelector('#strava-connect:not([hidden])', { timeout: 15000 });
+    const msg = await page.$eval('#strava-status', (e) => e.textContent);
+    check(/Connect Strava again/.test(msg), 'reconnect message: ' + msg);
+    check(await page.evaluate(() => window.__fakeUploads.length) === 0, 'nothing uploaded');
+    check((await markFrames(page)).length === 0, 'nothing marked');
+    await page.close();
+  }
+
+  // Closing the page while Strava is still processing marks nothing.
+  {
+    const { page } = await open(browser, '?fake=1&fake_strava=slow&rides=1', remember, CONNECTED);
+    await page.waitForFunction(() => window.__fakeUploads.length === 1);
+    await page.waitForTimeout(300);
+    check((await markFrames(page)).length === 0, 'not marked before Strava answers');
+    const s = await rideStatus(page);
+    check(/Strava is processing/.test(s[0][1]), 'processing status: ' + s[0][1]);
+    await page.close();
+  }
+
+  // Without Strava: rides are listed, nothing is marked, Download FIT gives the ride's bytes.
+  {
+    const { page, errors } = await open(browser, '?fake=1', remember, null);
+    await waitStatuses(page, /Not uploaded/, 2);
+    check((await markFrames(page)).length === 0, 'nothing marked without Strava');
+    check(await page.$eval('#strava-setup-form', (e) => !e.hidden), 'Strava setup offered');
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#rides-list li:first-child button.download')]);
+    check(download.suggestedFilename() === '2026-12-11-073000.fit', 'download name ' + download.suggestedFilename());
+    const got = fs.readFileSync(await download.path());
+    const want = await page.evaluate(() => Array.from(window.__fakeRides['2026-12-11-073000.fit']));
+    check(Buffer.compare(got, Buffer.from(want)) === 0, 'downloaded bytes match the ride');
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // Setting up Strava from the page: relay address, Connect, back from Strava, then sync.
+  {
+    const { page, errors } = await open(browser, '?fake=1&fake_strava=1', remember, null);
+    await page.fill('#relay-url', 'https://relay.fake');
+    await page.click('#strava-save');
+    await page.waitForSelector('#strava-connect:not([hidden])');
+    await page.click('#strava-connect');
+    await page.waitForFunction(() => /Connected to Strava/.test(document.querySelector('#strava-status').textContent), null, { timeout: 15000 });
+    check(!/code=/.test(page.url()), 'code removed from the address: ' + page.url());
+    await waitStatuses(page, /On Strava/, 2);
+    await page.click('#strava-disconnect');
+    check(await page.$eval('#strava-connect', (e) => !e.hidden), 'Connect shown after disconnecting');
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
     await page.close();
   }
 
