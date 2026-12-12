@@ -48,8 +48,9 @@ You need Node.js on your computer and a free Cloudflare account
 ## 3. Connect the phone page
 
 1. On your iPhone, open `https://jackson-smith0.github.io/ComputerHog/` in the Bluefy browser.
-2. Open the **Rides** tab and tap **Set up Strava**.
-3. Paste the Worker address and tap **Connect Strava**.
+2. Open the **Rides** tab. In the Strava card, paste the Worker address into **Relay address** and
+   tap **Set up Strava**. The page asks the relay for your Client ID, so there is nothing else to type.
+3. Tap **Connect Strava**.
 4. Strava asks you to allow ComputerHog to upload activities. Allow it. You come back to the page,
    which now says it is connected.
 

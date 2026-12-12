@@ -80,8 +80,8 @@ Rides reach Strava the way they do from a Garmin: through your phone, with no ho
 **One-time Strava setup.** Strava only lets an app swap its sign-in code for a token from a server that
 holds the app's secret, so a tiny relay runs on your own free Cloudflare account. It holds the secret,
 passes uploads through and stores nothing. [docs/strava-setup.md](docs/strava-setup.md) walks through it:
-create a Strava API app, deploy the relay with one command, then paste the Client ID and relay address
-into the page and tap **Connect Strava**.
+create a Strava API app, deploy the relay with one command, then paste the relay address into the page,
+tap **Set up Strava** and then **Connect Strava**. The page reads the Client ID from the relay.
 
 **On iPhone** use the Bluefy browser (see below). An iPhone web page can't run in the background, so rides
 upload when you open the page, not on their own after a ride. A native iPhone app could do that later.
