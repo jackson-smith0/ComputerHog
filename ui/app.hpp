@@ -41,6 +41,12 @@ class App {
   ThemeMode theme() const { return theme_; }
   AppMode mode() const { return mode_; }
   std::string summary_title() const { return summary_ ? summary_->title() : std::string(); }
+  std::string summary_note() const { return summary_ ? summary_->note() : std::string(); }
+  // The phone page uploaded `n` rides to Strava: "SYNCED n rides" for 3 s, and the summary,
+  // if up, says the ride is on Strava. Nothing happens for 0.
+  void rides_synced(std::size_t n, Millis now);
+  // settings.json or pages.json arrived from the phone; it is used from the next start.
+  void config_received(const std::string& file, Millis now);
   // The question or list on screen, if any.
   const ChoiceScreen* choice_screen() const { return choice_.get(); }
   // A route file just arrived (from the phone): asks "Navigate" or "Later". Shown at once

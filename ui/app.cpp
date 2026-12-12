@@ -294,6 +294,18 @@ void App::handle_route_choice(ButtonEvent e) {
   back_to_ride();
 }
 
+void App::rides_synced(std::size_t n, Millis now) {
+  if (n == 0) return;
+  screen_.show_banner("SYNCED", std::to_string(n) + (n == 1 ? " ride" : " rides"));
+  banner_until_ = now + kBannerMs;
+  if (summary_) summary_->set_note(SummaryScreen::kUploadedNote);
+}
+
+void App::config_received(const std::string& file, Millis now) {
+  screen_.show_banner(file == "pages.json" ? "PAGES SAVED" : "SETTINGS SAVED", "Restart to use");
+  banner_until_ = now + kBannerMs;
+}
+
 void App::tick(Millis now) {
   if (recorder_ != nullptr && mode_ != AppMode::kSummary) recorder_->on_tick(engine_, now);
   if (banner_until_ && now >= *banner_until_) {
