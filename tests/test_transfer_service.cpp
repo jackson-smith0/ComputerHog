@@ -116,6 +116,8 @@ TEST_CASE("transfer service: settings with errors is refused and storage unchang
   REQUIRE_FALSE(notes.empty());
   CHECK(notes.back()[0] == 0x13);
   CHECK(notes.back()[1] == 9);
+  // The reason the check gave goes to the phone.
+  CHECK(std::string(notes.back().begin() + 3, notes.back().end()) == "not ok");
   const auto saved = f.st.read("settings.json");
   CHECK(std::string(saved->begin(), saved->end()) == "{\"old\":1}");
   CHECK_FALSE(f.svc.take_received().has_value());
@@ -166,7 +168,17 @@ TEST_CASE("transfer service: device checks use the real settings and pages parse
   std::string why;
   CHECK(c.settings("{\"version\":1,\"units\":\"metric\"}", why));
   CHECK_FALSE(c.settings("{\"version\":1,\"units\":\"furlongs\"}", why));
-  CHECK_FALSE(why.empty());
+  CHECK(why == "units: expected \"metric\" or \"imperial\", using metric");
+  // Keys the device does not know are ignored, as at start-up, so a file read from the device
+  // with a key from a newer version (or the rider's own) can be sent back.
+  CHECK(c.settings("{\"version\":1,\"units\":\"metric\",\"foo\":1}", why));
+  why.clear();
+  CHECK_FALSE(c.settings("{\"version\":1,\"foo\":1,\"hr_zones_pct\":[90,80,70,60]}", why));
+  CHECK(why.rfind("hr_zones_pct:", 0) == 0);
+  // No text at all would reset every setting.
+  CHECK_FALSE(c.settings("", why));
+  CHECK_FALSE(c.settings(" \n\t ", why));
+  CHECK(why == "the file is empty");
   why.clear();
   CHECK(c.pages("{\"version\":1,\"pages\":[{\"name\":\"A\",\"layout\":\"full\",\"fields\":[\"speed\"]}]}", why));
   CHECK_FALSE(c.pages("{\"version\":1,\"pages\":[{\"name\":\"A\",\"layout\":\"full\",\"fields\":[\"nope\"]}]}", why));
@@ -218,6 +230,10 @@ TEST_CASE("transfer service: golden sync frames from the phone page") {
         got.back() = f.svc.pump();
       }
     }
+    // A capped number of frames per call: pump the rest of the window as the radio code would.
+    for (Outgoing more = f.svc.pump(); !more.out.empty(); more = f.svc.pump()) {
+      got.back().out.insert(got.back().out.end(), more.out.begin(), more.out.end());
+    }
   }
   CHECK(got[1].control.at(0)[0] == 0x14);
   CHECK(got[1].control.at(0)[9] == 1);  // kind: FIT
@@ -261,4 +277,59 @@ TEST_CASE("transfer service: read settings is refused while a route comes in") {
   REQUIRE_FALSE(read.control.empty());
   CHECK(read.control[0][0] == 0x14);
   CHECK(read.control[0][9] == 2);
+}
+
+TEST_CASE("transfer service: a refused settings file says why, cut to fit the MTU") {
+  MemStorage st;
+  RouteLibrary lib{st};
+  RideIndex idx{st};
+  TransferService svc{st, lib, idx, device_config_checks()};
+  const Bytes file = text("{\"version\":1,\"power_zones_pct\":[1,2]}");
+  for (const std::uint16_t mtu : {std::uint16_t{247}, std::uint16_t{23}}) {
+    CAPTURE(mtu);
+    std::vector<Bytes> notes;
+    auto add = [&](const Outgoing& o) { notes.insert(notes.end(), o.control.begin(), o.control.end()); };
+    add(svc.on_control(start(file, 3, "settings.json"), mtu));
+    Bytes data{0, 0};
+    data.insert(data.end(), file.begin(), file.end());
+    add(svc.on_data(data));
+    add(svc.on_control(Bytes{0x02}, mtu));
+    REQUIRE_FALSE(notes.empty());
+    const Bytes& err = notes.back();
+    REQUIRE(err[0] == 0x13);
+    CHECK(err[1] == 9);
+    CHECK(err.size() == 3u + err[2]);
+    CHECK(err.size() <= mtu - 3u);
+    const std::string msg(err.begin() + 3, err.end());
+    CHECK(std::string("power_zones_pct: expected 6 rising numbers").rfind(msg.substr(0, 20), 0) == 0);
+  }
+  CHECK_FALSE(st.exists("settings.json"));
+}
+
+TEST_CASE("transfer service: a transfer the phone stops moving times out") {
+  Fixture f;
+  CHECK(f.svc.tick(1000).control.empty());
+  f.svc.on_control(named(0x05, "2024-01-01-000000.fit"), kMtu);  // GET, never acknowledged
+  CHECK(f.svc.tick(2000).control.empty());
+  CHECK(f.svc.tick(2000 + TransferService::kStallMs - 1).control.empty());
+  const Outgoing o = f.svc.tick(2000 + TransferService::kStallMs);
+  REQUIRE(o.control.size() == 1);
+  CHECK(o.control[0][0] == 0x13);
+  CHECK(o.control[0][1] == 8);
+  CHECK(std::string(o.control[0].begin() + 3, o.control[0].end()) == "timed out");
+  // Free for the next request.
+  const Outgoing list = f.svc.on_control(Bytes{0x04}, kMtu);
+  REQUIRE_FALSE(list.control.empty());
+  CHECK(list.control[0][0] == 0x14);
+
+  // A route that stops coming in times out too; one that keeps moving does not.
+  Fixture g;
+  g.svc.on_control(start(Bytes(10000, 0x20), 0, "r"), kMtu);
+  g.svc.tick(0);
+  for (std::uint32_t t = 10000; t <= 100000; t += 10000) {
+    g.svc.on_data(Bytes{static_cast<std::uint8_t>(t / 10000 - 1), 0, 0x20});
+    CHECK(g.svc.tick(t).control.empty());
+  }
+  CHECK(g.svc.tick(100000 + TransferService::kStallMs).control.size() == 1);
+  CHECK_FALSE(g.st.exists("routes/incoming.part"));
 }

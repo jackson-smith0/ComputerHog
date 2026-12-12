@@ -1,5 +1,6 @@
 // Talks to the desktop simulator instead of a real device: open the page with
-// ?bridge=ws://127.0.0.1:PORT while `hog_sim --bridge PORT` runs. It stands in for
+// ?bridge=ws://127.0.0.1:PORT/?t=TOKEN, the address `hog_sim --bridge PORT` prints (the token
+// is new at each start, and the simulator refuses a connection without it). It stands in for
 // navigator.bluetooth, so device.js runs unchanged. Each WebSocket message starts with a channel
 // byte: 0 = Control write, 1 = Data write (to the simulator), 0x10 = Control notification,
 // 0x11 = Out notification (from it). See platform/sim/phone_bridge.hpp.

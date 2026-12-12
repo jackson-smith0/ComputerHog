@@ -5,6 +5,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "core/nav/route_library.hpp"
@@ -54,8 +55,11 @@ enum Error : std::uint8_t {
   kNoSuchRide = 10,
 };
 
-// An ERROR notification: [0x13, code, len, message].
-std::vector<std::uint8_t> error_note(Error e);
+// An ERROR notification: [0x13, code, len, message]. The message is the code's own unless one
+// is given; it is cut (at a UTF-8 character boundary) to `max_message` bytes, so the whole
+// notification fits the MTU (mtu - 3 bytes of attribute value).
+std::vector<std::uint8_t> error_note(Error e, std::string_view message = {},
+                                     std::size_t max_message = 255);
 
 inline constexpr std::uint32_t kMaxFileBytes = 4u * 1024 * 1024;
 inline constexpr std::uint32_t kAckEveryBytes = 4096;
@@ -102,6 +106,7 @@ class RouteReceiver {
     std::uint16_t next_seq = 0;
     std::uint32_t received = 0;
     std::uint32_t running_crc = 0;
+    std::uint16_t mtu = 23;
   };
 
   std::vector<std::uint8_t> fail(transfer::Error e);

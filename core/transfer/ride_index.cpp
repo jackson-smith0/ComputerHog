@@ -8,6 +8,7 @@
 
 #include "core/record/fit_scan.hpp"
 #include "core/transfer/crc32.hpp"
+#include "core/transfer/route_receiver.hpp"
 
 namespace hog {
 
@@ -15,14 +16,21 @@ namespace {
 
 constexpr std::size_t kChunk = 4096;
 constexpr std::size_t kTail = 4096;
+// index.json has one ride per line; a longer line is not one of ours and is skipped.
+constexpr std::size_t kMaxLine = 1024;
+constexpr const char* kHeader = "{\"version\":1,\"rides\":[\n";
+constexpr const char* kFooter = "]}\n";
 
 struct JsonDeleter {
   void operator()(cJSON* j) const { cJSON_Delete(j); }
 };
 using Json = std::unique_ptr<cJSON, JsonDeleter>;
 
-bool listed(std::string_view name) {
-  return name.size() > 4 && name.substr(name.size() - 4) == ".fit" && name != "current.fit";
+bool starts_with(std::string_view s, std::string_view p) { return s.substr(0, p.size()) == p; }
+
+std::string base_name(std::string_view path) {
+  const auto slash = path.rfind('/');
+  return std::string(slash == std::string_view::npos ? path : path.substr(slash + 1));
 }
 
 // The session message is near the end of the file. Finds its definition in the tail and parses
@@ -46,78 +54,203 @@ void read_session(std::span<const std::uint8_t> tail, RideEntry& e) {
   }
 }
 
-}  // namespace
+// A whole number in [lo, hi], or nothing. Rejects what would be undefined behaviour to cast.
+std::optional<double> whole(const cJSON* o, const char* key, double lo, double hi) {
+  const cJSON* v = cJSON_GetObjectItemCaseSensitive(o, key);
+  if (!cJSON_IsNumber(v)) return std::nullopt;
+  const double d = v->valuedouble;
+  if (!std::isfinite(d) || d != std::floor(d) || d < lo || d > hi) return std::nullopt;
+  return d;
+}
 
-RideEntry describe_ride(Storage& st, std::string_view path) {
-  RideEntry e;
-  const auto slash = path.rfind('/');
-  e.name = std::string(slash == std::string_view::npos ? path : path.substr(slash + 1));
-  const std::size_t size = st.size(path).value_or(0);
-  e.size = static_cast<std::uint32_t>(size);
-  std::uint32_t crc = kCrc32Init;
-  for (std::size_t off = 0; off < size; off += kChunk) {
-    const auto chunk = st.read_at(path, off, kChunk);
-    if (!chunk || chunk->empty()) break;
-    crc = crc32_update(crc, *chunk);
+// One saved ride, or nothing if any value is missing or out of range: the ride is then
+// described again from its file.
+std::optional<RideEntry> parse_entry(const cJSON* it) {
+  const cJSON* name = cJSON_GetObjectItemCaseSensitive(it, "name");
+  if (!cJSON_IsString(name) || !is_ride_file_name(name->valuestring)) return std::nullopt;
+  constexpr double kU32 = 4294967295.0;
+  const auto size = whole(it, "size", 0, kU32);
+  const auto crc = whole(it, "crc", 0, kU32);
+  const auto start = whole(it, "start", 0, 1e12);
+  const auto moving = whole(it, "moving_s", 0, kU32);
+  const cJSON* dist = cJSON_GetObjectItemCaseSensitive(it, "distance_m");
+  const cJSON* synced = cJSON_GetObjectItemCaseSensitive(it, "synced");
+  if (!size || !crc || !start || !moving || !cJSON_IsNumber(dist) ||
+      !std::isfinite(dist->valuedouble) || dist->valuedouble < 0 || dist->valuedouble > 1e9 ||
+      !cJSON_IsBool(synced)) {
+    return std::nullopt;
   }
-  e.crc = crc32_final(crc);
-  const std::size_t from = size > kTail ? size - kTail : 0;
-  if (const auto tail = st.read_at(path, from, kTail)) read_session(*tail, e);
+  RideEntry e;
+  e.name = name->valuestring;
+  e.size = static_cast<std::uint32_t>(*size);
+  e.crc = static_cast<std::uint32_t>(*crc);
+  e.start_utc = static_cast<std::int64_t>(*start);
+  e.distance_m = dist->valuedouble;
+  e.moving_s = static_cast<std::uint32_t>(*moving);
+  e.synced = cJSON_IsTrue(synced);
   return e;
 }
 
-void RideIndex::load() {
-  rides_.clear();
-  const auto bytes = st_.read(kPath);
-  if (!bytes) return;
-  Json root(cJSON_ParseWithLength(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
-  const cJSON* list = root ? cJSON_GetObjectItemCaseSensitive(root.get(), "rides") : nullptr;
-  if (!cJSON_IsArray(list)) return;
-  const cJSON* it = nullptr;
-  cJSON_ArrayForEach(it, list) {
-    const cJSON* name = cJSON_GetObjectItemCaseSensitive(it, "name");
-    if (!cJSON_IsString(name) || !listed(name->valuestring)) continue;
-    auto num = [it](const char* k) {
-      const cJSON* v = cJSON_GetObjectItemCaseSensitive(it, k);
-      return cJSON_IsNumber(v) ? v->valuedouble : 0.0;
-    };
-    RideEntry e;
-    e.name = name->valuestring;
-    e.size = static_cast<std::uint32_t>(num("size"));
-    e.crc = static_cast<std::uint32_t>(num("crc"));
-    e.start_utc = static_cast<std::int64_t>(num("start"));
-    e.distance_m = num("distance_m");
-    e.moving_s = static_cast<std::uint32_t>(num("moving_s"));
-    e.synced = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "synced"));
-    rides_.push_back(std::move(e));
-  }
-}
-
-std::string RideIndex::to_json() const {
-  Json root(cJSON_CreateObject());
-  cJSON_AddNumberToObject(root.get(), "version", 1);
-  cJSON* list = cJSON_AddArrayToObject(root.get(), "rides");
-  for (const auto& r : rides_) {
-    cJSON* o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "name", r.name.c_str());
-    cJSON_AddNumberToObject(o, "size", r.size);
-    cJSON_AddNumberToObject(o, "crc", r.crc);
-    cJSON_AddNumberToObject(o, "start", static_cast<double>(r.start_utc));
-    cJSON_AddNumberToObject(o, "distance_m", std::round(r.distance_m * 100) / 100);
-    cJSON_AddNumberToObject(o, "moving_s", r.moving_s);
-    cJSON_AddBoolToObject(o, "synced", r.synced);
-    cJSON_AddItemToArray(list, o);
-  }
-  char* text = cJSON_PrintUnformatted(root.get());
+std::string entry_json(const RideEntry& r) {
+  Json o(cJSON_CreateObject());
+  cJSON_AddStringToObject(o.get(), "name", r.name.c_str());
+  cJSON_AddNumberToObject(o.get(), "size", r.size);
+  cJSON_AddNumberToObject(o.get(), "crc", r.crc);
+  cJSON_AddNumberToObject(o.get(), "start", static_cast<double>(r.start_utc));
+  cJSON_AddNumberToObject(o.get(), "distance_m", std::round(r.distance_m * 100) / 100);
+  cJSON_AddNumberToObject(o.get(), "moving_s", r.moving_s);
+  cJSON_AddBoolToObject(o.get(), "synced", r.synced);
+  char* text = cJSON_PrintUnformatted(o.get());
   std::string out = text ? text : "";
   cJSON_free(text);
   return out;
 }
 
+}  // namespace
+
+bool is_ride_file_name(std::string_view n) {
+  if (n.size() <= 4 || n.size() > transfer::kMaxNameBytes || n.substr(n.size() - 4) != ".fit" ||
+      n[0] == '.' || n == "current.fit" || starts_with(n, "unrecovered-")) {
+    return false;
+  }
+  return std::all_of(n.begin(), n.end(), [](char c) {
+    return c >= 0x20 && c <= 0x7E && c != '/' && c != '\\' && c != '"';
+  });
+}
+
+RideEntry describe_ride_bytes(std::string_view path, std::span<const std::uint8_t> file) {
+  RideEntry e;
+  e.name = base_name(path);
+  e.size = static_cast<std::uint32_t>(file.size());
+  e.crc = crc32(file);
+  read_session(file.subspan(file.size() > kTail ? file.size() - kTail : 0), e);
+  return e;
+}
+
+std::optional<RideEntry> describe_ride(Storage& st, std::string_view path) {
+  const auto size = st.size(path);
+  if (!size || *size > 0xFFFFFFFFu) return std::nullopt;
+  RideEntry e;
+  e.name = base_name(path);
+  e.size = static_cast<std::uint32_t>(*size);
+  std::uint32_t crc = kCrc32Init;
+  for (std::size_t off = 0; off < *size; off += kChunk) {
+    const std::size_t want = std::min(kChunk, *size - off);
+    const auto chunk = st.read_at(path, off, want);
+    if (!chunk || chunk->size() != want) return std::nullopt;
+    crc = crc32_update(crc, *chunk);
+  }
+  e.crc = crc32_final(crc);
+  const std::size_t from = *size > kTail ? *size - kTail : 0;
+  const auto tail = st.read_at(path, from, kTail);
+  if (!tail || tail->size() != *size - from) return std::nullopt;
+  read_session(*tail, e);
+  return e;
+}
+
+// Reads index.json a chunk at a time and parses one line (one ride) at a time, so neither the
+// whole file nor a JSON tree of every ride is held at once.
+void RideIndex::load() {
+  rides_.clear();
+  std::string line;
+  bool skipping = false;  // inside a line too long to be ours
+  auto take = [&] {
+    if (!skipping) {
+      std::string_view l = line;
+      while (!l.empty() && (l.back() == ',' || l.back() == ' ' || l.back() == '\r')) l.remove_suffix(1);
+      if (starts_with(l, "{\"name\"")) {
+        Json item(cJSON_ParseWithLength(l.data(), l.size()));
+        if (item) {
+          if (auto e = parse_entry(item.get())) rides_.push_back(std::move(*e));
+        }
+      }
+    }
+    line.clear();
+    skipping = false;
+  };
+  for (std::size_t off = 0;; off += kChunk) {
+    const auto chunk = st_.read_at(kPath, off, kChunk);
+    if (!chunk || chunk->empty()) break;
+    for (const std::uint8_t b : *chunk) {
+      if (b == '\n') {
+        take();
+      } else if (!skipping) {
+        line.push_back(static_cast<char>(b));
+        if (line.size() > kMaxLine) {
+          line.clear();
+          skipping = true;
+        }
+      }
+    }
+    if (chunk->size() < kChunk) break;
+  }
+  take();
+  // One entry per name: a hand-edited file could repeat one.
+  std::stable_sort(rides_.begin(), rides_.end(),
+                   [](const RideEntry& a, const RideEntry& b) { return a.name < b.name; });
+  rides_.erase(std::unique(rides_.begin(), rides_.end(),
+                           [](const RideEntry& a, const RideEntry& b) { return a.name == b.name; }),
+               rides_.end());
+  sort();
+}
+
+std::string RideIndex::to_json() const {
+  // Every unsynced ride first (newest first, up to the limit), then the newest synced ones.
+  std::vector<bool> pick(rides_.size(), false);
+  std::size_t n = 0;
+  for (std::size_t i = 0; i < rides_.size() && n < kListMax; ++i) {
+    if (!rides_[i].synced) {
+      pick[i] = true;
+      ++n;
+    }
+  }
+  for (std::size_t i = 0; i < rides_.size() && n < kListMax; ++i) {
+    if (rides_[i].synced) {
+      pick[i] = true;
+      ++n;
+    }
+  }
+  std::string out = "{\"version\":1,\"more\":" + std::to_string(rides_.size() - n) +
+                    ",\"pending\":" + std::to_string(pending_) + ",\"rides\":[";
+  bool first = true;
+  for (std::size_t i = 0; i < rides_.size(); ++i) {
+    if (!pick[i]) continue;
+    if (!first) out += ',';
+    first = false;
+    out += entry_json(rides_[i]);
+  }
+  out += "]}";
+  return out;
+}
+
+// Writes index.json.new a few kilobytes at a time, then renames it over index.json: a power cut
+// leaves the old index or the new one.
 bool RideIndex::save() {
-  const std::string text = to_json();
-  return st_.write_atomic(
-      kPath, std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
+  st_.remove(kNewPath);
+  std::string buf = kHeader;
+  bool ok = true;
+  auto flush = [&] {
+    if (ok && !buf.empty()) {
+      ok = st_.append(kNewPath, std::span(reinterpret_cast<const std::uint8_t*>(buf.data()), buf.size()));
+    }
+    buf.clear();
+  };
+  for (std::size_t i = 0; i < rides_.size(); ++i) {
+    buf += entry_json(rides_[i]);
+    buf += i + 1 < rides_.size() ? ",\n" : "\n";
+    if (buf.size() >= kChunk) flush();
+  }
+  buf += kFooter;
+  flush();
+  ok = ok && st_.sync(kNewPath) && st_.rename(kNewPath, kPath);
+  if (!ok) st_.remove(kNewPath);
+  return ok;
+}
+
+void RideIndex::sort() {
+  std::stable_sort(rides_.begin(), rides_.end(), [](const RideEntry& a, const RideEntry& b) {
+    return a.start_utc != b.start_utc ? a.start_utc > b.start_utc : a.name > b.name;
+  });
 }
 
 const std::vector<RideEntry>& RideIndex::refresh() {
@@ -125,7 +258,7 @@ const std::vector<RideEntry>& RideIndex::refresh() {
     load();
     loaded_ = true;
   }
-  const std::vector<std::string> files = st_.list("rides");
+  const std::vector<std::string> files = st_.list("rides");  // sorted
   bool changed = false;
   const auto gone = std::remove_if(rides_.begin(), rides_.end(), [&](const RideEntry& r) {
     return !std::binary_search(files.begin(), files.end(), r.name);
@@ -134,19 +267,75 @@ const std::vector<RideEntry>& RideIndex::refresh() {
     rides_.erase(gone, rides_.end());
     changed = true;
   }
+  // Rides by name, to walk alongside the sorted file list.
+  std::vector<std::size_t> by_name(rides_.size());
+  for (std::size_t i = 0; i < by_name.size(); ++i) by_name[i] = i;
+  std::sort(by_name.begin(), by_name.end(),
+            [&](std::size_t a, std::size_t b) { return rides_[a].name < rides_[b].name; });
+  std::vector<bool> drop(rides_.size(), false);
+  std::vector<RideEntry> added;
+  std::size_t read = 0;
+  pending_ = 0;
+  std::size_t k = 0;
   for (const auto& f : files) {
-    if (!listed(f)) continue;
-    const bool known = std::any_of(rides_.begin(), rides_.end(),
-                                   [&](const RideEntry& r) { return r.name == f; });
-    if (known) continue;
-    rides_.push_back(describe_ride(st_, "rides/" + f));
-    changed = true;
+    if (!is_ride_file_name(f)) continue;
+    while (k < by_name.size() && rides_[by_name[k]].name < f) ++k;
+    const bool known = k < by_name.size() && rides_[by_name[k]].name == f;
+    const std::string path = "rides/" + f;
+    if (known) {
+      // A ride already on Strava is never read again. Any other is described again if its size
+      // changed, so a stale entry cannot stop it from syncing.
+      const RideEntry& r = rides_[by_name[k]];
+      if (r.synced) continue;
+      const auto size = st_.size(path);
+      if (size && *size == r.size) continue;
+    }
+    if (read >= kDescribeBudget) {
+      ++pending_;
+      continue;
+    }
+    read += st_.size(path).value_or(0);
+    auto e = describe_ride(st_, path);
+    if (known) {
+      if (e) {
+        rides_[by_name[k]] = std::move(*e);
+      } else {
+        drop[by_name[k]] = true;  // its file no longer matches it
+      }
+      changed = true;
+    } else if (e) {
+      added.push_back(std::move(*e));
+      changed = true;
+    }
   }
-  std::stable_sort(rides_.begin(), rides_.end(), [](const RideEntry& a, const RideEntry& b) {
-    return a.start_utc != b.start_utc ? a.start_utc > b.start_utc : a.name > b.name;
-  });
+  if (std::find(drop.begin(), drop.end(), true) != drop.end()) {
+    std::vector<RideEntry> kept;
+    for (std::size_t i = 0; i < rides_.size(); ++i) {
+      if (!drop[i]) kept.push_back(std::move(rides_[i]));
+    }
+    rides_ = std::move(kept);
+  }
+  for (auto& e : added) rides_.push_back(std::move(e));
+  sort();
   if (changed) save();
   return rides_;
+}
+
+void RideIndex::add(RideEntry e) {
+  if (!loaded_) {
+    load();
+    loaded_ = true;
+  }
+  if (!is_ride_file_name(e.name)) return;
+  const auto it = std::find_if(rides_.begin(), rides_.end(),
+                               [&](const RideEntry& r) { return r.name == e.name; });
+  if (it != rides_.end()) {
+    *it = std::move(e);
+  } else {
+    rides_.push_back(std::move(e));
+  }
+  sort();
+  save();
 }
 
 bool RideIndex::mark_synced(std::string_view name) {

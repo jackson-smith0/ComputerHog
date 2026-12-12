@@ -105,12 +105,12 @@ TEST_CASE("ride index: refresh does not rescan indexed rides") {
     RideIndex idx(st);
     idx.refresh();
   }
-  CHECK(st.read_ats > 0);
-  st.read_ats = 0;
+  CHECK(st.fit_read_ats > 0);
+  st.fit_read_ats = 0;
   RideIndex idx(st);
   idx.refresh();
   idx.refresh();
-  CHECK(st.read_ats == 0);
+  CHECK(st.fit_read_ats == 0);
 }
 
 TEST_CASE("ride index: describing a 3 MB ride stays small") {
@@ -122,9 +122,230 @@ TEST_CASE("ride index: describing a 3 MB ride stays small") {
   put(st, "rides/big.fit", big);
   alloc::reset_peak();
   const std::size_t before = alloc::live();
-  const RideEntry e = describe_ride(st, "rides/big.fit");
+  const auto e = describe_ride(st, "rides/big.fit");
+  REQUIRE(e.has_value());
   CHECK(alloc::peak() - before < 16 * 1024);
-  CHECK(e.size == big.size());
-  CHECK(e.crc == crc32(big));
-  CHECK(e.distance_m == doctest::Approx(fit_scan(recorded_ride()).session_distance_m));
+  CHECK(e->size == big.size());
+  CHECK(e->crc == crc32(big));
+  CHECK(e->distance_m == doctest::Approx(fit_scan(recorded_ride()).session_distance_m));
+}
+
+namespace {
+
+// Storage whose read_at on ride files can be made to fail, once or always, and whose size()
+// can be made to fail.
+class FlakyStorage : public MemStorage {
+ public:
+  std::optional<std::vector<std::uint8_t>> read_at(std::string_view p, std::size_t o,
+                                                   std::size_t n) override {
+    if (p.ends_with(".fit") && fail_read_at > 0 && --fail_read_at == 0) return std::nullopt;
+    return MemStorage::read_at(p, o, n);
+  }
+  std::optional<std::size_t> size(std::string_view p) override {
+    if (fail_size) return std::nullopt;
+    return MemStorage::size(p);
+  }
+  int fail_read_at = 0;  // the Nth read_at of a ride file fails
+  bool fail_size = false;
+};
+
+std::string index_with(const std::string& entry) {
+  return "{\"version\":1,\"rides\":[\n" + entry + "\n]}\n";
+}
+
+}  // namespace
+
+TEST_CASE("ride index: a failed read is not remembered, and the next refresh gets it right") {
+  FlakyStorage st;
+  put(st, "rides/a.fit", recorded_ride());
+  {
+    RideIndex idx(st);
+    st.fail_read_at = 2;  // the second chunk
+    CHECK(idx.refresh().empty());
+    CHECK(idx.pending() == 0);
+  }
+  RideIndex idx(st);  // reloads what was saved
+  const auto& rides = idx.refresh();
+  REQUIRE(rides.size() == 1);
+  CHECK(rides[0].crc == crc32(recorded_ride()));
+  CHECK(rides[0].size == recorded_ride().size());
+  RideIndex again(st);
+  REQUIRE(again.refresh().size() == 1);
+  CHECK(again.rides()[0].crc == crc32(recorded_ride()));
+}
+
+TEST_CASE("ride index: a ride whose size cannot be read is not listed") {
+  FlakyStorage st;
+  put(st, "rides/a.fit", recorded_ride());
+  st.fail_size = true;
+  CHECK_FALSE(describe_ride(st, "rides/a.fit").has_value());
+  RideIndex idx(st);
+  CHECK(idx.refresh().empty());
+  st.fail_size = false;
+  REQUIRE(idx.refresh().size() == 1);
+  CHECK(idx.rides()[0].size == recorded_ride().size());
+}
+
+TEST_CASE("ride index: an unsynced ride whose size changed is described again") {
+  MemStorage st;
+  put(st, "rides/a.fit", recorded_ride());
+  put(st, "rides/b.fit", recorded_ride());
+  {
+    RideIndex idx(st);
+    idx.refresh();
+    idx.mark_synced("b.fit");
+  }
+  std::vector<std::uint8_t> other(recorded_ride().begin(), recorded_ride().end() - 100);
+  put(st, "rides/a.fit", other);
+  put(st, "rides/b.fit", other);
+  RideIndex idx(st);
+  idx.refresh();
+  for (const auto& r : idx.rides()) {
+    // a is read again; b is on Strava already and is left as it was.
+    CHECK(r.size == (r.name == "a.fit" ? other.size() : recorded_ride().size()));
+    CHECK(r.crc == (r.name == "a.fit" ? crc32(other) : crc32(recorded_ride())));
+  }
+}
+
+TEST_CASE("ride index: out of range values in index.json are not trusted") {
+  const std::string good =
+      R"({"name":"a.fit","size":10,"crc":5,"start":1700000000,"distance_m":1.5,"moving_s":60,"synced":true})";
+  for (const std::string bad : {
+           R"({"name":"a.fit","size":-5,"crc":5,"start":1700000000,"distance_m":1.5,"moving_s":60,"synced":true})",
+           R"({"name":"a.fit","size":10,"crc":1e20,"start":1700000000,"distance_m":1.5,"moving_s":60,"synced":true})",
+           R"({"name":"a.fit","size":10.5,"crc":5,"start":1700000000,"distance_m":1.5,"moving_s":60,"synced":true})",
+           R"({"name":"a.fit","size":10,"crc":5,"start":"soon","distance_m":1.5,"moving_s":60,"synced":true})",
+           R"({"name":"a.fit","size":10,"crc":5,"start":1700000000,"distance_m":-1,"moving_s":60,"synced":true})",
+           R"({"name":"a.fit","size":10,"crc":5,"start":1700000000,"distance_m":1.5,"moving_s":-60,"synced":true})",
+           R"({"name":"a.fit","size":10,"crc":5,"start":1700000000,"distance_m":1.5,"moving_s":60})",
+       }) {
+    CAPTURE(bad);
+    MemStorage st;
+    put(st, "rides/a.fit", std::vector<std::uint8_t>(10, 0));
+    put(st, RideIndex::kPath, [&] { const auto t = index_with(bad); return std::vector<std::uint8_t>(t.begin(), t.end()); }());
+    RideIndex idx(st);
+    REQUIRE(idx.refresh().size() == 1);
+    // Described again from the file: not synced, and the real CRC.
+    CHECK_FALSE(idx.rides()[0].synced);
+    CHECK(idx.rides()[0].crc == crc32(std::vector<std::uint8_t>(10, 0)));
+  }
+  MemStorage st;
+  put(st, "rides/a.fit", std::vector<std::uint8_t>(10, 0));
+  put(st, RideIndex::kPath, [&] { const auto t = index_with(good); return std::vector<std::uint8_t>(t.begin(), t.end()); }());
+  RideIndex idx(st);
+  REQUIRE(idx.refresh().size() == 1);
+  CHECK(idx.rides()[0].synced);
+  CHECK(idx.rides()[0].crc == 5);
+}
+
+TEST_CASE("ride index: only plain ride names are listed") {
+  CHECK(is_ride_file_name("2026-12-11-073000.fit"));
+  CHECK(is_ride_file_name("2026-12-11-073000-2.fit"));
+  CHECK_FALSE(is_ride_file_name("current.fit"));
+  CHECK_FALSE(is_ride_file_name("unrecovered-1.fit"));
+  CHECK_FALSE(is_ride_file_name(".hidden.fit"));
+  CHECK_FALSE(is_ride_file_name("a\\b.fit"));
+  CHECK_FALSE(is_ride_file_name("a\"b.fit"));
+  CHECK_FALSE(is_ride_file_name("a/b.fit"));
+  CHECK_FALSE(is_ride_file_name(std::string(61, 'x') + ".fit"));
+  CHECK(is_ride_file_name(std::string(60, 'x') + ".fit"));
+  CHECK_FALSE(is_ride_file_name("caf\xc3\xa9.fit"));
+  CHECK_FALSE(is_ride_file_name("index.json"));
+
+  MemStorage st;
+  put(st, "rides/2024-01-01-000000.fit", recorded_ride());
+  put(st, "rides/unrecovered-1.fit", recorded_ride());
+  put(st, "rides/.x.fit", recorded_ride());
+  RideIndex idx(st);
+  REQUIRE(idx.refresh().size() == 1);
+  CHECK(idx.rides()[0].name == "2024-01-01-000000.fit");
+}
+
+TEST_CASE("ride index: a big backlog is described a budget at a time") {
+  CountingStorage st;
+  // 1.5 MiB rides: the budget allows the first one, the rest wait for later refreshes.
+  std::vector<std::uint8_t> big(recorded_ride().begin(), recorded_ride().begin() + 14);
+  big.resize(14 + 1536 * 1024, 0);
+  big.insert(big.end(), recorded_ride().begin() + 14, recorded_ride().end());
+  for (int i = 0; i < 3; ++i) put(st, "rides/r" + std::to_string(i) + ".fit", big);
+  RideIndex idx(st);
+  CHECK(idx.refresh().size() == 1);
+  CHECK(idx.pending() == 2);
+  CHECK(idx.to_json().find("\"pending\":2") != std::string::npos);
+  CHECK(idx.refresh().size() == 2);
+  CHECK(idx.pending() == 1);
+  CHECK(idx.refresh().size() == 3);
+  CHECK(idx.pending() == 0);
+  st.fit_read_ats = 0;
+  idx.refresh();
+  CHECK(st.fit_read_ats == 0);
+}
+
+TEST_CASE("ride index: a ride added from memory is not read back") {
+  CountingStorage st;
+  put(st, "rides/a.fit", recorded_ride());
+  const RideEntry e = describe_ride_bytes("rides/a.fit", recorded_ride());
+  const auto from_file = describe_ride(st, "rides/a.fit");
+  REQUIRE(from_file.has_value());
+  CHECK(e.name == "a.fit");
+  CHECK(e.size == from_file->size);
+  CHECK(e.crc == from_file->crc);
+  CHECK(e.start_utc == from_file->start_utc);
+  CHECK(e.distance_m == from_file->distance_m);
+  CHECK(e.moving_s == from_file->moving_s);
+  {
+    RideIndex idx(st);
+    idx.add(e);
+  }
+  st.fit_read_ats = 0;
+  RideIndex idx(st);
+  REQUIRE(idx.refresh().size() == 1);
+  CHECK(st.fit_read_ats == 0);
+  CHECK(idx.rides()[0].crc == crc32(recorded_ride()));
+}
+
+TEST_CASE("ride index: LIST is bounded and puts rides not on Strava first") {
+  MemStorage st;
+  RideIndex idx(st);
+  for (int i = 0; i < 150; ++i) {
+    RideEntry e;
+    e.name = "ride-" + std::to_string(1000 + i) + ".fit";
+    e.start_utc = 1700000000 + i;
+    e.synced = i >= 30;  // the 30 oldest are waiting
+    idx.add(e);
+  }
+  const std::string json = idx.to_json();
+  CHECK(json.size() < 16 * 1024);
+  CHECK(json.find("\"more\":50") != std::string::npos);
+  for (int i = 0; i < 30; ++i) CHECK(json.find("ride-" + std::to_string(1000 + i) + ".fit") != std::string::npos);
+  CHECK(json.find("ride-1149.fit") != std::string::npos);   // newest synced
+  CHECK(json.find("ride-1079.fit") == std::string::npos);   // older synced, left out
+  CHECK(json.find("ride-1080.fit") != std::string::npos);
+}
+
+TEST_CASE("ride index: 2000 rides load, refresh and list without a big memory peak") {
+  MemStorage st;
+  std::string text = "{\"version\":1,\"rides\":[\n";
+  for (int i = 0; i < 2000; ++i) {
+    const std::string name = "2024-01-01-" + std::to_string(100000 + i) + ".fit";
+    put(st, "rides/" + name, std::vector<std::uint8_t>(10, 0));
+    text += R"({"name":")" + name +
+            R"(","size":10,"crc":1,"start":1700000000,"distance_m":42195.5,"moving_s":5400,"synced":true})";
+    text += i + 1 < 2000 ? ",\n" : "\n";
+  }
+  text += "]}\n";
+  put(st, RideIndex::kPath, {text.begin(), text.end()});
+  alloc::reset_peak();
+  const std::size_t before = alloc::live();
+  std::size_t list_size = 0;
+  {
+    RideIndex idx(st);
+    CHECK(idx.refresh().size() == 2000);
+    list_size = idx.to_json().size();
+    CHECK(idx.mark_synced("2024-01-01-100000.fit"));
+  }
+  const std::size_t peak = alloc::peak() - before;
+  MESSAGE("2000 rides: peak " << peak / 1024 << " KB, LIST " << list_size / 1024 << " KB");
+  CHECK(list_size < 16 * 1024);
+  CHECK(peak < 450 * 1024);  // mostly the list of rides and the folder listing
 }

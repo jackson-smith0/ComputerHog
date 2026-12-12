@@ -661,6 +661,37 @@ TEST_CASE("ui: summary tells you how to upload and says when it has") {
   lv_refr_now(nullptr);
 }
 
+TEST_CASE("ui: summary of a ride that was not saved does not offer the upload") {
+  make_display();
+  // Storage where saving the finished ride fails (the journal itself still works).
+  class NoSave : public hog::MemStorage {
+   public:
+    bool write_atomic(std::string_view path, std::span<const std::uint8_t> data) override {
+      if (path.find("current") == std::string_view::npos) return false;
+      return MemStorage::write_atomic(path, data);
+    }
+  } st;
+  hog::Recorder rec{st, test_clock};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), &rec};
+  hog::Millis t = ride_for(app, engine, 30);
+  app.handle({hog::Key::kStart, hog::Press::kLong}, t);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);
+  REQUIRE(app.mode() == hog::AppMode::kSummary);
+  CHECK(app.summary_title() == "Ride not saved");
+  CHECK(app.summary_note() == "Saving failed. The device tries again before your next ride");
+
+  // Without a recorder the ride is only shown, and the note is empty.
+  hog::RideEngine e2{hog::UserProfile{}};
+  hog::App plain{e2, hog::ThemeMode::kDark, 0, hog::default_pages()};
+  t = ride_for(plain, e2, 30);
+  plain.handle({hog::Key::kStart, hog::Press::kLong}, t);
+  plain.handle({hog::Key::kStart, hog::Press::kShort}, t);
+  REQUIRE(plain.mode() == hog::AppMode::kSummary);
+  CHECK(plain.summary_note().empty());
+  lv_refr_now(nullptr);
+}
+
 TEST_CASE("ui: synced banner shows the count and goes away") {
   make_display();
   hog::RideEngine engine{hog::UserProfile{}};
