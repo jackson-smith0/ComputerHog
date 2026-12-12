@@ -636,6 +636,58 @@ TEST_CASE("ui: a route received during a ride goes away by itself as Later") {
   CHECK(home.mode() == hog::AppMode::kRouteReceived);
 }
 
+TEST_CASE("ui: summary tells you how to upload and says when it has") {
+  make_display();
+  hog::MemStorage st;
+  hog::Recorder rec{st, test_clock};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), &rec};
+  hog::Millis t = ride_for(app, engine, 30);
+  app.handle({hog::Key::kStart, hog::Press::kLong}, t);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);
+  REQUIRE(app.mode() == hog::AppMode::kSummary);
+  CHECK(app.summary_note() == "Open the ComputerHog page on your phone to upload to Strava");
+  // An older ride reaching Strava says nothing about this one.
+  app.rides_synced({"2020-01-01-000000.fit"}, t);
+  CHECK(app.ride_screen().banner_text() == "SYNCED 1 ride");
+  CHECK(app.summary_note() == "Open the ComputerHog page on your phone to upload to Strava");
+  std::string saved;
+  for (const std::string& f : st.list("rides")) {
+    if (f.size() > 4 && f.substr(f.size() - 4) == ".fit") saved = f;
+  }
+  REQUIRE_FALSE(saved.empty());
+  app.rides_synced({"2020-01-01-000000.fit", saved}, t);
+  CHECK(app.summary_note() == "Uploaded to Strava");
+  lv_refr_now(nullptr);
+}
+
+TEST_CASE("ui: synced banner shows the count and goes away") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.rides_synced({"a.fit"}, 1000);
+  CHECK(app.ride_screen().banner_visible());
+  CHECK(app.ride_screen().banner_text() == "SYNCED 1 ride");
+  app.tick(3999);
+  CHECK(app.ride_screen().banner_visible());
+  app.tick(4001);
+  CHECK_FALSE(app.ride_screen().banner_visible());
+  app.rides_synced({"a.fit", "b.fit", "c.fit"}, 5000);
+  CHECK(app.ride_screen().banner_text() == "SYNCED 3 rides");
+  app.rides_synced({}, 5000);  // nothing new: no banner change
+  CHECK(app.ride_screen().banner_text() == "SYNCED 3 rides");
+}
+
+TEST_CASE("ui: settings or pages from the phone say they apply after a restart") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.config_received("settings.json", 0);
+  CHECK(app.ride_screen().banner_text() == "SETTINGS SAVED Restart to use");
+  app.config_received("pages.json", 0);
+  CHECK(app.ride_screen().banner_text() == "PAGES SAVED Restart to use");
+}
+
 TEST_CASE("ui: a route received mid-ride does not take over Start and Lap") {
   make_display();
   hog::MemStorage st;

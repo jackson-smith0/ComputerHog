@@ -1,5 +1,5 @@
-// ComputerHog route transfer protocol: frames the phone writes and notifications it reads.
-// See docs/route-transfer-protocol.md. Works in the browser (window.HogProtocol) and in Node.
+// ComputerHog phone transfer protocol: frames the phone writes and notifications it reads.
+// See docs/phone-transfer-protocol.md. Works in the browser (window.HogProtocol) and in Node.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.HogProtocol = factory();
@@ -9,9 +9,13 @@
   const SERVICE = '6b1e0001-7a3c-4c1e-9d2a-0c0ffee0a1b2';
   const CONTROL = '6b1e0002-7a3c-4c1e-9d2a-0c0ffee0a1b2';
   const DATA = '6b1e0003-7a3c-4c1e-9d2a-0c0ffee0a1b2';
+  const OUT = '6b1e0004-7a3c-4c1e-9d2a-0c0ffee0a1b2';
+  const ACK_EVERY = 4096;
+  const MAX_CONFIG_BYTES = 64 * 1024;
   const MAX_FILE_BYTES = 4 * 1024 * 1024;
   const MAX_NAME_BYTES = 64;
-  const FORMATS = { gpx: 0, tcx: 1, fit: 2 };
+  const FORMATS = { gpx: 0, tcx: 1, fit: 2, settings: 3, pages: 4 };
+  const OUT_KINDS = { 0: 'index', 1: 'fit', 2: 'settings' };
   const ERRORS = {
     1: 'The route is too large (4 MB at most).',
     2: 'Parts of the route arrived out of order. Try again.',
@@ -19,8 +23,10 @@
     4: 'The route was damaged on the way. Try again.',
     5: 'This file is not a route the device can read.',
     6: 'The device storage is full or could not be written.',
-    7: 'The device is busy receiving another route.',
+    7: 'The device is busy with another transfer. Try again in a moment.',
     8: 'Sending was cancelled.',
+    9: 'The device found errors in that file and kept its current one.',
+    10: 'That ride is no longer on the device.',
   };
 
   let table = null;
@@ -83,6 +89,32 @@
 
   const endFrame = () => Uint8Array.of(0x02);
   const abortFrame = () => Uint8Array.of(0x03);
+  const listFrame = () => Uint8Array.of(0x04);
+  const readSettingsFrame = () => Uint8Array.of(0x08);
+
+  function namedFrame(op, name) {
+    const n = new TextEncoder().encode(String(name));
+    const b = new Uint8Array(2 + n.length);
+    b[0] = op;
+    b[1] = n.length;
+    b.set(n, 2);
+    return b;
+  }
+  const getFrame = (name) => namedFrame(0x05, name);
+  const markFrame = (name) => namedFrame(0x06, name);
+
+  function ackInFrame(received) {
+    const b = new Uint8Array(5);
+    b[0] = 0x07;
+    new DataView(b.buffer).setUint32(1, received >>> 0, true);
+    return b;
+  }
+
+  // A frame from the Out characteristic: u16 sequence number, then payload.
+  function parseOutFrame(bytes) {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes.buffer || bytes, bytes.byteOffset || 0, bytes.byteLength);
+    return { seq: b[0] | (b[1] << 8), payload: b.subarray(2) };
+  }
 
   function parseNotification(bytes) {
     const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes.buffer || bytes);
@@ -93,6 +125,8 @@
       case 0x11: return { type: 'ack', received: v.getUint32(1, true) };
       case 0x12: return { type: 'done', name: text(2, b[1]) };
       case 0x13: return { type: 'error', code: b[1], message: text(3, b[2]), explain: ERRORS[b[1]] || 'The device reported an error.' };
+      case 0x14: return { type: 'outStart', size: v.getUint32(1, true), crc: v.getUint32(5, true), kind: OUT_KINDS[b[9]] || 'unknown' };
+      case 0x15: return { type: 'outEnd' };
       default: return { type: 'unknown' };
     }
   }
@@ -107,7 +141,8 @@
   }
 
   return {
-    SERVICE, CONTROL, DATA, MAX_FILE_BYTES, MAX_NAME_BYTES, FORMATS, ERRORS,
-    crc32, nameBytes, startFrame, dataFrames, endFrame, abortFrame, parseNotification, sniffFormat,
+    SERVICE, CONTROL, DATA, OUT, ACK_EVERY, MAX_FILE_BYTES, MAX_CONFIG_BYTES, MAX_NAME_BYTES, FORMATS, ERRORS,
+    crc32, nameBytes, startFrame, dataFrames, endFrame, abortFrame, listFrame, readSettingsFrame, getFrame, markFrame,
+    ackInFrame, parseOutFrame, parseNotification, sniffFormat,
   };
 });

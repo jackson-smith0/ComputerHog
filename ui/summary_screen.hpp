@@ -13,8 +13,13 @@
 namespace hog {
 
 // After a ride: totals in a grid, then a lap table. Power and Lap scroll, Start closes it.
+// A line above the hint says how the ride reaches Strava, and when it has.
 class SummaryScreen {
  public:
+  static constexpr const char* kUploadNote =
+      "Open the ComputerHog page on your phone to upload to Strava";
+  static constexpr const char* kUploadedNote = "Uploaded to Strava";
+
   // Laps listed at most; the rest are counted in one line.
   static constexpr std::size_t kMaxLapRows = 40;
   SummaryScreen(const std::string& title, const std::string& subtitle, const RideSnapshot& totals,
@@ -27,11 +32,14 @@ class SummaryScreen {
   const std::string& title() const { return title_; }
   // Scrolls by about half a screen: +1 down, -1 up.
   void scroll(int direction);
+  void set_note(const std::string& note);
+  std::string note() const;
 
  private:
   std::string title_;
   lv_obj_t* root_;
   lv_obj_t* content_;
+  lv_obj_t* note_ = nullptr;
 };
 
 // "Tue 14 Nov 2023, 22:13" in local time.

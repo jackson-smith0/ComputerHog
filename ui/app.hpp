@@ -41,6 +41,14 @@ class App {
   ThemeMode theme() const { return theme_; }
   AppMode mode() const { return mode_; }
   std::string summary_title() const { return summary_ ? summary_->title() : std::string(); }
+  // The file name of the ride on the summary, empty if it was not saved.
+  const std::string& summary_ride() const { return summary_ride_; }
+  std::string summary_note() const { return summary_ ? summary_->note() : std::string(); }
+  // The phone page uploaded `n` rides to Strava: "SYNCED n rides" for 3 s, and the summary,
+  // if up, says the ride is on Strava. Nothing happens for 0.
+  void rides_synced(const std::vector<std::string>& names, Millis now);
+  // settings.json or pages.json arrived from the phone; it is used from the next start.
+  void config_received(const std::string& file, Millis now);
   // The question or list on screen, if any.
   const ChoiceScreen* choice_screen() const { return choice_.get(); }
   // A route file just arrived (from the phone): asks "Navigate" or "Later", with "Later"
@@ -87,6 +95,7 @@ class App {
   AppMode mode_ = AppMode::kRide;
   std::unique_ptr<ChoiceScreen> choice_;
   std::unique_ptr<SummaryScreen> summary_;
+  std::string summary_ride_;  // the file name (no folder) of the ride on the summary, if saved
   std::optional<Millis> banner_until_;
   static constexpr Millis kReceivedTimeoutMs = 10000;
   std::optional<Millis> received_since_;

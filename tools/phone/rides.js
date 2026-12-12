@@ -1,0 +1,256 @@
+// The Rides tab: as soon as the bike computer connects, list its rides, pull each new one and
+// upload it to Strava, then tell the device it is synced. Nothing is marked synced until Strava
+// has the ride (or says it already had it).
+(function () {
+  'use strict';
+  const { device, $ } = window.hog;
+  const strava = window.HogStrava;
+  const UPLOADED_KEY = 'hog.uploaded';  // ride name -> Strava activity id
+
+  let rides = [];
+  const rows = {};  // name -> { text, cls, progress, activityId, retry, bytes }
+  let running = false;
+  let again = false;
+
+  const uploaded = () => { try { return JSON.parse(localStorage.getItem(UPLOADED_KEY)) || {}; } catch (e) { return {}; } };
+  function remember(name, id) {
+    const u = uploaded();
+    u[name] = id;
+    try { localStorage.setItem(UPLOADED_KEY, JSON.stringify(u)); } catch (e) { /* private mode */ }
+  }
+
+  const miles = () => { try { return localStorage.getItem('hog-units') === 'mi'; } catch (e) { return false; } };
+  function distance(m) { return miles() ? (m / 1609.344).toFixed(1) + ' mi' : (m / 1000).toFixed(1) + ' km'; }
+  function duration(s) {
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : String(m)) + ':' + String(sec).padStart(2, '0');
+  }
+  function when(unix) {
+    if (!unix) return 'Ride';
+    return new Date(unix * 1000).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function baseRow(r) {
+    if (r.synced) {
+      const id = uploaded()[r.name];
+      return { text: 'On Strava', cls: 'ok', activityId: id || null };
+    }
+    if (!strava.connected()) return { text: 'Not uploaded', cls: '' };
+    return { text: 'Waiting to upload', cls: '' };
+  }
+
+  function setRow(name, patch) {
+    rows[name] = Object.assign(rows[name] || {}, patch);
+    render();
+  }
+
+  function render() {
+    const list = $('rides-list');
+    list.textContent = '';
+    for (const r of rides) {
+      const row = rows[r.name] || baseRow(r);
+      const li = document.createElement('li');
+      li.dataset.name = r.name;
+      const top = document.createElement('div');
+      top.className = 'ride-top';
+      const date = document.createElement('span');
+      date.className = 'ride-date';
+      date.textContent = when(r.start);
+      const stats = document.createElement('span');
+      stats.className = 'ride-stats';
+      stats.textContent = distance(r.distance_m) + ' · ' + duration(r.moving_s);
+      top.append(date, stats);
+      const bottom = document.createElement('div');
+      bottom.className = 'ride-bottom';
+      const status = document.createElement('p');
+      status.className = 'ride-status' + (row.cls ? ' ' + row.cls : '');
+      status.textContent = row.text;
+      const actions = document.createElement('div');
+      actions.className = 'ride-actions';
+      if (row.activityId) {
+        const a = document.createElement('a');
+        a.className = 'view';
+        a.href = 'https://www.strava.com/activities/' + row.activityId;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.textContent = 'View on Strava';
+        actions.append(a);
+      }
+      if (row.retry) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'link retry';
+        b.textContent = 'Retry';
+        b.addEventListener('click', () => retry(r));
+        actions.append(b);
+      }
+      const dl = document.createElement('button');
+      dl.type = 'button';
+      dl.className = 'link download';
+      dl.textContent = 'FIT';
+      dl.title = 'Download the FIT file';
+      dl.addEventListener('click', () => download(r));
+      actions.append(dl);
+      bottom.append(status, actions);
+      li.append(top, bottom);
+      if (row.progress != null) {
+        const bar = document.createElement('div');
+        bar.className = 'mini';
+        const fill = document.createElement('div');
+        fill.style.width = Math.round(row.progress * 100) + '%';
+        bar.append(fill);
+        li.append(bar);
+      }
+      list.append(li);
+    }
+    summary();
+  }
+
+  function summary(text) {
+    if (text) { $('rides-summary').textContent = text; return; }
+    if (!device.connected && !rides.length) { $('rides-summary').textContent = 'Connect the bike computer to see its rides.'; return; }
+    if (!rides.length) { $('rides-summary').textContent = 'No rides on the device yet.'; return; }
+    const waiting = rides.filter((r) => !r.synced).length;
+    $('rides-summary').textContent = waiting === 0 ? 'Every ride is on Strava.'
+      : strava.connected() ? waiting + (waiting === 1 ? ' ride' : ' rides') + ' to upload.'
+      : waiting + (waiting === 1 ? ' ride' : ' rides') + ' not on Strava yet. Set up Strava below to upload them.';
+  }
+
+  async function pull(r) {
+    if (rows[r.name] && rows[r.name].bytes) return rows[r.name].bytes;
+    setRow(r.name, { text: 'Copying from the device', cls: '', progress: 0, retry: false });
+    const bytes = await device.get(r.name, (p) => setRow(r.name, { progress: p }));
+    setRow(r.name, { bytes, progress: null });
+    return bytes;
+  }
+
+  // Pulls, uploads and marks one ride. Throws only when Strava needs connecting again or the device
+  // went away (e.offline); either way the rest of the rides wait. A ride that failed because the
+  // device went away gets no Retry button: it is tried again as soon as the device reconnects.
+  async function syncOne(r) {
+    try {
+      const bytes = await pull(r);
+      setRow(r.name, { text: 'Uploading to Strava', cls: '', retry: false });
+      const result = await strava.upload(r.name, bytes, (stage) => {
+        if (stage === 'processing') setRow(r.name, { text: 'Strava is processing the ride' });
+      });
+      await device.mark(r.name);
+      r.synced = true;
+      if (result.activityId) remember(r.name, result.activityId);
+      setRow(r.name, { text: 'On Strava', cls: 'ok', activityId: result.activityId, retry: false, progress: null });
+    } catch (e) {
+      if (!device.connected) {
+        setRow(r.name, { text: 'Not uploaded', cls: '', retry: false, progress: null });
+        throw Object.assign(new Error('offline'), { offline: true });
+      }
+      setRow(r.name, { text: (e && e.explain) || 'Upload failed.', cls: 'bad', retry: !(e && e.reconnect), progress: null });
+      if (e && e.reconnect) {
+        setRow(r.name, { text: 'Not uploaded', cls: '' });
+        renderStrava(e.explain);
+        throw e;
+      }
+    }
+  }
+
+  async function run() {
+    if (running) { again = true; return; }
+    running = true;
+    try {
+      do {
+        again = false;
+        summary('Checking the device...');
+        rides = await device.list();
+        for (const r of rides) if (!rows[r.name] || !rows[r.name].retry) delete rows[r.name];
+        render();
+        if (!strava.connected()) continue;
+        for (const r of rides) {
+          if (r.synced || (rows[r.name] && rows[r.name].retry)) continue;
+          await syncOne(r);
+        }
+        summary();
+      } while (again);
+    } catch (e) {
+      if (e && e.offline) {
+        summary('The device disconnected. Connect again to finish uploading.');
+      } else if (!(e && e.reconnect)) {
+        summary((e && e.explain) || 'Could not read the rides. Reconnect and try again.');
+      }
+    }
+    running = false;
+    $('rides-refresh').hidden = !device.connected;
+  }
+
+  async function retry(r) {
+    setRow(r.name, { retry: false });
+    try { await syncOne(r); } catch (e) { /* shown on the Strava card or the summary */ }
+    summary();
+  }
+
+  async function download(r) {
+    try {
+      const bytes = await pull(r);
+      if (!rows[r.name].text || rows[r.name].text === 'Copying from the device') setRow(r.name, baseRow(r));
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = r.name;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) {
+      setRow(r.name, { text: (e && e.explain) || 'Could not copy the ride.', cls: 'bad', progress: null });
+    }
+  }
+
+  // ---- Strava card ----
+
+  function renderStrava(message) {
+    const s = strava.settings();
+    const connected = strava.connected();
+    $('strava-setup-form').hidden = strava.configured();
+    $('strava-connect').hidden = !strava.configured() || connected;
+    $('strava-forget').hidden = !strava.configured() || connected;
+    $('strava-disconnect').hidden = !connected;
+    $('strava-status').textContent = message
+      || (connected ? 'Connected to Strava. New rides upload as soon as they reach this phone.'
+        : strava.configured() ? 'Relay ready. Connect your Strava account to upload rides.'
+          : 'Rides upload to Strava as soon as they reach this phone. Set up once:');
+    $('strava-status').className = 'hint' + (message ? ' bad-text' : '');
+    if (s.relay && !$('relay-url').value) $('relay-url').value = s.relay;
+  }
+
+  $('strava-setup-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('strava-save').disabled = true;
+    try {
+      await strava.setRelay($('relay-url').value);
+      renderStrava();
+    } catch (err) {
+      renderStrava(err.explain);
+    }
+    $('strava-save').disabled = false;
+  });
+  $('strava-connect').addEventListener('click', () => { location.href = strava.connectUrl(); });
+  $('strava-disconnect').addEventListener('click', () => { strava.disconnect(); renderStrava(); render(); });
+  $('strava-forget').addEventListener('click', () => { strava.forget(); $('relay-url').value = ''; renderStrava(); });
+  $('rides-refresh').addEventListener('click', run);
+
+  device.addEventListener('status', (e) => {
+    if (e.detail.state === 'connected') run();
+    if (e.detail.state === 'disconnected') { $('rides-refresh').hidden = true; summary(); }
+  });
+
+  // ---- Start: finish a Strava sign-in if we just came back, then reconnect the device ----
+
+  (async () => {
+    renderStrava();
+    try {
+      if (await strava.finishConnect()) renderStrava();
+    } catch (e) {
+      renderStrava(e.explain);
+    }
+    if (!device.connected) await device.reconnect();
+    else run();
+  })();
+})();

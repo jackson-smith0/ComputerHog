@@ -24,6 +24,11 @@ class Storage {
   virtual bool sync(std::string_view path) = 0;
   virtual bool truncate(std::string_view path, std::size_t size) = 0;
   virtual std::optional<std::vector<std::uint8_t>> read(std::string_view path) = 0;
+  // At most `len` bytes starting at `offset`: empty at or past the end, nothing if missing.
+  virtual std::optional<std::vector<std::uint8_t>> read_at(std::string_view path,
+                                                           std::size_t offset,
+                                                           std::size_t len) = 0;
+  virtual std::optional<std::size_t> size(std::string_view path) = 0;
   // Replaces the whole file so that a power cut leaves either the old or the new contents.
   virtual bool write_atomic(std::string_view path, std::span<const std::uint8_t> data) = 0;
   virtual bool rename(std::string_view from, std::string_view to) = 0;

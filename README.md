@@ -65,26 +65,65 @@ shows each route's distance and climbing; "Stop navigation" ends the current one
   climbing left on the route (ASC LEFT), arrival time at your moving average speed (ARRIVE), distance to the
   top of the climb (CLIMB LEFT) and climbing left on it (CLIMB GAIN). They show "--" with no route.
 
+## Sync rides to Strava
+
+Rides reach Strava the way they do from a Garmin: through your phone, with no home Wi-Fi needed.
+
+1. Finish a ride. The summary says "Open the ComputerHog page on your phone to upload to Strava".
+2. Open the ComputerHog page on your phone. It reconnects to the device by itself (or after one tap on
+   **Connect**), copies every ride Strava doesn't have yet over Bluetooth, checks each copy and uploads it.
+3. When Strava has the ride, the device marks it as synced and the summary says "Uploaded to Strava".
+   A ride Strava already has counts as synced too, so nothing is uploaded twice. If an upload fails, the
+   ride stays on the list with a **Retry** button and is tried again the next time the page opens.
+
+| Rides tab | Device after a sync |
+|---|---|
+| <img src="docs/phone-rides.png" width="300" alt="The phone page's Rides tab with two rides on Strava"> | <img src="docs/screens/SYNCED-light.png" width="240" alt="Ride summary saying Uploaded to Strava"> |
+
+**One-time Strava setup.** Strava only lets an app swap its sign-in code for a token from a server that
+holds the app's secret, so a tiny relay runs on your own free Cloudflare account. It holds the secret,
+passes uploads through and stores nothing. [docs/strava-setup.md](docs/strava-setup.md) walks through it:
+create a Strava API app, deploy the relay with one command, then paste the relay address into the page,
+tap **Set up Strava** and then **Connect Strava**. The page reads the Client ID from the relay.
+
+**On iPhone** use the Bluefy browser (see below). An iPhone web page can't run in the background, so rides
+upload when you open the page, not on their own after a ride. A native iPhone app could do that later.
+
+**Try it without the device.** The simulator can stand in for the bike computer over a local WebSocket:
+
+```bash
+./build/platform/sim/hog_sim --headless --record --data-dir hog_data
+./build/platform/sim/hog_sim --bridge 8765 --data-dir hog_data
+```
+
+Then open `tools/phone/index.html?bridge=ws://127.0.0.1:8765` in Chrome on the same computer. The first
+command records the built-in test ride; the second shows the device and serves the page. With your relay
+set up, the ride goes to your real Strava account. Add `&fake_strava=1` to try it against a pretend Strava
+instead. The `sim_bridge` test runs this whole path in CI.
+
+**Still needs the device:** the Bluetooth radio itself (Phases 4 and 5). Everything else in this section,
+the device side included, is built and tested on a computer.
+
 ## Send routes from your phone
 
-The route sender is a web page that sends a route file to the bike computer over Bluetooth. Download the
-route from the Strava or RideWithGPS app to Files, open the page, tap **Connect**, choose the file, check
-the preview and tap **Send**. The device saves it and asks whether to navigate it now. During a ride the
+The same page sends a route file to the bike computer over Bluetooth. Download the route from the Strava
+or RideWithGPS app to Files, open the page's **Routes** tab, choose the file, check the preview and tap
+**Send to device**. The device saves it and asks whether to navigate it now. During a ride the
 question keeps out of the way: a short **Start** or **Lap** closes it and pauses or laps as usual, **Power**
 moves between Navigate and Later and holding **Start** chooses. To end the ride, close the question first,
 then hold **Start**. It closes by itself after 10 seconds.
 
-<img src="docs/route-sender.png" width="300" alt="The route sender page after sending a route">
+<img src="docs/phone-routes.png" width="300" alt="The Routes tab after sending a route">
 
 - **iPhone:** use the free Bluefy browser from the App Store. Safari and Chrome on iPhone can't use
   Bluetooth from a web page.
 - **Android or a computer:** use Chrome.
 - **Where:** once GitHub Pages is turned on for this repository (Settings, Pages, Source: GitHub Actions),
   the page is at `https://jackson-smith0.github.io/ComputerHog/` and the page editor at `/editor/`. Until
-  then, open `tools/route_sender/index.html` from a copy of the repository on a computer.
+  then, open `tools/phone/index.html` from a copy of the repository on a computer.
 
 The phone talks to the device with a small protocol of its own, described in
-[docs/route-transfer-protocol.md](docs/route-transfer-protocol.md). Routes never leave your phone and the
+[docs/phone-transfer-protocol.md](docs/phone-transfer-protocol.md). Routes never leave your phone and the
 device. A native iPhone app with a Share button from the Strava and RideWithGPS apps is planned.
 
 ## Recording rides
@@ -102,8 +141,12 @@ intervals.icu accept them. Each ride lands in `rides/` named after its start tim
 ## Settings
 
 Settings live in `settings.json` next to the rides. Every key is optional; a bad value is reported and
-replaced by its default. For now the file is edited by hand; a later version edits it from the Wi-Fi
-web page.
+replaced by its default. Edit it by hand, or from the phone page's **Device** tab, which reads the
+device's settings when it connects and sends them back with your changes over Bluetooth. Settings the
+form doesn't show, such as the zones, are kept as they are. The device checks the file first, refuses one with errors and keeps its
+current settings, and uses the new ones from its next start.
+
+<img src="docs/phone-device.png" width="300" alt="The Device tab's settings form">
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -139,8 +182,9 @@ Load the file in the simulator to try it:
 ```
 
 If a page in the file has a problem (an unknown field, the wrong number of fields for its layout), that
-page is skipped and the reason is printed. If no usable page is left, the default pages are shown. Later
-the device will serve this editor over home Wi-Fi and read the file itself.
+page is skipped and the reason is printed. If no usable page is left, the default pages are shown.
+**Send to device** in the editor sends the pages straight to the bike computer over Bluetooth (on iPhone,
+in Bluefy); the phone page's Device tab can also send a saved `pages.json`.
 
 ## Build and test (host)
 

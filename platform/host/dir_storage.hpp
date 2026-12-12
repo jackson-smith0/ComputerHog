@@ -16,6 +16,9 @@ class DirStorage : public Storage {
   bool sync(std::string_view path) override;
   bool truncate(std::string_view path, std::size_t size) override;
   std::optional<std::vector<std::uint8_t>> read(std::string_view path) override;
+  std::optional<std::vector<std::uint8_t>> read_at(std::string_view path, std::size_t offset,
+                                                   std::size_t len) override;
+  std::optional<std::size_t> size(std::string_view path) override;
   bool write_atomic(std::string_view path, std::span<const std::uint8_t> data) override;
   bool rename(std::string_view from, std::string_view to) override;
   bool remove(std::string_view path) override;
