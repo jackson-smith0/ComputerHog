@@ -43,6 +43,8 @@ FitScan fit_scan(std::span<const std::uint8_t> file) {
       case 18:
         ++out.sessions;
         out.session_distance_m = static_cast<double>(m.uint(9).value_or(0)) / 100.0;
+        if (auto t = m.uint(2)) out.session_start_unix_s = static_cast<std::int64_t>(*t) + kFitEpochUnix;
+        out.session_timer_s = static_cast<double>(m.uint(8).value_or(0)) / 1000.0;
         break;
       case 34:
         ++out.activities;

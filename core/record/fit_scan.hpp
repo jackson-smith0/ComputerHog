@@ -20,6 +20,8 @@ struct FitScan {
   int timer_starts = 0, timer_stops = 0;
   std::optional<std::int64_t> first_timer_start_unix_s;
   double session_distance_m = 0;
+  std::optional<std::int64_t> session_start_unix_s;
+  double session_timer_s = 0;
 };
 
 // Walks the messages of a FIT file. Stops at the first incomplete or unknown message, so a
