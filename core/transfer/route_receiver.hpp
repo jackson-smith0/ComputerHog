@@ -19,9 +19,26 @@ namespace transfer {
 inline constexpr const char* kServiceUuid = "6b1e0001-7a3c-4c1e-9d2a-0c0ffee0a1b2";
 inline constexpr const char* kControlUuid = "6b1e0002-7a3c-4c1e-9d2a-0c0ffee0a1b2";
 inline constexpr const char* kDataUuid = "6b1e0003-7a3c-4c1e-9d2a-0c0ffee0a1b2";
+inline constexpr const char* kOutUuid = "6b1e0004-7a3c-4c1e-9d2a-0c0ffee0a1b2";
 
-enum Op : std::uint8_t { kStart = 0x01, kEnd = 0x02, kAbort = 0x03 };
-enum Note : std::uint8_t { kReady = 0x10, kAck = 0x11, kDone = 0x12, kError = 0x13 };
+enum Op : std::uint8_t {
+  kStart = 0x01,
+  kEnd = 0x02,
+  kAbort = 0x03,
+  kList = 0x04,
+  kGet = 0x05,
+  kMarkSynced = 0x06,
+  kAckIn = 0x07,
+};
+enum Note : std::uint8_t {
+  kReady = 0x10,
+  kAck = 0x11,
+  kDone = 0x12,
+  kError = 0x13,
+  kOutStart = 0x14,
+  kOutEnd = 0x15,
+};
+enum OutKind : std::uint8_t { kOutKindIndex = 0, kOutKindFit = 1 };
 enum Error : std::uint8_t {
   kTooLarge = 1,
   kBadSequence = 2,
@@ -31,7 +48,12 @@ enum Error : std::uint8_t {
   kWriteFailed = 6,
   kBusy = 7,
   kAborted = 8,
+  kBadSettings = 9,
+  kNoSuchRide = 10,
 };
+
+// An ERROR notification: [0x13, code, len, message].
+std::vector<std::uint8_t> error_note(Error e);
 
 inline constexpr std::uint32_t kMaxFileBytes = 4u * 1024 * 1024;
 inline constexpr std::uint32_t kAckEveryBytes = 4096;

@@ -28,6 +28,7 @@ add_library(hog_core STATIC
   transfer/crc32.cpp
   transfer/route_receiver.cpp
   transfer/ride_index.cpp
+  transfer/sync_server.cpp
   nav/navigator.cpp
   nav/prompter.cpp
   replay/replay.cpp

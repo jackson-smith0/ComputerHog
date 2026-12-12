@@ -35,11 +35,15 @@ const char* message(Error e) {
     case kWriteFailed: return "storage full or write failed";
     case kBusy: return "busy";
     case kAborted: return "aborted";
+    case kBadSettings: return "file has errors";
+    case kNoSuchRide: return "no such ride";
   }
   return "";
 }
 
-Bytes error(Error e) {
+}  // namespace
+
+Bytes transfer::error_note(Error e) {
   const char* m = message(e);
   const std::size_t n = std::strlen(m);
   Bytes b{kError, static_cast<std::uint8_t>(e), static_cast<std::uint8_t>(n)};
@@ -47,6 +51,8 @@ Bytes error(Error e) {
   return b;
 }
 
+namespace {
+Bytes error(Error e) { return transfer::error_note(e); }
 }  // namespace
 
 void RouteReceiver::drop() {
