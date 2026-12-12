@@ -33,6 +33,7 @@ add_executable(hog_tests
   test_ride_index.cpp
   test_sync_server.cpp
   test_transfer_service.cpp
+  test_ws.cpp
   ride_fixtures.cpp
   alloc_counter.cpp)
 target_link_libraries(hog_tests PRIVATE hog_core hog_layout hog_host doctest::doctest cjson)
@@ -147,4 +148,18 @@ if(HOG_BUILD_SIM)
   add_test(NAME sim_nav
     COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:hog_sim> -DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures
             -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sim_nav.cmake)
+endif()
+
+if(HOG_BUILD_SIM AND NODE_EXECUTABLE)
+  set(bridge_python "")
+  if(Python3_FOUND)
+    set(bridge_python ${Python3_EXECUTABLE})
+  endif()
+  add_test(NAME sim_bridge
+    COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:hog_sim> -DDATA=${CMAKE_BINARY_DIR}/sim_bridge
+            -DNODE=${NODE_EXECUTABLE} -DCLIENT=${CMAKE_CURRENT_SOURCE_DIR}/sim_bridge_client.mjs
+            -DPHONE=${PROJECT_SOURCE_DIR}/tools/phone -DSETTINGS=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/phone_settings.json
+            -DPYTHON=${bridge_python} -DCHECK=${CMAKE_CURRENT_SOURCE_DIR}/fit_check.py
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sim_bridge.cmake)
+  set_tests_properties(sim_bridge PROPERTIES TIMEOUT 120)
 endif()
