@@ -1,8 +1,7 @@
 # ComputerHog
 
 Open source firmware for a road cycling GPS bike computer. It targets the Geoid CC700 Pro, an inexpensive
-ESP32-S3 head unit with a 2.8" color touchscreen, and aims to match the core features of a Garmin Edge or
-Wahoo ROAM: route navigation, Bluetooth heart rate, power and speed/cadence sensors, live ride metrics and
+ESP32-S3 head unit with a 2.8" color touchscreen, and aims to match the core features of industry standard bike computers: route navigation, Bluetooth heart rate, power and speed/cadence sensors, live ride metrics and
 FIT recording, with a clean, readable interface.
 
 Everything above the hardware layer also builds as a desktop simulator, so ride logic and the UI can be
