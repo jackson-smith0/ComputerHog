@@ -34,6 +34,25 @@ header { padding: 8px 4px 16px; }
 }
 h1 { margin: 4px 0 6px; font-size: 30px; line-height: 1.1; letter-spacing: -.01em; }
 .lede { margin: 0; color: var(--muted); }
+.label { margin: 0; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; font-weight: 600; }
+.connection { padding: 12px 16px; }
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  margin: 0 0 14px;
+  border-radius: 14px;
+  background: #e6e9ee;
+}
+.tabs button {
+  min-height: 40px;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+}
+.tabs button[aria-selected="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 1px 3px rgba(11, 13, 16, .12); }
+[role="tabpanel"] > .lede { margin: 0 4px 12px; }
 .card {
   background: var(--panel);
   border: 1px solid var(--line);

@@ -1,6 +1,6 @@
-// Drives the route sender page in Chromium against its fake device (?fake=1), the way a rider
-// would: connect, pick a route file, check the preview, send, read the answer.
-// Usage: node sender_test.cjs <tools/route_sender dir> <tests/fixtures dir>
+// Drives the ComputerHog phone page in Chromium against its fake device (?fake=1), the way a
+// rider would: connect, switch tabs, pick a route file, check the preview, send, read the answer.
+// Usage: node phone_test.cjs <tools/phone dir> <tests/fixtures dir>
 // Exits 77 (skipped) when Playwright is not installed.
 const fs = require('fs');
 const path = require('path');
@@ -31,7 +31,13 @@ async function open(browser, query, init) {
   return { page, errors };
 }
 
+async function connect(page) {
+  await page.click('#connect');
+  await page.waitForFunction(() => /Connected/.test(document.querySelector('#device-status').textContent));
+}
+
 async function sendFile(page, file) {
+  await page.click('#tab-routes');
   await page.setInputFiles('#file', path.join(fixtures, file));
   await page.waitForSelector('#preview:not([hidden])');
   await page.click('#send');
@@ -46,8 +52,18 @@ async function sendFile(page, file) {
   {
     const { page, errors } = await open(browser, '?fake=1');
     check(await page.$eval('#send', (e) => e.disabled), 'send disabled before connecting');
-    await page.click('#connect');
-    await page.waitForFunction(() => /Connected/.test(document.querySelector('#device-status').textContent));
+    check(await page.$eval('#panel-rides', (e) => !e.hidden), 'Rides is the first tab');
+    check(await page.$eval('#panel-routes', (e) => e.hidden), 'Routes hidden at first');
+    await connect(page);
+    // Tabs share one connection: switching does not ask for the device again.
+    await page.click('#tab-device');
+    check(await page.$eval('#panel-device', (e) => !e.hidden), 'Device tab shows its panel');
+    await page.click('#tab-rides');
+    await page.click('#tab-routes');
+    check(await page.$eval('#panel-routes', (e) => !e.hidden), 'Routes tab shows its panel');
+    check(await page.$eval('#tab-routes', (e) => e.getAttribute('aria-selected')) === 'true', 'Routes tab selected');
+    check(/Connected/.test(await page.$eval('#device-status', (e) => e.textContent)), 'still connected after switching tabs');
+    check(await page.evaluate(() => window.__fakeRequests) === 1, 'one device request for all tabs');
     await page.setInputFiles('#file', path.join(fixtures, 'nav_route_cues.tcx'));
     await page.waitForSelector('#preview:not([hidden])');
     const name = await page.$eval('#route-name', (e) => e.textContent);
@@ -93,8 +109,7 @@ async function sendFile(page, file) {
   // The device refuses the file.
   {
     const { page, errors } = await open(browser, '?fake=1&fail=5');
-    await page.click('#connect');
-    await page.waitForFunction(() => /Connected/.test(document.querySelector('#device-status').textContent));
+    await connect(page);
     const result = await sendFile(page, 'nav_route.gpx');
     check(/^This file is not a route/.test(result), 'error 5 result: ' + result);
     check(await page.$eval('#result', (e) => e.classList.contains('error')), 'error styled as an error');
@@ -105,8 +120,8 @@ async function sendFile(page, file) {
   // The device fails part way, between acknowledgements (storage full): said at once.
   {
     const { page, errors } = await open(browser, '?fake=1&faildata=6');
-    await page.click('#connect');
-    await page.waitForFunction(() => /Connected/.test(document.querySelector('#device-status').textContent));
+    await connect(page);
+    await page.click('#tab-routes');
     await page.setInputFiles('#file', path.join(fixtures, 'nav_route.gpx'));
     await page.waitForSelector('#preview:not([hidden])');
     const t0 = Date.now();
@@ -122,6 +137,7 @@ async function sendFile(page, file) {
   // A file that is not a route at all is caught before sending.
   {
     const { page } = await open(browser, '?fake=1');
+    await page.click('#tab-routes');
     await page.setInputFiles('#file', { name: 'photo.gpx', mimeType: 'image/jpeg', buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]) });
     await page.waitForFunction(() => /not a route/.test(document.querySelector('#file-status').textContent));
     check(await page.$eval('#preview', (e) => e.hidden), 'no preview for a bad file');
@@ -144,5 +160,5 @@ async function sendFile(page, file) {
     console.error(failures.join('\n'));
     process.exit(1);
   }
-  console.log('route sender ok');
+  console.log('phone page ok');
 })().catch((e) => { console.error(e); process.exit(1); });

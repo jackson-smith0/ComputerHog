@@ -97,7 +97,7 @@ int error_code(const Bytes& n) {
   return n[1];
 }
 
-// Frames written by tools/route_sender/make_frames.cjs: [u8 channel, u16 length, bytes] ...
+// Frames written by tools/phone/make_frames.cjs: [u8 channel, u16 length, bytes] ...
 std::optional<std::vector<std::pair<int, Bytes>>> golden(const std::string& file) {
   std::ifstream in(std::string(HOG_BUILD_DIR) + "/route_frames/" + file, std::ios::binary);
   if (!in) return std::nullopt;

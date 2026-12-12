@@ -14,6 +14,7 @@
   window.__fakeFrames = [];
 
   const listeners = [];
+  const outListeners = [];
   let t = null;
   const notify = (bytes) => setTimeout(() => {
     const value = new DataView(Uint8Array.from(bytes).buffer);
@@ -72,6 +73,12 @@
       (ch === 0 ? onControl : onData)(b);
       return new Promise((resolve) => setTimeout(resolve, 0));  // a radio write takes time
     };
+    if (uuid === P.OUT) {
+      return {
+        startNotifications: () => Promise.resolve(),
+        addEventListener: (type, fn) => { if (type === 'characteristicvaluechanged') outListeners.push(fn); },
+      };
+    }
     if (uuid === P.CONTROL) {
       return {
         startNotifications: () => Promise.resolve(),
@@ -97,6 +104,6 @@
   };
   Object.defineProperty(navigator, 'bluetooth', {
     configurable: true,
-    value: { requestDevice: () => Promise.resolve(device) },
+    value: { requestDevice: () => { window.__fakeRequests = (window.__fakeRequests || 0) + 1; return Promise.resolve(device); } },
   });
 })();

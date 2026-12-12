@@ -75,7 +75,7 @@ the preview and tap **Send**. The device saves it and asks whether to navigate i
 - **Android or a computer:** use Chrome.
 - **Where:** once GitHub Pages is turned on for this repository (Settings, Pages, Source: GitHub Actions),
   the page is at `https://jackson-smith0.github.io/ComputerHog/` and the page editor at `/editor/`. Until
-  then, open `tools/route_sender/index.html` from a copy of the repository on a computer.
+  then, open `tools/phone/index.html` from a copy of the repository on a computer.
 
 The phone talks to the device with a small protocol of its own, described in
 [docs/phone-transfer-protocol.md](docs/phone-transfer-protocol.md). Routes never leave your phone and the

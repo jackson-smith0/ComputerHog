@@ -1,13 +1,10 @@
-// The route sender page: connect to the bike computer, preview a route file, send it.
+// The Routes tab: preview a route file and send it to the bike computer.
 (function () {
   'use strict';
   const P = window.HogProtocol;
-  const $ = (id) => document.getElementById(id);
-  const ACK_EVERY = 4096;
+  const { device, $ } = window.hog;
 
-  const state = { device: null, control: null, data: null, file: null, route: null, sending: false, units: 'km' };
-  let waiters = [];
-  let unclaimedError = null;  // a device error that arrived while nothing was waiting
+  const state = { file: null, route: null, sending: false, units: 'km' };
 
   try { state.units = localStorage.getItem('hog-units') === 'mi' ? 'mi' : 'km'; } catch (e) { /* private mode */ }
 
@@ -18,9 +15,7 @@
   }
 
   function refreshButtons() {
-    $('send').disabled = !(state.control && state.route && !state.sending);
-    $('connect').disabled = !navigator.bluetooth || state.sending;
-    $('connect').textContent = state.control ? 'Reconnect' : 'Connect';
+    $('send').disabled = !(device.connected && state.route && !state.sending);
   }
 
   function showResult(text, isError) {
@@ -37,113 +32,18 @@
     bar.setAttribute('aria-valuenow', String(pct));
   }
 
-  // ---- Bluetooth ----
-
-  function onNotification(event) {
-    const msg = P.parseNotification(new Uint8Array(event.target.value.buffer, event.target.value.byteOffset, event.target.value.byteLength));
-    const pending = waiters;
-    waiters = [];
-    let claimed = false;
-    for (const w of pending) {
-      if (w(msg)) claimed = true;
-      else waiters.push(w);
-    }
-    if (msg.type === 'error' && !claimed) unclaimedError = msg;
-  }
-
-  // Throws the device error that arrived between waits, if any.
-  function checkError() {
-    if (unclaimedError) {
-      const e = unclaimedError;
-      unclaimedError = null;
-      throw e;
-    }
-  }
-
-  // Resolves with the first notification `match` accepts; rejects on a device error or timeout.
-  function waitFor(match, ms) {
-    return new Promise((resolve, reject) => {
-      if (unclaimedError) {
-        const e = unclaimedError;
-        unclaimedError = null;
-        reject(e);
-        return;
-      }
-      const timer = setTimeout(() => {
-        waiters = waiters.filter((w) => w !== check);
-        reject({ explain: 'The device stopped answering. Move closer and try again.' });
-      }, ms || 10000);
-      function check(msg) {
-        if (msg.type === 'error') { clearTimeout(timer); reject(msg); return true; }
-        if (match(msg)) { clearTimeout(timer); resolve(msg); return true; }
-        return false;
-      }
-      waiters.push(check);
-    });
-  }
-
-  async function connect() {
-    setStatus('device-status', 'Looking for the device...', 'muted');
-    try {
-      const device = await navigator.bluetooth.requestDevice({ filters: [{ services: [P.SERVICE] }] });
-      device.addEventListener('gattserverdisconnected', () => {
-        state.control = state.data = null;
-        setStatus('device-status', 'Disconnected', 'bad');
-        refreshButtons();
-      });
-      const server = await device.gatt.connect();
-      const service = await server.getPrimaryService(P.SERVICE);
-      const control = await service.getCharacteristic(P.CONTROL);
-      const data = await service.getCharacteristic(P.DATA);
-      await control.startNotifications();
-      control.addEventListener('characteristicvaluechanged', onNotification);
-      Object.assign(state, { device, control, data });
-      setStatus('device-status', 'Connected to ' + (device.name || 'ComputerHog'), 'ok');
-    } catch (e) {
-      const cancelled = e && e.name === 'NotFoundError';
-      setStatus('device-status', cancelled ? 'Not connected' : 'Could not connect. Is the device on?', cancelled ? 'muted' : 'bad');
-    }
-    refreshButtons();
-  }
-
   async function send() {
-    const bytes = state.file.bytes;
     state.sending = true;
     refreshButtons();
     $('result').hidden = true;
     setProgress(0);
-    unclaimedError = null;
     try {
-      if (bytes.length > P.MAX_FILE_BYTES) throw { explain: P.ERRORS[1] };
-      const ready = waitFor((m) => m.type === 'ready');
-      await state.control.writeValueWithResponse(P.startFrame({
-        size: bytes.length, crc: P.crc32(bytes), format: state.route.format, name: state.route.name,
-      }));
-      const { maxPayload } = await ready;
-      let sent = 0, acked = 0;
-      for (const frame of P.dataFrames(bytes, maxPayload)) {
-        const target = sent + frame.length - 2;
-        const crosses = Math.floor(target / ACK_EVERY) > Math.floor(sent / ACK_EVERY);
-        checkError();
-        const ack = crosses ? waitFor((m) => m.type === 'ack' && m.received >= target) : null;
-        if (ack) ack.catch(() => {});  // handled when awaited below
-        await state.data.writeValueWithoutResponse(frame);
-        checkError();
-        sent = target;
-        if (ack) acked = (await ack).received;
-        setProgress((crosses ? acked : sent) / bytes.length * 0.98);
-      }
-      const done = waitFor((m) => m.type === 'done', 20000);
-      await state.control.writeValueWithResponse(P.endFrame());
-      const result = await done;
+      const name = await device.sendFile(state.file.bytes, { format: state.route.format, name: state.route.name }, setProgress);
       setProgress(1);
-      showResult('Saved as ' + result.name + '. The device asks whether to navigate it now.', false);
+      showResult('Saved as ' + name + '. The device asks whether to navigate it now.', false);
     } catch (e) {
       setProgress(0);
       showResult((e && e.explain) || 'Sending failed. Reconnect and try again.', true);
-      if (state.control && !(e && e.type === 'error')) {
-        state.control.writeValueWithResponse(P.abortFrame()).catch(() => {});
-      }
     }
     state.sending = false;
     refreshButtons();
@@ -241,11 +141,8 @@
 
   // ---- Start ----
 
-  if (!navigator.bluetooth) {
-    $('no-bluetooth').hidden = false;
-    setStatus('device-status', 'Bluetooth not available', 'bad');
-  }
-  $('connect').addEventListener('click', connect);
+  device.addEventListener('status', refreshButtons);
+  window.addEventListener('hog-tab', (e) => { if (e.detail === 'routes' && state.route) drawRoute(state.route.points); });
   $('send').addEventListener('click', send);
   $('file').addEventListener('change', onFile);
   $('units-km').addEventListener('click', () => setUnits('km'));
