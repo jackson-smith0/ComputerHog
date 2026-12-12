@@ -61,6 +61,9 @@ if(NODE_EXECUTABLE)
   set_tests_properties(hog_tests PROPERTIES DEPENDS route_frames)
   target_compile_definitions(hog_tests PRIVATE HOG_HAVE_NODE=1)
 
+  add_test(NAME strava_relay COMMAND ${NODE_EXECUTABLE} --test
+    ${PROJECT_SOURCE_DIR}/tools/strava_relay/test/worker_test.mjs)
+
   add_test(NAME route_sender
     COMMAND ${NODE_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/route_sender/test/sender_test.cjs
             ${PROJECT_SOURCE_DIR}/tools/route_sender ${CMAKE_CURRENT_SOURCE_DIR}/fixtures)
