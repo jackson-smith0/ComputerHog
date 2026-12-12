@@ -39,16 +39,16 @@ std::optional<std::string> ride_name(std::span<const std::uint8_t> frame) {
 void SyncServer::reset() {
   active_ = false;
   path_.clear();
-  index_json_.clear();
-  index_json_.shrink_to_fit();
+  text_.clear();
+  text_.shrink_to_fit();
   size_ = sent_ = acked_ = 0;
   seq_ = 0;
   end_sent_ = false;
 }
 
-std::size_t SyncServer::take_marked() {
-  const std::size_t n = marked_;
-  marked_ = 0;
+std::vector<std::string> SyncServer::take_marked() {
+  std::vector<std::string> n = std::move(marked_);
+  marked_.clear();
   return n;
 }
 
@@ -75,7 +75,7 @@ void SyncServer::fill(Outgoing& o) {
         {payload_, size_ - sent_, kAckEveryBytes - (sent_ - acked_)});
     Bytes f{static_cast<std::uint8_t>(seq_), static_cast<std::uint8_t>(seq_ >> 8)};
     if (path_.empty()) {
-      f.insert(f.end(), index_json_.begin() + sent_, index_json_.begin() + sent_ + n);
+      f.insert(f.end(), text_.begin() + sent_, text_.begin() + sent_ + n);
     } else {
       const auto chunk = st_.read_at(path_, sent_, n);
       if (!chunk || chunk->size() != n) {
@@ -116,17 +116,27 @@ Outgoing SyncServer::on_control(std::span<const std::uint8_t> frame, std::uint16
     reset();
     return o;
   }
-  if (op != kList && op != kGet && op != kMarkSynced) return o;
+  if (op != kList && op != kGet && op != kMarkSynced && op != kReadSettings) return o;
   if (active_) {
     o.control.push_back(error_note(kBusy));
     return o;
   }
+  if (op == kReadSettings) {
+    // Small (checked at 64 KiB on the way in), so it is sent from memory. No file: "{}", which
+    // the phone reads as every setting at its default.
+    const auto file = st_.read("settings.json");
+    text_ = file ? std::string(file->begin(), file->end()) : std::string("{}");
+    const auto* p = reinterpret_cast<const std::uint8_t*>(text_.data());
+    begin(static_cast<std::uint32_t>(text_.size()), crc32(std::span(p, text_.size())),
+          kOutKindSettings, mtu, o);
+    return o;
+  }
   index_.refresh();
   if (op == kList) {
-    index_json_ = index_.to_json();
-    const auto* p = reinterpret_cast<const std::uint8_t*>(index_json_.data());
-    begin(static_cast<std::uint32_t>(index_json_.size()),
-          crc32(std::span(p, index_json_.size())), kOutKindIndex, mtu, o);
+    text_ = index_.to_json();
+    const auto* p = reinterpret_cast<const std::uint8_t*>(text_.data());
+    begin(static_cast<std::uint32_t>(text_.size()),
+          crc32(std::span(p, text_.size())), kOutKindIndex, mtu, o);
     return o;
   }
   const auto name = ride_name(frame);
@@ -140,7 +150,7 @@ Outgoing SyncServer::on_control(std::span<const std::uint8_t> frame, std::uint16
   }
   if (op == kMarkSynced) {
     index_.mark_synced(*name);
-    ++marked_;
+    marked_.push_back(*name);
     Bytes done{kDone, static_cast<std::uint8_t>(name->size())};
     done.insert(done.end(), name->begin(), name->end());
     o.control.push_back(std::move(done));

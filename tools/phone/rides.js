@@ -124,7 +124,9 @@
     return bytes;
   }
 
-  // Pulls, uploads and marks one ride. Throws only when Strava needs connecting again.
+  // Pulls, uploads and marks one ride. Throws only when Strava needs connecting again or the device
+  // went away (e.offline); either way the rest of the rides wait. A ride that failed because the
+  // device went away gets no Retry button: it is tried again as soon as the device reconnects.
   async function syncOne(r) {
     try {
       const bytes = await pull(r);
@@ -137,6 +139,10 @@
       if (result.activityId) remember(r.name, result.activityId);
       setRow(r.name, { text: 'On Strava', cls: 'ok', activityId: result.activityId, retry: false, progress: null });
     } catch (e) {
+      if (!device.connected) {
+        setRow(r.name, { text: 'Not uploaded', cls: '', retry: false, progress: null });
+        throw Object.assign(new Error('offline'), { offline: true });
+      }
       setRow(r.name, { text: (e && e.explain) || 'Upload failed.', cls: 'bad', retry: !(e && e.reconnect), progress: null });
       if (e && e.reconnect) {
         setRow(r.name, { text: 'Not uploaded', cls: '' });
@@ -164,7 +170,11 @@
         summary();
       } while (again);
     } catch (e) {
-      if (!(e && e.reconnect)) summary((e && e.explain) || 'Could not read the rides. Reconnect and try again.');
+      if (e && e.offline) {
+        summary('The device disconnected. Connect again to finish uploading.');
+      } else if (!(e && e.reconnect)) {
+        summary((e && e.explain) || 'Could not read the rides. Reconnect and try again.');
+      }
     }
     running = false;
     $('rides-refresh').hidden = !device.connected;
@@ -172,7 +182,7 @@
 
   async function retry(r) {
     setRow(r.name, { retry: false });
-    try { await syncOne(r); } catch (e) { /* shown on the Strava card */ }
+    try { await syncOne(r); } catch (e) { /* shown on the Strava card or the summary */ }
     summary();
   }
 

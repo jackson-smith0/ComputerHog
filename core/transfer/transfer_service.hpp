@@ -24,8 +24,8 @@ class TransferService {
   void on_disconnect();
   // A route path, "settings.json" or "pages.json" saved since the last call.
   std::optional<std::string> take_received() { return receiver_.take_received(); }
-  // Rides marked synced since the last call.
-  std::size_t take_synced() { return sync_.take_marked(); }
+  // Names of the rides marked synced since the last call.
+  std::vector<std::string> take_synced() { return sync_.take_marked(); }
 
  private:
   RouteReceiver receiver_;

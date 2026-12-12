@@ -37,6 +37,7 @@ const STRAVA = { relay: 'https://relay.fake', client_id: '999', access_token: 'A
   await shot('phone-routes.png');
 
   await page.click('#tab-device');
+  await page.waitForSelector('#settings-send:not([disabled])');
   await shot('phone-device.png');
   await browser.close();
 })();

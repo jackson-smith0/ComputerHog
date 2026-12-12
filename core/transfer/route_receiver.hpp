@@ -30,6 +30,7 @@ enum Op : std::uint8_t {
   kGet = 0x05,
   kMarkSynced = 0x06,
   kAckIn = 0x07,
+  kReadSettings = 0x08,
 };
 enum Note : std::uint8_t {
   kReady = 0x10,
@@ -39,7 +40,7 @@ enum Note : std::uint8_t {
   kOutStart = 0x14,
   kOutEnd = 0x15,
 };
-enum OutKind : std::uint8_t { kOutKindIndex = 0, kOutKindFit = 1 };
+enum OutKind : std::uint8_t { kOutKindIndex = 0, kOutKindFit = 1, kOutKindSettings = 2 };
 enum Error : std::uint8_t {
   kTooLarge = 1,
   kBadSequence = 2,

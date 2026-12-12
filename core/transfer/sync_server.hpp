@@ -30,8 +30,8 @@ class SyncServer {
   Outgoing pump();
   bool busy() const { return active_; }
   void on_disconnect() { reset(); }
-  // Rides marked synced since the last call.
-  std::size_t take_marked();
+  // Names of the rides marked synced since the last call.
+  std::vector<std::string> take_marked();
 
  private:
   void begin(std::uint32_t size, std::uint32_t crc, std::uint8_t kind, std::uint16_t mtu,
@@ -42,13 +42,13 @@ class SyncServer {
   Storage& st_;
   RideIndex& index_;
   bool active_ = false;
-  std::string path_;    // file being sent, or empty when sending index_json_
-  std::string index_json_;
+  std::string path_;    // file being sent, or empty when sending text_
+  std::string text_;    // the ride index or settings.json, sent from memory
   std::uint32_t size_ = 0, sent_ = 0, acked_ = 0;
   std::uint16_t seq_ = 0;
   std::size_t payload_ = 20;
   bool end_sent_ = false;
-  std::size_t marked_ = 0;
+  std::vector<std::string> marked_;
 };
 
 }  // namespace hog

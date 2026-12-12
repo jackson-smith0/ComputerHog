@@ -15,7 +15,7 @@
   const MAX_FILE_BYTES = 4 * 1024 * 1024;
   const MAX_NAME_BYTES = 64;
   const FORMATS = { gpx: 0, tcx: 1, fit: 2, settings: 3, pages: 4 };
-  const OUT_KINDS = { 0: 'index', 1: 'fit' };
+  const OUT_KINDS = { 0: 'index', 1: 'fit', 2: 'settings' };
   const ERRORS = {
     1: 'The route is too large (4 MB at most).',
     2: 'Parts of the route arrived out of order. Try again.',
@@ -90,6 +90,7 @@
   const endFrame = () => Uint8Array.of(0x02);
   const abortFrame = () => Uint8Array.of(0x03);
   const listFrame = () => Uint8Array.of(0x04);
+  const readSettingsFrame = () => Uint8Array.of(0x08);
 
   function namedFrame(op, name) {
     const n = new TextEncoder().encode(String(name));
@@ -141,7 +142,7 @@
 
   return {
     SERVICE, CONTROL, DATA, OUT, ACK_EVERY, MAX_FILE_BYTES, MAX_CONFIG_BYTES, MAX_NAME_BYTES, FORMATS, ERRORS,
-    crc32, nameBytes, startFrame, dataFrames, endFrame, abortFrame, listFrame, getFrame, markFrame,
+    crc32, nameBytes, startFrame, dataFrames, endFrame, abortFrame, listFrame, readSettingsFrame, getFrame, markFrame,
     ackInFrame, parseOutFrame, parseNotification, sniffFormat,
   };
 });

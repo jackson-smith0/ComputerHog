@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "core/transfer/transfer_service.hpp"
 #include "platform/host/ws_server.hpp"
@@ -30,7 +31,7 @@ class PhoneBridge {
     bool connected = false;  // a page connected during this poll
     bool closed = false;     // the page went away during this poll
     std::optional<std::string> received;  // a route path, "settings.json" or "pages.json"
-    std::size_t synced = 0;  // rides marked synced
+    std::vector<std::string> synced;  // names of the rides marked synced
   };
   // Serves for up to `timeout_ms`.
   Result poll(int timeout_ms);

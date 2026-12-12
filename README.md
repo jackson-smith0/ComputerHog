@@ -135,8 +135,9 @@ intervals.icu accept them. Each ride lands in `rides/` named after its start tim
 ## Settings
 
 Settings live in `settings.json` next to the rides. Every key is optional; a bad value is reported and
-replaced by its default. Edit it by hand, or from the phone page's **Device** tab, which sends a new
-`settings.json` over Bluetooth. The device checks the file first, refuses one with errors and keeps its
+replaced by its default. Edit it by hand, or from the phone page's **Device** tab, which reads the
+device's settings when it connects and sends them back with your changes over Bluetooth. Settings the
+form doesn't show, such as the zones, are kept as they are. The device checks the file first, refuses one with errors and keeps its
 current settings, and uses the new ones from its next start.
 
 <img src="docs/phone-device.png" width="300" alt="The Device tab's settings form">

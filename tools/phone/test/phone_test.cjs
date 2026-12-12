@@ -230,6 +230,20 @@ async function sendFile(page, file) {
     await page.close();
   }
 
+  // The link drops part way through copying the first of three rides: after reconnecting, all
+  // three upload with no Retry taps.
+  {
+    const { page, errors } = await open(browser, '?fake=1&fake_strava=1&rides=3&dropget=1', remember, CONNECTED);
+    await page.waitForFunction(() => /Disconnected|Not connected/.test(document.querySelector('#device-status').textContent));
+    await page.waitForTimeout(200);
+    check((await markFrames(page)).length === 0, 'nothing marked before reconnecting');
+    await connect(page);
+    await waitStatuses(page, /On Strava/, 3);
+    check((await markFrames(page)).length === 3, 'all three marked after reconnecting');
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
   // An expired sign-in is renewed before uploading.
   {
     const { page } = await open(browser, '?fake=1&fake_strava=1&rides=1', remember, { ...CONNECTED, access_token: 'OLD', expires_at: 1000 });
@@ -307,10 +321,13 @@ async function sendFile(page, file) {
     return new TextDecoder().decode(Uint8Array.from(out));
   }, fmt);
 
+  const settingsLoaded = (page) => page.waitForSelector('#settings-send:not([disabled])', { timeout: 15000 });
   {
     const { page, errors } = await open(browser, '?fake=1');
-    await connect(page);
     await page.click('#tab-device');
+    check(await page.$eval('#settings-send', (e) => e.disabled), 'send settings disabled before the device is read');
+    await connect(page);
+    await settingsLoaded(page);
     await page.selectOption('#set-units', 'imperial');
     await page.selectOption('#set-theme', 'dark');
     await page.selectOption('#set-utc', '-300');
@@ -336,11 +353,28 @@ async function sendFile(page, file) {
     check(/FTP/.test(msg) && /50 to 600/.test(msg), 'range message: ' + msg);
     check(await page.evaluate(() => window.__fakeFrames.length) === before, 'nothing sent for a bad value');
 
-    // The form remembers what was sent.
-    await page.reload();
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // The form shows what the device holds, and sending changes only what the form shows: zones and
+  // keys the form doesn't know stay as they were on the device.
+  {
+    const { page, errors } = await open(browser, '?fake=1&devsettings=1');
+    await connect(page);
     await page.click('#tab-device');
-    check(await page.$eval('#set-ftp', (e) => e.value) === '280', 'FTP remembered');
-    check(await page.$eval('#set-units', (e) => e.value) === 'imperial', 'units remembered');
+    await settingsLoaded(page);
+    check(await page.$eval('#set-ftp', (e) => e.value) === '300', 'FTP read from the device');
+    check(await page.$eval('#set-units', (e) => e.value) === 'imperial', 'units read from the device');
+    check(await page.$eval('#set-autopause', (e) => e.checked) === false, 'auto-pause read from the device');
+    await page.selectOption('#set-utc', '60');
+    await page.click('#settings-send');
+    await page.waitForFunction(() => /Saved on the device/.test(document.querySelector('#settings-result').textContent), null, { timeout: 15000 });
+    const sent = JSON.parse(await sentFile(page, 3));
+    check(sent.utc_offset_min === 60 && sent.ftp_w === 300 && sent.units === 'imperial' && sent.auto_pause === false,
+      'changed only the time zone: ' + JSON.stringify(sent));
+    check(JSON.stringify(sent.hr_zones_pct) === '[50,65,80,92]', 'zones kept: ' + JSON.stringify(sent.hr_zones_pct));
+    check(sent.future_key === 'kept', 'unknown key kept: ' + JSON.stringify(sent));
     check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
     await page.close();
   }
@@ -350,6 +384,7 @@ async function sendFile(page, file) {
     const { page } = await open(browser, '?fake=1&fail=9');
     await connect(page);
     await page.click('#tab-device');
+    await settingsLoaded(page);
     await page.click('#settings-send');
     await page.waitForFunction(() => /errors in that file/.test(document.querySelector('#settings-result').textContent), null, { timeout: 15000 });
     check(await page.$eval('#settings-result', (e) => e.classList.contains('error')), 'refusal styled as an error');

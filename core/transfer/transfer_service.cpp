@@ -25,6 +25,7 @@ Outgoing TransferService::on_control(std::span<const std::uint8_t> frame, std::u
     case kList:
     case kGet:
     case kMarkSynced:
+    case kReadSettings:
       if (receiver_.busy()) {
         o.control.push_back(error_note(kBusy));
         return o;

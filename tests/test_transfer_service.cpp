@@ -154,11 +154,11 @@ TEST_CASE("transfer service: disconnect resets both directions") {
   CHECK(f.svc.on_control(Bytes{0x04}, kMtu).control[0][0] == 0x14);
 }
 
-TEST_CASE("transfer service: counts rides marked synced") {
+TEST_CASE("transfer service: names the rides marked synced") {
   Fixture f;
   f.svc.on_control(named(0x06, "2024-01-01-000000.fit"), kMtu);
-  CHECK(f.svc.take_synced() == 1);
-  CHECK(f.svc.take_synced() == 0);
+  CHECK(f.svc.take_synced() == std::vector<std::string>{"2024-01-01-000000.fit"});
+  CHECK(f.svc.take_synced().empty());
 }
 
 TEST_CASE("transfer service: device checks use the real settings and pages parsers") {
@@ -246,4 +246,19 @@ TEST_CASE("transfer service: golden settings upload from the phone page") {
   const auto saved = st.read("settings.json");
   REQUIRE(saved.has_value());
   CHECK(*saved == navfix::read("phone_settings.json"));
+}
+
+TEST_CASE("transfer service: read settings is refused while a route comes in") {
+  Fixture f;
+  f.svc.on_control(start(Bytes(10, 0x20), 0, "r"), kMtu);
+  const Outgoing o = f.svc.on_control(Bytes{0x08}, kMtu);
+  REQUIRE(o.control.size() == 1);
+  CHECK(o.control[0][0] == 0x13);
+  CHECK(o.control[0][1] == 7);
+  const Outgoing after = f.svc.on_control(Bytes{0x03}, kMtu);
+  (void)after;
+  const Outgoing read = f.svc.on_control(Bytes{0x08}, kMtu);
+  REQUIRE_FALSE(read.control.empty());
+  CHECK(read.control[0][0] == 0x14);
+  CHECK(read.control[0][9] == 2);
 }

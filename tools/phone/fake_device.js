@@ -2,7 +2,9 @@
 // It answers like the device (core/transfer/transfer_service.cpp) and records every frame it is
 // sent in window.__fakeFrames. ?fail=N makes it answer the END with error N, ?faildata=N the
 // third data frame. It holds two rides (window.__fakeRides); ?rides=N holds N instead,
-// ?synced=1 marks the oldest one synced already, ?failget=N answers GET with error N.
+// ?synced=1 marks the oldest one synced already, ?failget=N answers GET with error N, ?dropget=1
+// drops the connection part way through the first GET. ?devsettings=1 starts with a settings.json
+// (otherwise there is none and READ_SETTINGS answers {}); a settings.json sent to it replaces it.
 (function () {
   'use strict';
   const params = new URLSearchParams(location.search);
@@ -13,6 +15,12 @@
   const MAX_PAYLOAD = 180;
   const saved = new Set();
   const failGet = +params.get('failget') || 0;
+  let dropGet = params.has('dropget');
+  let settingsText = params.has('devsettings')
+    ? JSON.stringify({ version: 1, units: 'imperial', theme: 'dark', utc_offset_min: -300, ftp_w: 300, max_hr: 181,
+      hr_zones_pct: [50, 65, 80, 92], wheel_mm: 2110, auto_pause: false, auto_pause_kmh: 5, future_key: 'kept' })
+    : null;
+  const disconnectListeners = [];
   window.__fakeFrames = [];
 
   // Rides: made-up bytes of a few kilobytes each, newest first, like rides/index.json.
@@ -85,8 +93,12 @@
   const errorNote = (code, text) => { const m = enc(text); notify([0x13, code, m.length, ...m]); };
 
   function onControl(b) {
-    if (b[0] === 0x04 || b[0] === 0x05 || b[0] === 0x06) {
+    if (b[0] === 0x04 || b[0] === 0x05 || b[0] === 0x06 || b[0] === 0x08) {
       if (out || t) { errorNote(7, 'busy'); return; }
+      if (b[0] === 0x08) {
+        startOut(new TextEncoder().encode(settingsText || '{}'), 2);
+        return;
+      }
       if (b[0] === 0x04) {
         startOut(new TextEncoder().encode(JSON.stringify({ version: 1, rides })), 0);
         return;
@@ -96,6 +108,14 @@
       if (b[0] === 0x05) {
         if (failGet) { errorNote(failGet, 'error'); return; }
         startOut(window.__fakeRides[ride.name], 1);
+        if (dropGet) {
+          dropGet = false;
+          setTimeout(() => {
+            out = null;
+            device.gatt.connected = false;
+            disconnectListeners.forEach((fn) => fn());
+          }, 5);
+        }
       } else {
         ride.synced = true;
         const n = enc(ride.name);
@@ -112,13 +132,14 @@
     }
     if (b[0] === 0x01) {
       const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-      t = { size: v.getUint32(1, true), format: b[9], name: new TextDecoder().decode(b.subarray(11, 11 + b[10])), received: 0, frames: 0 };
+      t = { size: v.getUint32(1, true), format: b[9], name: new TextDecoder().decode(b.subarray(11, 11 + b[10])), received: 0, frames: 0, bytes: [] };
       notify([0x10, MAX_PAYLOAD & 0xff, MAX_PAYLOAD >> 8]);
     } else if (b[0] === 0x02 && t) {
       if (failCode) {
         const msg = enc('error');
         notify([0x13, failCode, msg.length, ...msg]);
       } else {
+        if (t.format === 3) settingsText = new TextDecoder().decode(Uint8Array.from(t.bytes));
         const f = enc(fileName(t.name, t.format));
         notify([0x11, ...u32(t.received)]);
         notify([0x12, f.length, ...f]);
@@ -140,6 +161,7 @@
     }
     const before = t.received;
     t.received += b.length - 2;
+    if (t.format === 3) t.bytes.push(...b.subarray(2));
     if (Math.floor(t.received / 4096) !== Math.floor(before / 4096)) notify([0x11, ...u32(t.received)]);
   }
 
@@ -169,11 +191,14 @@
   const device = {
     id: 'fake-computerhog',
     name: 'ComputerHog',
-    addEventListener: () => {},
+    addEventListener: (type, fn) => { if (type === 'gattserverdisconnected') disconnectListeners.push(fn); },
     gatt: {
       connected: false,
       connect() {
         this.connected = true;
+        // A new connection has new characteristics: the old connection's listeners are gone.
+        listeners.length = 0;
+        outListeners.length = 0;
         return Promise.resolve({
           getPrimaryService: () => Promise.resolve({ getCharacteristic: (u) => Promise.resolve(characteristic(u)) }),
         });

@@ -1,10 +1,9 @@
-// The Device tab: send settings.json from a form, and pages.json from the page editor.
-// The form starts from what this phone sent last (or the device's defaults): the device cannot
-// send its settings back yet.
+// The Device tab: settings.json read from the device into a form and sent back, and pages.json
+// from the page editor. The form is filled from the device each time it connects, and a send
+// changes only what the form shows: zones and keys this page doesn't know are kept.
 (function () {
   'use strict';
   const { device, $ } = window.hog;
-  const KEY = 'hog.settings';
   const DEFAULTS = {
     version: 1, units: 'metric', theme: 'light', utc_offset_min: -new Date().getTimezoneOffset(),
     ftp_w: 250, max_hr: 190, hr_zones_pct: [60, 70, 80, 90], power_zones_pct: [55, 75, 90, 105, 120, 150],
@@ -16,8 +15,22 @@
     wheel_mm: ['Wheel circumference', 1000, 2500, 'mm'], auto_pause_kmh: ['Auto-pause speed', 1, 15, 'km/h'],
   };
 
-  function saved() {
-    try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { return Object.assign({}, DEFAULTS); }
+  let onDevice = null;  // the device's settings.json as last read, or null until read
+
+  function current() { return Object.assign({}, DEFAULTS, onDevice || {}); }
+
+  async function load() {
+    onDevice = null;
+    refresh();
+    $('settings-source').textContent = 'Reading the settings on the device...';
+    try {
+      onDevice = await device.readSettings();
+      show(current());
+      $('settings-source').textContent = 'These are the settings on the device. Change what you need and send.';
+    } catch (e) {
+      $('settings-source').textContent = (e && e.explain) || 'Could not read the settings. Reconnect and try again.';
+    }
+    refresh();
   }
 
   function offsetLabel(min) {
@@ -60,7 +73,7 @@
 
   // The form as a settings.json object, or a message about the first bad value.
   function read() {
-    const s = saved();
+    const s = current();
     s.units = $('set-units').value;
     s.theme = $('set-theme').value;
     s.utc_offset_min = Number($('set-utc').value);
@@ -75,8 +88,10 @@
         return { error: label + ' must be ' + lo + ' to ' + hi + ' ' + unit + '.' };
       }
     }
+    // The keys this page knows first, in its order, then anything else the device had.
     const ordered = {};
     for (const k of Object.keys(DEFAULTS)) ordered[k] = s[k];
+    for (const k of Object.keys(s)) if (!(k in ordered)) ordered[k] = s[k];
     return { settings: ordered };
   }
 
@@ -84,17 +99,17 @@
     e.preventDefault();
     const r = read();
     if (r.error) { result('settings-result', r.error, true); return; }
-    if (!device.connected) { result('settings-result', 'Connect the bike computer first.', true); return; }
+    if (!device.connected || !onDevice) { result('settings-result', 'Connect the bike computer first.', true); return; }
     $('settings-send').disabled = true;
     try {
       const bytes = new TextEncoder().encode(JSON.stringify(r.settings) + '\n');
       await device.sendFile(bytes, { format: 'settings', name: 'settings.json' });
-      try { localStorage.setItem(KEY, JSON.stringify(r.settings)); } catch (err) { /* private mode */ }
+      onDevice = r.settings;
       result('settings-result', 'Saved on the device. It uses them from its next start.', false);
     } catch (err) {
       result('settings-result', (err && err.explain) || 'Sending failed. Reconnect and try again.', true);
     }
-    $('settings-send').disabled = false;
+    refresh();
   }
 
   let pagesBytes = null;
@@ -129,14 +144,23 @@
 
   function refresh() {
     $('pages-send').disabled = !(device.connected && pagesBytes);
+    $('settings-send').disabled = !(device.connected && onDevice);
   }
 
   // From a copy of the repository the editor is next door; on the website it is at editor/.
   if (/\/tools\/phone\/[^/]*$/.test(location.pathname)) $('editor-link').href = '../page_editor/index.html';
-  show(saved());
+  show(current());
   $('set-autopause').addEventListener('change', () => { $('set-autopause-kmh').disabled = !$('set-autopause').checked; });
   $('settings-form').addEventListener('submit', sendSettings);
   $('pages-file').addEventListener('change', onPagesFile);
   $('pages-send').addEventListener('click', sendPages);
-  device.addEventListener('status', refresh);
+  device.addEventListener('status', (e) => {
+    if (e.detail.state === 'connected') {
+      load();
+    } else if (!device.connected) {
+      onDevice = null;
+      $('settings-source').textContent = 'Connect the bike computer to read its settings.';
+    }
+    refresh();
+  });
 })();

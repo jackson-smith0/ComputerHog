@@ -1,5 +1,6 @@
 #include "ui/app.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <utility>
 
@@ -169,7 +170,12 @@ void App::open_discard_confirm() {
 void App::save(Millis now) {
   engine_.stop(now);
   std::string title = "Ride ended";
-  if (recorder_ != nullptr) title = recorder_->finish(engine_, now) ? "Ride saved" : "Ride not saved";
+  summary_ride_.clear();
+  if (recorder_ != nullptr) {
+    const std::optional<std::string> path = recorder_->finish(engine_, now);
+    title = path ? "Ride saved" : "Ride not saved";
+    if (path) summary_ride_ = path->substr(path->rfind('/') + 1);
+  }
   const RideSnapshot& s = engine_.snapshot();
   std::string subtitle;
   if (s.utc_s) subtitle = format_ride_start(*s.utc_s - s.elapsed_ms / 1000, utc_offset_min_);
@@ -294,11 +300,15 @@ void App::handle_route_choice(ButtonEvent e) {
   back_to_ride();
 }
 
-void App::rides_synced(std::size_t n, Millis now) {
+void App::rides_synced(const std::vector<std::string>& names, Millis now) {
+  const std::size_t n = names.size();
   if (n == 0) return;
   screen_.show_banner("SYNCED", std::to_string(n) + (n == 1 ? " ride" : " rides"));
   banner_until_ = now + kBannerMs;
-  if (summary_) summary_->set_note(SummaryScreen::kUploadedNote);
+  // Only the ride on the summary reaching Strava changes what the summary says.
+  const bool this_ride = !summary_ride_.empty() &&
+                         std::find(names.begin(), names.end(), summary_ride_) != names.end();
+  if (summary_ && this_ride) summary_->set_note(SummaryScreen::kUploadedNote);
 }
 
 void App::config_received(const std::string& file, Millis now) {

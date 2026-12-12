@@ -323,7 +323,7 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     if (!shot("LAPS")) return 1;
     // Back to the top, then the phone page uploads the ride.
     app.handle({hog::Key::kLap, hog::Press::kShort}, t);
-    app.rides_synced(1, t);
+    app.rides_synced({app.summary_ride()}, t);
     if (!shot("SYNCED")) return 1;
   }
   std::printf("wrote 10 flow screenshots to %s\n", o.out.c_str());
@@ -531,7 +531,7 @@ std::unique_ptr<hog::PhoneBridge> start_bridge(const Options& o, hog::Storage& s
 
 void report(const hog::PhoneBridge::Result& r) {
   if (r.received) std::printf("received %s\n", r.received->c_str());
-  if (r.synced > 0) std::printf("%zu ride(s) marked synced\n", r.synced);
+  for (const std::string& name : r.synced) std::printf("%s marked synced\n", name.c_str());
   std::fflush(stdout);
 }
 
@@ -621,7 +621,7 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
           app.route_received(*r.received);
         }
       }
-      if (r.synced > 0) app.rides_synced(r.synced, sim);
+      app.rides_synced(r.synced, sim);
     }
 
     while (next_tick <= sim) {

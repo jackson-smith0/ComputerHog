@@ -34,6 +34,7 @@ Phone to device, on the control characteristic:
 | GET | `0x05`, `u8 name_len`, a ride file name from the list (for example `2026-12-11-073000.fit`); the device sends that file on Out |
 | MARK_SYNCED | `0x06`, `u8 name_len`, a ride file name; the device records that the ride is on Strava and answers DONE with the name |
 | ACK_IN | `0x07`, `u32 bytes_received`; the phone's acknowledgement of Out data, every 4096 bytes and at the end |
+| READ_SETTINGS | `0x08`; the device streams its `settings.json` on Out (kind 2), or `{}` when it has none |
 
 Phone to device, on the data characteristic:
 
@@ -49,7 +50,7 @@ Device to phone, as notifications on the control characteristic:
 | ACK | `0x11`, `u32 bytes_received`; every 4096 bytes and once more at END |
 | DONE | `0x12`, `u8 name_len`, the saved file name (for example `Sunday_loop.gpx`) |
 | ERROR | `0x13`, `u8 code`, `u8 msg_len`, a short English message |
-| OUT_START | `0x14`, `u32 size`, `u32 crc32`, `u8 kind` (0 ride list, 1 ride FIT file) |
+| OUT_START | `0x14`, `u32 size`, `u32 crc32`, `u8 kind` (0 ride list, 1 ride FIT file, 2 settings.json) |
 | OUT_END | `0x15`; sent after the last Out frame |
 
 Device to phone, as notifications on the Out characteristic:
@@ -99,6 +100,12 @@ device checks the whole file with the same parser it uses at start-up. Any probl
 file with error 9 and nothing is saved; otherwise it replaces the old file in one step (a power cut
 leaves the old or the new one) and answers DONE with `settings.json` or `pages.json`. The device
 shows "SETTINGS SAVED" or "PAGES SAVED" and uses the new file from its next start.
+
+## Reading settings
+
+Write READ_SETTINGS. The device answers OUT_START (kind 2), OUT frames and OUT_END, acknowledged
+with ACK_IN as for rides. The phone page fills its form from this file and, when sending, changes
+only the keys the form shows, so zones and keys it does not know are kept.
 
 ## Pulling rides
 

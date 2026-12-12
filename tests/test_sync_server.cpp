@@ -171,8 +171,8 @@ TEST_CASE("sync: mark synced answers done and updates the index") {
   CHECK(o.control[0][0] == 0x12);
   CHECK(std::string(o.control[0].begin() + 2, o.control[0].end()) == "2024-01-01-000000.fit");
   CHECK(f.idx.unsynced() == 1);
-  CHECK(f.srv.take_marked() == 1);
-  CHECK(f.srv.take_marked() == 0);
+  CHECK(f.srv.take_marked() == std::vector<std::string>{"2024-01-01-000000.fit"});
+  CHECK(f.srv.take_marked().empty());
   const Outgoing bad = f.srv.on_control(named(0x06, "nope.fit"), kMtu);
   REQUIRE(bad.control.size() == 1);
   CHECK(bad.control[0][1] == 10);
@@ -229,4 +229,26 @@ TEST_CASE("sync: get of a 3 MB ride holds one chunk") {
   CHECK(alloc::peak() - before < 8192);
   CHECK(got == big.size());
   CHECK(crc32_final(crc) == crc32(big));
+}
+
+TEST_CASE("sync: read settings streams settings.json as kind 2") {
+  Fixture f;
+  const std::string text = R"({ "version": 1, "units": "imperial", "ftp_w": 300 })";
+  f.st.write_atomic("settings.json", Bytes(text.begin(), text.end()));
+  Phone p{f.srv};
+  p.run({0x08});
+  REQUIRE(p.errors.empty());
+  CHECK(p.ended);
+  CHECK(p.kind == 2);
+  CHECK(std::string(p.got.begin(), p.got.end()) == text);
+  CHECK(p.crc == crc32(p.got));
+}
+
+TEST_CASE("sync: read settings with no settings file sends an empty object") {
+  Fixture f;
+  Phone p{f.srv};
+  p.run({0x08});
+  REQUIRE(p.errors.empty());
+  CHECK(p.kind == 2);
+  CHECK(std::string(p.got.begin(), p.got.end()) == "{}");
 }

@@ -274,6 +274,13 @@
       return Array.isArray(index.rides) ? index.rides : [];
     }
 
+    // The device's settings.json as an object ({} when it has none).
+    async readSettings() {
+      const bytes = await this.receive(P.readSettingsFrame(), 'settings');
+      const value = JSON.parse(new TextDecoder().decode(bytes));
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    }
+
     get(name, onProgress) {
       return this.receive(P.getFrame(name), 'fit', onProgress);
     }
