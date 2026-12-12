@@ -51,6 +51,8 @@
   function fileName(name, format) {
     let base = Array.from(name).map((c) => (/[A-Za-z0-9_-]/.test(c) ? c : c === ' ' ? '_' : '')).join('');
     base = base.replace(/^_+|_+$/g, '').slice(0, 40) || 'route';
+    if (format === 3) return 'settings.json';
+    if (format === 4) return 'pages.json';
     const ext = '.' + ['gpx', 'tcx', 'fit'][format];
     let f = base + ext;
     for (let n = 2; saved.has(f); n++) f = base + '-' + n + ext;

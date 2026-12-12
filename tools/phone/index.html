@@ -96,9 +96,51 @@
     </div>
 
     <div id="panel-device" role="tabpanel" aria-labelledby="tab-device" hidden>
-      <section class="card">
-        <p class="hint">Device settings appear here.</p>
+      <form id="settings-form" class="card" novalidate aria-labelledby="settings-h">
+        <h2 id="settings-h">Settings</h2>
+        <div class="grid2">
+          <label class="field">Units
+            <select id="set-units"><option value="metric">Metric (km)</option><option value="imperial">Imperial (mi)</option></select>
+          </label>
+          <label class="field">Screen
+            <select id="set-theme"><option value="light">Light</option><option value="dark">Dark</option></select>
+          </label>
+        </div>
+        <label class="field">Time zone
+          <select id="set-utc"></select>
+        </label>
+        <div class="grid2">
+          <label class="field">FTP (W)
+            <input id="set-ftp" type="number" inputmode="numeric" min="50" max="600" step="1">
+          </label>
+          <label class="field">Max heart rate
+            <input id="set-maxhr" type="number" inputmode="numeric" min="100" max="230" step="1">
+          </label>
+        </div>
+        <label class="field">Wheel circumference (mm)
+          <input id="set-wheel" type="number" inputmode="numeric" min="1000" max="2500" step="1">
+        </label>
+        <div class="grid2 align-end">
+          <label class="check"><input id="set-autopause" type="checkbox"> Auto-pause</label>
+          <label class="field">Pause below (km/h)
+            <input id="set-autopause-kmh" type="number" inputmode="decimal" min="1" max="15" step="0.5">
+          </label>
+        </div>
+        <button id="settings-send" type="submit" class="primary">Send settings</button>
+        <p id="settings-result" class="result" role="status" hidden></p>
+      </form>
+
+      <section class="card" aria-labelledby="pages-h">
+        <h2 id="pages-h">Data pages</h2>
+        <p class="hint">Choose the fields on each page in the <a id="editor-link" href="editor/">page editor</a>, save pages.json, then send it here.</p>
+        <label class="file-pick">
+          <input id="pages-file" type="file" accept=".json,application/json">
+          <span id="pages-file-name">Choose pages.json</span>
+        </label>
+        <button id="pages-send" type="button" class="primary" disabled>Send pages</button>
+        <p id="pages-result" class="result" role="status" hidden></p>
       </section>
+      <footer>The device uses new settings and pages from its next start.</footer>
     </div>
   </main>
   <script src="protocol.js"></script>
@@ -110,5 +152,6 @@
   <script src="app.js"></script>
   <script src="routes.js"></script>
   <script src="rides.js"></script>
+  <script src="settings.js"></script>
 </body>
 </html>

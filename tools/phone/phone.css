@@ -165,5 +165,22 @@ dd { margin: 2px 0 0; font-size: 19px; font-weight: 700; font-variant-numeric: t
 .ride-actions a { display: inline-flex; align-items: center; color: #fc5200; font-weight: 600; text-decoration: none; }
 .mini { height: 4px; margin-top: 6px; border-radius: 2px; background: var(--bg); overflow: hidden; }
 .mini > div { height: 100%; width: 0; background: var(--accent); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.align-end { align-items: end; }
+.field select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+}
+.check { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 12px 0 10px; font-weight: 600; }
+.check input { width: 22px; height: 22px; accent-color: var(--accent); }
+#settings-form .primary, #pages-send { margin-top: 6px; }
 footer { margin-top: 18px; text-align: center; color: var(--muted); font-size: 13px; }
 .bad-text { color: var(--alert); }

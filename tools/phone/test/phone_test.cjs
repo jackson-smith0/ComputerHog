@@ -292,6 +292,83 @@ async function sendFile(page, file) {
     await page.close();
   }
 
+  // ---- Device tab: settings and pages ----
+
+  // Bytes of the file sent with START format `fmt` (3 settings, 4 pages), from the fake's record.
+  const sentFile = (page, fmt) => page.evaluate((f) => {
+    const frames = window.__fakeFrames;
+    const at = frames.map((x) => x.ch === 0 && x.bytes[0] === 0x01 && x.bytes[9] === f).lastIndexOf(true);
+    if (at < 0) return null;
+    const out = [];
+    for (const x of frames.slice(at + 1)) {
+      if (x.ch === 0) break;
+      out.push(...x.bytes.subarray(2));
+    }
+    return new TextDecoder().decode(Uint8Array.from(out));
+  }, fmt);
+
+  {
+    const { page, errors } = await open(browser, '?fake=1');
+    await connect(page);
+    await page.click('#tab-device');
+    await page.selectOption('#set-units', 'imperial');
+    await page.selectOption('#set-theme', 'dark');
+    await page.selectOption('#set-utc', '-300');
+    await page.fill('#set-ftp', '280');
+    await page.fill('#set-maxhr', '184');
+    await page.fill('#set-wheel', '2096');
+    await page.fill('#set-autopause-kmh', '4');
+    await page.uncheck('#set-autopause');
+    check(await page.$eval('#set-autopause-kmh', (e) => e.disabled), 'speed greyed out without auto-pause');
+    await page.click('#settings-send');
+    await page.waitForFunction(() => /Saved on the device/.test(document.querySelector('#settings-result').textContent), null, { timeout: 15000 });
+    const sent = JSON.parse(await sentFile(page, 3));
+    const want = { version: 1, units: 'imperial', theme: 'dark', utc_offset_min: -300, ftp_w: 280, max_hr: 184,
+      hr_zones_pct: [60, 70, 80, 90], power_zones_pct: [55, 75, 90, 105, 120, 150], wheel_mm: 2096, auto_pause: false, auto_pause_kmh: 4 };
+    check(JSON.stringify(sent) === JSON.stringify(want), 'settings sent: ' + JSON.stringify(sent));
+    check(fs.existsSync(path.join(fixtures, '..', '..', 'core')), 'repo layout');
+
+    // A value out of range is caught on the phone and nothing is sent.
+    const before = await page.evaluate(() => window.__fakeFrames.length);
+    await page.fill('#set-ftp', '20');
+    await page.click('#settings-send');
+    const msg = await page.$eval('#settings-result', (e) => e.textContent);
+    check(/FTP/.test(msg) && /50 to 600/.test(msg), 'range message: ' + msg);
+    check(await page.evaluate(() => window.__fakeFrames.length) === before, 'nothing sent for a bad value');
+
+    // The form remembers what was sent.
+    await page.reload();
+    await page.click('#tab-device');
+    check(await page.$eval('#set-ftp', (e) => e.value) === '280', 'FTP remembered');
+    check(await page.$eval('#set-units', (e) => e.value) === 'imperial', 'units remembered');
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // The device refuses the settings: its reason is shown.
+  {
+    const { page } = await open(browser, '?fake=1&fail=9');
+    await connect(page);
+    await page.click('#tab-device');
+    await page.click('#settings-send');
+    await page.waitForFunction(() => /errors in that file/.test(document.querySelector('#settings-result').textContent), null, { timeout: 15000 });
+    check(await page.$eval('#settings-result', (e) => e.classList.contains('error')), 'refusal styled as an error');
+    await page.close();
+  }
+
+  // Send a pages.json made with the page editor.
+  {
+    const { page } = await open(browser, '?fake=1');
+    await connect(page);
+    await page.click('#tab-device');
+    const pages = '{"version":1,"pages":[{"name":"A","layout":"full","visible":true,"fields":["speed"]}]}\n';
+    await page.setInputFiles('#pages-file', { name: 'pages.json', mimeType: 'application/json', buffer: Buffer.from(pages) });
+    await page.click('#pages-send');
+    await page.waitForFunction(() => /Saved on the device/.test(document.querySelector('#pages-result').textContent), null, { timeout: 15000 });
+    check(await sentFile(page, 4) === pages, 'pages.json sent as is');
+    await page.close();
+  }
+
   await browser.close();
   if (failures.length) {
     console.error(failures.join('\n'));

@@ -14,6 +14,7 @@
       <input type="file" id="load-file" accept=".json,application/json" hidden>
       <button id="load" type="button">Load file</button>
       <button id="reset" type="button" class="quiet">Start over</button>
+      <button id="send-device" type="button">Send to device</button>
       <button id="save" type="button" class="primary">Save pages.json</button>
     </div>
   </header>
@@ -59,6 +60,9 @@
     </div>
   </div>
 
+  <script src="../phone/protocol.js"></script>
+  <script src="../phone/fake_device.js"></script>
+  <script src="../phone/device.js"></script>
   <script src="catalog.js"></script>
   <script src="editor.js"></script>
 </body>
