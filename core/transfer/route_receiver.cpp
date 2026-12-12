@@ -94,10 +94,14 @@ std::vector<Bytes> RouteReceiver::start(std::span<const std::uint8_t> frame, std
   t.crc = read_u32(frame, 5);
   const std::uint8_t format = frame[9];
   t.name.assign(reinterpret_cast<const char*>(frame.data() + kHeader), frame[10]);
-  if (t.size > kMaxFileBytes) return {error(kTooLarge)};
+  const bool config = format == kFormatSettings || format == kFormatPages;
+  if (format > 2 && !config) return {error(kNotARoute)};
+  if (config && !(format == kFormatSettings ? checks_.settings : checks_.pages)) {
+    return {error(kNotARoute)};
+  }
+  if (t.size > (config ? kMaxConfigBytes : kMaxFileBytes)) return {error(kTooLarge)};
   if (t.size == 0) return {error(kSizeMismatch)};
-  if (format > 2) return {error(kNotARoute)};
-  t.format = static_cast<CourseFormat>(format);
+  t.format = format;
   t.running_crc = kCrc32Init;
 
   st_.remove(kPartPath);  // left over from a power cut
@@ -130,9 +134,17 @@ std::vector<Bytes> RouteReceiver::finish() {
   if (crc32_final(t_->running_crc) != t_->crc) return {fail(kBadCrc)};
   const auto bytes = st_.read(kPartPath);
   if (!bytes || bytes->size() != t_->size) return {fail(kWriteFailed)};
-  if (!parse_course(*bytes, t_->name)) return {fail(kNotARoute)};
-
-  const std::string path = lib_.unique_path(t_->name, t_->format);
+  std::string path;
+  if (t_->format == kFormatSettings || t_->format == kFormatPages) {
+    const bool settings = t_->format == kFormatSettings;
+    const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+    std::string why;
+    if (!(settings ? checks_.settings : checks_.pages)(text, why)) return {fail(kBadSettings)};
+    path = settings ? "settings.json" : "pages.json";
+  } else {
+    if (!parse_course(*bytes, t_->name)) return {fail(kNotARoute)};
+    path = lib_.unique_path(t_->name, static_cast<CourseFormat>(t_->format));
+  }
   if (!st_.write_atomic(path, *bytes)) return {fail(kWriteFailed)};
   const std::uint32_t received = t_->received;
   drop();

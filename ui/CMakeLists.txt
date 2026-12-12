@@ -1,5 +1,5 @@
 # Layout math has no LVGL dependency and is always built, so host tests can link it.
-add_library(hog_layout STATIC layout.cpp pages_file.cpp)
+add_library(hog_layout STATIC layout.cpp pages_file.cpp config_checks.cpp)
 target_link_libraries(hog_layout PUBLIC hog_core PRIVATE cjson)
 hog_set_warnings(hog_layout)
 

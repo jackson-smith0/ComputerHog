@@ -32,6 +32,7 @@ add_executable(hog_tests
   test_nav_robustness.cpp
   test_ride_index.cpp
   test_sync_server.cpp
+  test_transfer_service.cpp
   ride_fixtures.cpp
   alloc_counter.cpp)
 target_link_libraries(hog_tests PRIVATE hog_core hog_layout hog_host doctest::doctest cjson)

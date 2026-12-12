@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -58,14 +59,29 @@ std::vector<std::uint8_t> error_note(Error e);
 inline constexpr std::uint32_t kMaxFileBytes = 4u * 1024 * 1024;
 inline constexpr std::uint32_t kAckEveryBytes = 4096;
 inline constexpr std::size_t kMaxNameBytes = 64;
+inline constexpr std::uint32_t kMaxConfigBytes = 64u * 1024;
+// START formats beyond the route formats 0 to 2 (CourseFormat).
+inline constexpr std::uint8_t kFormatSettings = 3;
+inline constexpr std::uint8_t kFormatPages = 4;
 
 }  // namespace transfer
+
+// Checks a settings.json or pages.json the phone sent. False, with the reason, if it has any
+// error: the file is then refused and the device keeps its current one.
+using ConfigCheck = std::function<bool(std::string_view text, std::string& why)>;
+struct ConfigChecks {
+  ConfigCheck settings;
+  ConfigCheck pages;
+};
 
 class RouteReceiver {
  public:
   static constexpr const char* kPartPath = "routes/incoming.part";
 
-  RouteReceiver(Storage& st, RouteLibrary& lib) : st_(st), lib_(lib) {}
+  // Without checks, settings and pages files are refused.
+  RouteReceiver(Storage& st, RouteLibrary& lib, ConfigChecks checks = {})
+      : st_(st), lib_(lib), checks_(std::move(checks)) {}
+  bool busy() const { return t_.has_value(); }
 
   // Each returns the notifications to send, in order.
   std::vector<std::vector<std::uint8_t>> on_control(std::span<const std::uint8_t> frame,
@@ -80,7 +96,7 @@ class RouteReceiver {
   struct Transfer {
     std::uint32_t size = 0;
     std::uint32_t crc = 0;
-    CourseFormat format = CourseFormat::kGpx;
+    std::uint8_t format = 0;
     std::string name;
     std::uint16_t next_seq = 0;
     std::uint32_t received = 0;
@@ -94,6 +110,7 @@ class RouteReceiver {
 
   Storage& st_;
   RouteLibrary& lib_;
+  ConfigChecks checks_;
   std::optional<Transfer> t_;
   std::optional<std::string> received_;
 };
