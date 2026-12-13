@@ -7,7 +7,17 @@
 (function () {
   'use strict';
   const params = new URLSearchParams(location.search);
-  const url = params.get('bridge');
+  let url = params.get('bridge');
+  // Back from Strava's sign-in: the address was left out of what went to Strava (it holds the
+  // token), so it comes back from this tab's session storage and goes back into the address.
+  if (!url && (params.has('code') || params.has('error'))) {
+    try { url = sessionStorage.getItem('hog.bridge'); } catch (e) { url = null; }
+    if (url) {
+      const u = new URL(location.href);
+      u.searchParams.set('bridge', url);
+      history.replaceState(null, '', u.toString());
+    }
+  }
   if (!url) return;
   const P = window.HogProtocol;
 

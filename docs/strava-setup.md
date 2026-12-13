@@ -88,5 +88,11 @@ the first point; the relay does not do that yet.
   exactly `jackson-smith0.github.io`.
 - **Uploads fail with "Authorization Error":** tap **Disconnect Strava**, then **Connect Strava**
   again.
+- **"Strava refused the relay's app settings":** `STRAVA_CLIENT_ID` or `STRAVA_CLIENT_SECRET` on
+  the Worker is wrong. Fix it (`npx wrangler secret put STRAVA_CLIENT_SECRET`) and tap Retry; your
+  Strava sign-in on the phone is kept.
+- **"The relay did not answer in time":** the relay or Strava took longer than 30 seconds (two
+  minutes for an upload). Tap Retry.
+- **"This browser cannot compress the ride":** uploading needs Chrome, or Safari 16.4 or later.
 - To stop uploads, tap **Disconnect Strava** on the page, and remove ComputerHog under
   [strava.com/settings/apps](https://www.strava.com/settings/apps).

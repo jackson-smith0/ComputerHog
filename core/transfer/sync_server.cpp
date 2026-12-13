@@ -1,6 +1,7 @@
 #include "core/transfer/sync_server.hpp"
 
 #include <algorithm>
+#include <optional>
 
 #include "core/transfer/crc32.hpp"
 #include "core/transfer/route_receiver.hpp"
@@ -130,8 +131,9 @@ Outgoing SyncServer::on_control(std::span<const std::uint8_t> frame, std::uint16
           kOutKindSettings, mtu, o);
     return o;
   }
-  index_.refresh();
   if (op == kList) {
+    // Only LIST describes rides it has not read yet; GET and MARK_SYNCED look up one ride.
+    index_.refresh();
     text_ = index_.to_json();
     const auto* p = reinterpret_cast<const std::uint8_t*>(text_.data());
     begin(static_cast<std::uint32_t>(text_.size()),
@@ -139,24 +141,25 @@ Outgoing SyncServer::on_control(std::span<const std::uint8_t> frame, std::uint16
     return o;
   }
   const auto name = ride_name(frame);
-  const auto& rides = index_.rides();
-  const auto it = name ? std::find_if(rides.begin(), rides.end(),
-                                      [&](const RideEntry& r) { return r.name == *name; })
-                       : rides.end();
-  if (it == rides.end()) {
-    o.control.push_back(error_note(kNoSuchRide));
-    return o;
-  }
   if (op == kMarkSynced) {
-    index_.mark_synced(*name);
+    // A ride not described yet (no LIST since start-up) is described first: only that one.
+    if (!name || (!index_.mark_synced(*name) && !(index_.current(*name) && index_.mark_synced(*name)))) {
+      o.control.push_back(error_note(kNoSuchRide));
+      return o;
+    }
     marked_.push_back(*name);
     Bytes done{kDone, static_cast<std::uint8_t>(name->size())};
     done.insert(done.end(), name->begin(), name->end());
     o.control.push_back(std::move(done));
     return o;
   }
+  const auto ride = name ? index_.current(*name) : std::nullopt;
+  if (!ride) {
+    o.control.push_back(error_note(kNoSuchRide));
+    return o;
+  }
   path_ = "rides/" + *name;
-  begin(it->size, it->crc, kOutKindFit, mtu, o);
+  begin(ride->size, ride->crc, kOutKindFit, mtu, o);
   return o;
 }
 

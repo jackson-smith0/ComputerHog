@@ -379,6 +379,103 @@ async function sendFile(page, file) {
     await page.close();
   }
 
+  // The device never gets further with the rides it has not read: the page stops listing.
+  {
+    const { page, errors } = await open(browser, '?fake=1&fake_strava=1&rides=3&pending=2&stuck=1', remember, CONNECTED);
+    await page.waitForFunction(() => /could not read 2 rides/.test(document.querySelector('#rides-summary').textContent), null, { timeout: 15000 });
+    await page.waitForTimeout(300);
+    const lists = await page.evaluate(() => window.__fakeLists);
+    check(lists === 2, 'listed twice, then stopped: ' + lists);
+    check(await page.$eval('#rides-refresh', (e) => !e.hidden), 'Refresh offered');
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // More rides waiting than the device lists at once: the rest are listed and uploaded after.
+  {
+    const { page, errors } = await open(browser, '?fake=1&fake_strava=1&rides=8&listmax=5', remember, CONNECTED);
+    await page.waitForFunction(() => /Every ride is on Strava/.test(document.querySelector('#rides-summary').textContent), null, { timeout: 30000 });
+    check((await markFrames(page)).length === 8, 'all eight marked: ' + (await markFrames(page)).length);
+    const summaryText = await page.$eval('#rides-summary', (e) => e.textContent);
+    check(/3 older rides are on Strava and not shown/.test(summaryText), 'summary: ' + summaryText);
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // The same, but every upload fails: the page stops after one list and says rides are left out.
+  {
+    const { page, errors } = await open(browser, '?fake=1&fake_strava=error&rides=8&listmax=5', remember, CONNECTED);
+    await page.waitForFunction(() => document.querySelectorAll('#rides-list button.retry').length === 5, null, { timeout: 15000 });
+    await page.waitForSelector('#rides-refresh:not([hidden])');
+    const summaryText = await page.$eval('#rides-summary', (e) => e.textContent);
+    check(/8 rides to upload\. 3 of them are not shown yet\./.test(summaryText), 'summary: ' + summaryText);
+    check(!/on Strava and not shown/.test(summaryText), 'rides left out are not called on Strava: ' + summaryText);
+    check(await page.evaluate(() => window.__fakeLists) === 1, 'listed once');
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // A relay call that never answers: the ride gets Retry, and the renewal lock is let go.
+  for (const [mode, strava] of [['hang', { ...CONNECTED, access_token: 'OLD', expires_at: 1000 }], ['hangupload', CONNECTED]]) {
+    const { page, errors } = await open(browser, '?fake=1&fake_strava=' + mode + '&rides=1&relaytimeout=300', remember, strava);
+    await page.waitForSelector('#rides-list button.retry', { timeout: 15000 });
+    const s = await rideStatus(page);
+    check(/did not answer in time/.test(s[0][1]), mode + ': status ' + s[0][1]);
+    await page.waitForSelector('#rides-refresh:not([hidden])');
+    check(await page.evaluate(() => HogStrava.connected()), mode + ': still connected');
+    const held = await page.evaluate(async () => (await navigator.locks.query()).held.length);
+    check(held === 0, mode + ': renewal lock let go: ' + held);
+    check(errors.length === 0, mode + ': browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // The relay's own Strava settings are refused: the rider is not signed out.
+  {
+    const { page, errors } = await open(browser, '?fake=1&fake_strava=relayfault&rides=1', remember, { ...CONNECTED, access_token: 'OLD', expires_at: 1000 });
+    await page.waitForSelector('#rides-list button.retry', { timeout: 15000 });
+    const s = await rideStatus(page);
+    check(/STRAVA_CLIENT_SECRET/.test(s[0][1]), 'relay fault shown: ' + s[0][1]);
+    check(await page.evaluate(() => HogStrava.connected()), 'refresh token kept');
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // An older sign-in sent late by another tab does not replace a newer one.
+  {
+    const ctx = await browser.newContext();
+    const a = await ctx.newPage();
+    const b = await ctx.newPage();
+    await a.goto(url('?fake_strava=1'));
+    await b.goto(url('?fake_strava=1'));
+    await b.evaluate((s) => localStorage.setItem('hog.strava', JSON.stringify(s)), { ...CONNECTED, refresh_token: 'R5', access_token: 'A5', expires_at: 2000000000 });
+    await a.evaluate((s) => new BroadcastChannel('hog.strava').postMessage(s), { ...CONNECTED, refresh_token: 'R3', access_token: 'A3', expires_at: 1900000000 });
+    await b.waitForTimeout(300);
+    const kept = await b.evaluate(() => JSON.parse(localStorage.getItem('hog.strava')).refresh_token);
+    check(kept === 'R5', 'newer sign-in kept: ' + kept);
+    await a.evaluate((s) => new BroadcastChannel('hog.strava').postMessage(s), { ...CONNECTED, refresh_token: 'R6', access_token: 'A6', expires_at: 2100000000 });
+    await b.waitForFunction(() => JSON.parse(localStorage.getItem('hog.strava')).refresh_token === 'R6');
+    await ctx.close();
+  }
+
+  // The simulator's address (with its token) is not sent to Strava, and comes back after.
+  {
+    const bridge = 'ws://127.0.0.1:9/?t=SECRETTOKEN';
+    const { page } = await open(browser, '?fake_strava=1&bridge=' + encodeURIComponent(bridge), remember, { relay: 'https://relay.fake', client_id: '999' });
+    const [redirect, kept] = await page.evaluate(() => {
+      let got = null;
+      window.__hogFakeAuthorize = (q) => { got = q.get('redirect_uri'); return ''; };
+      HogStrava.connectUrl();
+      return [got, sessionStorage.getItem('hog.bridge')];
+    });
+    check(redirect && !/bridge|SECRETTOKEN/.test(redirect), 'redirect without the bridge: ' + redirect);
+    check(kept === bridge, 'kept in this tab: ' + kept);
+    await page.goto(redirect + '&code=X&state=Y&scope=activity:write');
+    const back = new URL(page.url());
+    check(back.searchParams.get('bridge') === bridge, 'bridge back in the address: ' + page.url());
+    check(!back.searchParams.has('code'), 'code removed: ' + page.url());
+    await page.close();
+  }
+
   // Closing the page while Strava is still processing marks nothing.
   {
     const { page } = await open(browser, '?fake=1&fake_strava=slow&rides=1', remember, CONNECTED);

@@ -8,7 +8,7 @@
 // It holds two rides (window.__fakeRides); ?rides=N holds N instead, ?synced=1 marks the oldest one synced already, ?failget=N answers GET with error N, ?dropget=1
 // drops the connection part way through the first GET, ?failmark=N answers the first N MARK_SYNCED
 // with error 6, ?pending=N lists the N oldest rides only one LIST at a time (as a device still
-// reading them would), ?failmsg=text is the message sent with ?fail. ?devsettings=1 starts with a settings.json
+// reading them would; with ?stuck=1 it never gets to them), ?failmsg=text is the message sent with ?fail. ?devsettings=1 starts with a settings.json
 // (otherwise there is none and READ_SETTINGS answers {}); a settings.json sent to it replaces it.
 (function () {
   'use strict';
@@ -39,19 +39,20 @@
   const rides = [];
   window.__fakeRides = {};
   for (let i = 0; i < rideCount; i++) {
-    const day = 11 - i;
-    const name = `2026-12-${String(day).padStart(2, '0')}-073000.fit`;
-    const bytes = new Uint8Array(9000 + 1500 * i);
+    const when = Date.UTC(2026, 11, 11 - i, 7, 30);
+    const name = new Date(when).toISOString().slice(0, 10) + '-073000.fit';
+    const bytes = new Uint8Array(9000 + 1500 * (i % 8));
     for (let k = 0; k < bytes.length; k++) bytes[k] = (k * 31 + i * 7) & 0xff;
     window.__fakeRides[name] = bytes;
     rides.push({
-      name, size: bytes.length, crc: P.crc32(bytes), start: Date.UTC(2026, 11, day, 7, 30) / 1000,
+      name, size: bytes.length, crc: P.crc32(bytes), start: when / 1000,
       distance_m: 42195.5 - 10000 * i, moving_s: 5400 - 900 * i,
       synced: params.has('synced') && i === rideCount - 1,
     });
   }
   window.__fakeIndex = rides;
   let notRead = +params.get('pending') || 0;
+  const listMax = +params.get('listmax') || 100;
   let failMark = +params.get('failmark') || 0;  // answer the first N MARK_SYNCED with error 6
   window.__fakeLists = 0;
   let out = null;  // { bytes, sent, acked, seq }
@@ -116,11 +117,19 @@
         return;
       }
       if (b[0] === 0x04) {
-        // ?pending=N: the device has not read its N oldest rides yet; each LIST reads one more.
-        const shown = rides.slice(0, rides.length - notRead);
-        startOut(new TextEncoder().encode(JSON.stringify({ version: 1, more: 0, pending: notRead, rides: shown })), 0);
+        // ?pending=N: the device has not read its N oldest rides yet; each LIST reads one more
+        // (with ?stuck=1, none: as a device that cannot get past a bad ride would).
+        // Like the device, at most 100 rides (?listmax=N: N), every one not synced first.
+        const known = rides.slice(0, rides.length - notRead);
+        const waiting = known.filter((r) => !r.synced);
+        const done = known.filter((r) => r.synced);
+        const pick = new Set(waiting.slice(0, listMax).concat(done.slice(0, Math.max(0, listMax - waiting.length))));
+        const shown = known.filter((r) => pick.has(r));
+        const unlisted = Math.max(0, waiting.length - listMax);
+        const more = known.length - shown.length - unlisted;
+        startOut(new TextEncoder().encode(JSON.stringify({ version: 1, more, unlisted, pending: notRead, rides: shown })), 0);
         window.__fakeLists++;
-        if (notRead) notRead--;
+        if (notRead && !params.has('stuck')) notRead--;
         return;
       }
       const ride = rides.find((r) => r.name === nameOf(b));

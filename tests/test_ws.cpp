@@ -57,6 +57,7 @@ TEST_CASE("websocket: accept key from RFC 6455") {
 #include <unistd.h>
 
 #include <chrono>
+#include <memory>
 
 #include "tests/alloc_counter.hpp"
 
@@ -332,9 +333,90 @@ TEST_CASE("ws server: a connection that never finishes its handshake makes way")
     for (const auto& e : s.poll(20)) connected = connected || e.kind == WsServer::Event::kConnected;
   }
   CHECK(connected);
+  // Connected at once, without waiting for the idle one to time out; that one is closed after.
+  const auto later = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+  while (std::chrono::steady_clock::now() < later) s.poll(20);
   bool closed = false;
   idle.read(&closed);
   CHECK(closed);
+}
+
+TEST_CASE("ws server: many idle connections do not keep a real client out") {
+  WsServer s;
+  REQUIRE(s.listen(0));
+  std::vector<std::unique_ptr<Client>> idle;
+  for (int i = 0; i < 40; ++i) {
+    idle.push_back(std::make_unique<Client>(s.port()));
+    idle.back()->write("GET / HTTP/1.1\r\n");
+    s.poll(0);
+  }
+  Client real(s.port());
+  real.write(request(s, good_path(s)));
+  const auto start = std::chrono::steady_clock::now();
+  bool connected = false;
+  while (!connected && std::chrono::steady_clock::now() - start < std::chrono::seconds(2)) {
+    for (const auto& e : s.poll(10)) connected = connected || e.kind == WsServer::Event::kConnected;
+  }
+  CHECK(connected);
+  CHECK(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(500));
+}
+
+TEST_CASE("ws server: a second page while one is connected is told the bridge is busy") {
+  WsServer s;
+  REQUIRE(s.listen(0));
+  Client first(s.port());
+  open(s, first);
+  Client second(s.port());
+  second.write(request(s, good_path(s)));
+  const auto ev = pump(s);
+  CHECK_FALSE(has(ev, WsServer::Event::kConnected));
+  bool closed = false;
+  CHECK(text_of(second.read(&closed)).rfind("HTTP/1.1 503", 0) == 0);
+  CHECK(closed);
+  CHECK(s.has_client());
+}
+
+TEST_CASE("ws server: a client that stops answering pings is dropped") {
+  WsServer s;
+  REQUIRE(s.listen(0));
+  s.set_keepalive(std::chrono::milliseconds(60));
+  Client c(s.port());
+  open(s, c);
+  // Answers the first ping: still connected.
+  bool pinged = false;
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!pinged && std::chrono::steady_clock::now() < until) {
+    s.poll(10);
+    const Bytes got = c.read();
+    if (!got.empty() && got[0] == 0x89) {
+      pinged = true;
+      c.write(frame(0x8A, {}));
+    }
+  }
+  REQUIRE(pinged);
+  auto ev = pump(s, 5);
+  CHECK_FALSE(has(ev, WsServer::Event::kClosed));
+  CHECK(s.has_client());
+  // Then goes quiet: dropped after the next ping goes unanswered.
+  bool closed_event = false;
+  const auto later = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!closed_event && std::chrono::steady_clock::now() < later) {
+    for (const auto& e : s.poll(10)) closed_event = closed_event || e.kind == WsServer::Event::kClosed;
+  }
+  CHECK(closed_event);
+  CHECK_FALSE(s.has_client());
+}
+
+TEST_CASE("ws server: a close with a code a peer may not send is a protocol error") {
+  for (const Bytes& code : {Bytes{0, 0}, Bytes{0x03, 0xED}, Bytes{0x03, 0xEE}, Bytes{0x13, 0x88}}) {
+    WsServer s;
+    REQUIRE(s.listen(0));
+    Client c(s.port());
+    open(s, c);
+    c.write(frame(0x88, code));
+    pump(s);
+    CHECK(c.read() == Bytes{0x88, 2, 0x03, 0xEA});  // 1002
+  }
 }
 
 TEST_CASE("ws server: ping gets pong, close gets close") {

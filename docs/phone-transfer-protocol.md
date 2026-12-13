@@ -75,11 +75,12 @@ The CRC is CRC-32 as in zip and PNG (reflected, polynomial `0xEDB88320`, check v
 | 7 | busy | a request while another transfer is running (that transfer carries on) |
 | 8 | aborted | the phone sent ABORT, or a transfer in either direction did not move for 30 s (message `timed out`) |
 | 9 | file has errors | a settings.json or pages.json that the device cannot use in full; it keeps its current file. The message is the first problem found, for example `max_hr: 300 is outside 100 to 230, using 190` |
-| 10 | no such ride | GET or MARK_SYNCED names a ride that is not in the list or not a ride file name, or the ride was deleted while being sent |
+| 10 | no such ride | GET or MARK_SYNCED names a ride that is not on the device, is not a ride file name or cannot be read, or the ride was deleted while being sent |
 
 After any error the device deletes what it received and is ready for a new START. DATA frames that
 arrive after an error are ignored. A phone that goes quiet without disconnecting does not keep the
-device busy: after 30 s with no frame from the phone, the transfer is dropped with error 8.
+device busy: after 30 s with no frame from the phone and none sent to it, the transfer is dropped
+with error 8. A slow link that is still taking OUT frames is not dropped.
 
 ## A transfer
 
@@ -101,7 +102,7 @@ START with format 3 or 4 sends `settings.json` or `pages.json` the same way as a
 device checks the whole file with the same parser it uses at start-up. Any problem refuses the
 file with error 9, with the first problem as the message, and nothing is saved. Two exceptions:
 settings keys the device does not know are ignored, as at start-up, so a file read with
-READ_SETTINGS can always be sent back; and an empty settings file is refused. Otherwise otherwise it replaces the old file in one step (a power cut
+READ_SETTINGS can always be sent back; and an empty settings file is refused. Otherwise it replaces the old file in one step (a power cut
 leaves the old or the new one) and answers DONE with `settings.json` or `pages.json`. The device
 shows "SETTINGS SAVED" or "PAGES SAVED" and uses the new file from its next start.
 
@@ -116,17 +117,22 @@ use (it already ignores them and uses its defaults) are left out rather than sen
 
 1. Write LIST. The device answers OUT_START (kind 0), then OUT frames, then OUT_END. The bytes are
    the list of rides, newest first:
-   `{"version":1,"more":0,"pending":0,"rides":[{"name":"2026-12-11-073000.fit","size":123456,"crc":305419896,"start":1765438200,"distance_m":42195.5,"moving_s":5400,"synced":false}]}`.
+   `{"version":1,"more":0,"unlisted":0,"pending":0,"rides":[{"name":"2026-12-11-073000.fit","size":123456,"crc":305419896,"start":1765438200,"distance_m":42195.5,"moving_s":5400,"synced":false}]}`.
    `start` is Unix seconds (UTC). The list holds at most 100 rides: every ride with
-   `"synced": false` first, then the newest synced ones; `more` counts the synced rides left out.
+   `"synced": false` first, then the newest synced ones. `more` counts the synced rides left out
+   and `unlisted` the rides with `"synced": false` left out (more than 100 waiting). Once the
+   listed ones are synced, LIST again to get the rest.
    The ride being recorded (`current.fit`) and rides that could not be recovered after a power cut
    (`unrecovered-N.fit`) are never listed. A ride name is printable ASCII without `/`, `\` or `"`,
    at most 64 bytes, not starting with `.`, ending in `.fit`.
    The device describes each ride once, as it saves it. Rides that reached `rides/` another way
    are read a megabyte at a time, so one LIST never takes long: `pending` counts the rides not read
-   yet. While it is above 0, write LIST again after syncing the rides listed.
+   yet. While it is above 0 and going down, write LIST again after syncing the rides listed. Only
+   LIST reads new rides: GET and MARK_SYNCED read just the ride they name. A ride the device could
+   not read is left out of LIST (and not counted in `pending`) until its file changes.
 2. For each ride with `"synced": false`, write GET with its name. The device answers OUT_START
-   (kind 1, with the file's size and CRC), OUT frames and OUT_END.
+   (kind 1, with the file's size and CRC), OUT frames and OUT_END. If the file changed since the
+   ride was listed, OUT_START has its new size and CRC.
 3. While receiving, write ACK_IN with the total bytes received after every 4096 bytes and once at
    the end. The device never sends more than 4096 bytes past the last ACK_IN.
 4. Check the CRC. After the ride is on Strava (or Strava says it is a duplicate), write

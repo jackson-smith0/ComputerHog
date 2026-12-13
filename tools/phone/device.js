@@ -297,14 +297,18 @@
       }));
     }
 
-    // The rides on the device, newest first: { rides, more, pending }. The device lists at most
-    // 100 (every ride not synced first); `more` counts the synced ones left out and `pending` the
-    // rides it has not finished reading yet, which a later list includes.
+    // The rides on the device, newest first: { rides, more, unlisted, pending }. The device lists
+    // at most 100 (every ride not synced first); `more` counts the synced ones left out,
+    // `unlisted` the ones not synced left out, and `pending` the rides it has not finished
+    // reading yet. A later list includes both once rides are synced or read.
     async list() {
       const bytes = await this.receive(P.listFrame(), 'index');
       const index = JSON.parse(new TextDecoder().decode(bytes));
       const count = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
-      return { rides: Array.isArray(index.rides) ? index.rides : [], more: count(index.more), pending: count(index.pending) };
+      return {
+        rides: Array.isArray(index.rides) ? index.rides : [],
+        more: count(index.more), unlisted: count(index.unlisted), pending: count(index.pending),
+      };
     }
 
     // The device's settings.json as an object ({} when it has none).

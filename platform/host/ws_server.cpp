@@ -100,6 +100,7 @@ void set_nonblocking(int fd) {
 }  // namespace
 
 WsServer::~WsServer() {
+  for (const Pending& p : pending_) ::close(p.fd);
   if (client_ >= 0) ::close(client_);
   if (listen_fd_ >= 0) ::close(listen_fd_);
 }
@@ -114,7 +115,8 @@ bool WsServer::listen(std::uint16_t port) {
   addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   addr.sin_port = htons(port);
   if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) return false;
-  if (::listen(listen_fd_, 4) != 0) return false;
+  if (::listen(listen_fd_, 16) != 0) return false;
+  set_nonblocking(listen_fd_);
   socklen_t len = sizeof addr;
   ::getsockname(listen_fd_, reinterpret_cast<sockaddr*>(&addr), &len);
   port_ = ntohs(addr.sin_port);
@@ -135,6 +137,7 @@ void WsServer::drop_client(std::vector<Event>& events) {
   in_message_ = false;
   out_.clear();
   out_at_ = 0;
+  ping_sent_ = false;
   if (open_) events.push_back({Event::kClosed, {}});
   open_ = false;
 }
@@ -170,6 +173,8 @@ bool WsServer::flush() {
 }
 
 std::vector<WsServer::Event> WsServer::poll(int timeout_ms) {
+  using std::chrono::duration_cast;
+  using std::chrono::milliseconds;
   std::vector<Event> events;
   if (dropped_) {
     dropped_ = false;
@@ -177,32 +182,113 @@ std::vector<WsServer::Event> WsServer::poll(int timeout_ms) {
     return events;
   }
   const auto now = std::chrono::steady_clock::now();
-  if (client_ >= 0 && !open_) {
-    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
-        accepted_at_ + handshake_timeout_ - now).count();
-    if (left <= 0) {
-      drop_client(events);  // never finished its handshake: make way for the next client
-    } else if (timeout_ms < 0 || left < timeout_ms) {
-      timeout_ms = static_cast<int>(left);
+  // Connections that never finished their handshake make way for the next ones.
+  std::erase_if(pending_, [&](const Pending& p) {
+    if (now - p.at < handshake_timeout_) return false;
+    ::close(p.fd);
+    return true;
+  });
+  if (open_) {
+    if (ping_sent_ && now - ping_at_ >= keepalive_) {
+      drop_client(events);  // did not answer the ping: gone without closing
+      return events;
+    }
+    if (!ping_sent_ && now - heard_at_ >= keepalive_) {
+      if (!queue_frame(0x9, {})) {
+        drop_client(events);
+        return events;
+      }
+      ping_sent_ = true;
+      ping_at_ = now;
     }
   }
-  pollfd fd{};
-  fd.fd = client_ >= 0 ? client_ : listen_fd_;
-  fd.events = static_cast<short>(POLLIN | (client_ >= 0 && queued() > 0 ? POLLOUT : 0));
-  if (fd.fd < 0 || ::poll(&fd, 1, timeout_ms) <= 0) return events;
-  if (client_ < 0) {
-    client_ = ::accept(listen_fd_, nullptr, nullptr);
-    if (client_ >= 0) {
-      set_nonblocking(client_);
-      accepted_at_ = std::chrono::steady_clock::now();
-    }
-    return events;
+  auto until = [&](std::chrono::steady_clock::time_point when) {
+    const auto left = std::max<long long>(0, duration_cast<milliseconds>(when - now).count());
+    if (timeout_ms < 0 || left < timeout_ms) timeout_ms = static_cast<int>(left);
+  };
+  for (const Pending& p : pending_) until(p.at + handshake_timeout_);
+  if (open_) until((ping_sent_ ? ping_at_ : heard_at_) + keepalive_);
+
+  std::vector<pollfd> fds;
+  fds.push_back({listen_fd_, POLLIN, 0});
+  if (client_ >= 0) {
+    fds.push_back({client_, static_cast<short>(POLLIN | (queued() > 0 ? POLLOUT : 0)), 0});
   }
-  if ((fd.revents & POLLOUT) && !flush()) {
+  for (const Pending& p : pending_) fds.push_back({p.fd, POLLIN, 0});
+  if (listen_fd_ < 0 || ::poll(fds.data(), fds.size(), timeout_ms) <= 0) return events;
+
+  std::size_t i = 1;
+  if (client_ >= 0) serve_client(fds[i++].revents, events);
+  // Pending connections with something to read, by descriptor: reading one can promote it.
+  std::vector<int> ready;
+  for (; i < fds.size(); ++i) {
+    if (fds[i].revents & (POLLIN | POLLHUP | POLLERR)) ready.push_back(fds[i].fd);
+  }
+  for (const int fd : ready) {
+    const auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& p) { return p.fd == fd; });
+    if (it != pending_.end()) read_pending(*it, events);
+  }
+  if (fds[0].revents & POLLIN) accept_new();
+  return events;
+}
+
+void WsServer::accept_new() {
+  for (;;) {
+    const int fd = ::accept(listen_fd_, nullptr, nullptr);
+    if (fd < 0) return;
+    set_nonblocking(fd);
+    if (pending_.size() >= kMaxPending) {
+      ::close(pending_.front().fd);
+      pending_.erase(pending_.begin());
+    }
+    pending_.push_back({fd, {}, std::chrono::steady_clock::now()});
+  }
+}
+
+bool WsServer::read_pending(Pending& p, std::vector<Event>& events) {
+  const int fd = p.fd;
+  auto remove = [&] {
+    std::erase_if(pending_, [&](const Pending& q) { return q.fd == fd; });
+  };
+  std::uint8_t buf[4096];
+  for (;;) {
+    const ssize_t n = ::recv(fd, buf, sizeof buf, MSG_DONTWAIT);
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
+    if (n <= 0) {
+      ::close(fd);
+      remove();
+      return false;
+    }
+    p.in.insert(p.in.end(), buf, buf + n);
+    if (p.in.size() > kMaxHandshake) break;
+  }
+  const std::string_view text(reinterpret_cast<const char*>(p.in.data()), p.in.size());
+  if (text.find("\r\n\r\n") == std::string_view::npos && p.in.size() <= kMaxHandshake) return true;
+  if (open_ || client_ >= 0) {
+    // One client at a time: say so rather than leave the page waiting.
+    static constexpr char kBusy[] =
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    (void)::send(fd, kBusy, sizeof kBusy - 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+    ::close(fd);
+    remove();
+    return false;
+  }
+  client_ = fd;
+  in_ = std::move(p.in);
+  remove();
+  if (handshake(events)) {
+    heard_at_ = std::chrono::steady_clock::now();
+    read_frames(events);  // anything sent right after the handshake
+  }
+  return false;
+}
+
+void WsServer::serve_client(short revents, std::vector<Event>& events) {
+  if ((revents & POLLOUT) && !flush()) {
     drop_client(events);
-    return events;
+    return;
   }
-  if (!(fd.revents & (POLLIN | POLLHUP | POLLERR))) return events;
+  if (!(revents & (POLLIN | POLLHUP | POLLERR))) return;
   std::uint8_t buf[8192];
   std::size_t got = 0;
   while (client_ >= 0 && got < kReadPerPoll) {
@@ -210,17 +296,14 @@ std::vector<WsServer::Event> WsServer::poll(int timeout_ms) {
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) break;
     if (n <= 0) {
       drop_client(events);
-      return events;
+      return;
     }
     got += static_cast<std::size_t>(n);
+    heard_at_ = std::chrono::steady_clock::now();
+    ping_sent_ = false;
     in_.insert(in_.end(), buf, buf + n);
-    if (!open_ && !handshake(events)) {
-      if (client_ < 0) return events;
-      continue;
-    }
     read_frames(events);
   }
-  return events;
 }
 
 bool WsServer::handshake(std::vector<Event>& events) {
@@ -338,11 +421,19 @@ void WsServer::read_frames(std::vector<Event>& events) {
           in_message_ = false;
         }
         break;
-      case 0x8:  // close: answer with the same code, then hang up
+      case 0x8: {  // close: answer with the same code, then hang up
         if (payload.size() == 1) return fail(1002, events);
+        if (payload.size() >= 2) {
+          // RFC 6455 7.4: codes a peer may send. Anything else is a protocol error.
+          const int code = payload[0] << 8 | payload[1];
+          const bool valid = (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1011) ||
+                             (code >= 3000 && code <= 4999);
+          if (!valid) return fail(1002, events);
+        }
         queue_frame(0x8, std::span(payload).first(std::min<std::size_t>(payload.size(), 2)));
         drop_client(events);
         return;
+      }
       case 0x9:  // ping
         if (!queue_frame(0xA, payload)) {
           drop_client(events);

@@ -98,8 +98,10 @@ upload when you open the page, not on their own after a ride. A native iPhone ap
 
 Then open the page link the second command prints, `tools/phone/index.html?bridge=ws://127.0.0.1:8765/?t=...`,
 in Chrome on the same computer. The `t=` part is a random token made at each start: the bridge only answers a
-page that has it and was opened from this computer, so another website open in the browser can't read your
-rides or change the simulator's settings. The first command records the built-in test ride; the second shows
+page that has it, so another website open in the browser can't read your rides or change the simulator's
+settings. Keep the link to yourself: the bridge also refuses pages from other sites, but a sandboxed frame on
+any site can pass that check, so the token is what keeps them out. The page leaves it out of what it sends to
+Strava when you connect. One page at a time: a second one is told the bridge is busy. The first command records the built-in test ride; the second shows
 the device and serves the page. With your relay
 set up, the ride goes to your real Strava account. Add `&fake_strava=1` to try it against a pretend Strava
 instead. The `sim_bridge` test runs this whole path in CI.

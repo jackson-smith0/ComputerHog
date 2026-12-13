@@ -317,10 +317,146 @@ TEST_CASE("ride index: LIST is bounded and puts rides not on Strava first") {
   const std::string json = idx.to_json();
   CHECK(json.size() < 16 * 1024);
   CHECK(json.find("\"more\":50") != std::string::npos);
+  CHECK(json.find("\"unlisted\":0") != std::string::npos);
   for (int i = 0; i < 30; ++i) CHECK(json.find("ride-" + std::to_string(1000 + i) + ".fit") != std::string::npos);
   CHECK(json.find("ride-1149.fit") != std::string::npos);   // newest synced
   CHECK(json.find("ride-1079.fit") == std::string::npos);   // older synced, left out
   CHECK(json.find("ride-1080.fit") != std::string::npos);
+}
+
+TEST_CASE("ride index: rides not on Strava past the LIST limit are counted apart") {
+  MemStorage st;
+  RideIndex idx(st);
+  for (int i = 0; i < 140; ++i) {
+    RideEntry e;
+    e.name = "ride-" + std::to_string(1000 + i) + ".fit";
+    e.start_utc = 1700000000 + i;
+    e.synced = i >= 130;  // 130 waiting, 10 on Strava
+    idx.add(e);
+  }
+  const std::string json = idx.to_json();
+  // 100 listed, all waiting: 30 waiting rides and the 10 synced ones are left out.
+  CHECK(json.find("\"more\":10,") != std::string::npos);
+  CHECK(json.find("\"unlisted\":30,") != std::string::npos);
+  CHECK(json.find("ride-1139.fit") == std::string::npos);
+  CHECK(json.find("ride-1129.fit") != std::string::npos);
+  // Once the listed ones are on Strava, the rest are listed.
+  for (int i = 30; i < 130; ++i) idx.mark_synced("ride-" + std::to_string(1000 + i) + ".fit");
+  const std::string next = idx.to_json();
+  CHECK(next.find("\"unlisted\":0,") != std::string::npos);
+  CHECK(next.find("ride-1000.fit") != std::string::npos);
+}
+
+namespace {
+
+// Storage where one ride file reads fine up to an offset and fails after it, like a bad sector.
+class BadSectorStorage : public hog::test::CountingStorage {
+ public:
+  std::optional<std::vector<std::uint8_t>> read_at(std::string_view p, std::size_t o,
+                                                   std::size_t n) override {
+    if (p == bad_path && o + n > bad_from) {
+      ++bad_reads;
+      return std::nullopt;
+    }
+    return CountingStorage::read_at(p, o, n);
+  }
+  std::string bad_path;
+  std::size_t bad_from = 0;
+  int bad_reads = 0;
+};
+
+std::vector<std::uint8_t> padded_ride(std::size_t pad) {
+  std::vector<std::uint8_t> big(recorded_ride().begin(), recorded_ride().begin() + 14);
+  big.resize(14 + pad, 0);
+  big.insert(big.end(), recorded_ride().begin() + 14, recorded_ride().end());
+  return big;
+}
+
+}  // namespace
+
+TEST_CASE("ride index: a big ride that cannot be read does not hold up the others") {
+  BadSectorStorage st;
+  // Sorts first, is over the budget alone, and fails past 1000 KB.
+  put(st, "rides/a-bad.fit", padded_ride(1100 * 1024));
+  st.bad_path = "rides/a-bad.fit";
+  st.bad_from = 1000 * 1024;
+  for (const char* n : {"b.fit", "c.fit", "d.fit"}) put(st, std::string("rides/") + n, recorded_ride());
+  RideIndex idx(st);
+  idx.refresh();
+  CHECK(st.bad_reads == 1);
+  // The bad ride used this refresh's budget, so the rest are read by the next one.
+  CHECK(idx.pending() == 3);
+  CHECK(idx.refresh().size() == 3);
+  CHECK(idx.pending() == 0);
+  CHECK(idx.unreadable() == 1);
+  // Not read again while its file stays the same.
+  st.fit_read_ats = 0;
+  idx.refresh();
+  CHECK(st.bad_reads == 1);
+  CHECK(st.fit_read_ats == 0);
+  // GET does not read it either.
+  CHECK_FALSE(idx.current("a-bad.fit").has_value());
+  CHECK(st.bad_reads == 1);
+  // A new copy of the file (another size) is tried again.
+  put(st, "rides/a-bad.fit", recorded_ride());
+  idx.refresh();
+  CHECK(idx.rides().size() == 4);
+  CHECK(idx.unreadable() == 0);
+}
+
+TEST_CASE("ride index: a ride that changed size past the budget is not listed with its old size") {
+  MemStorage st;
+  put(st, "rides/a.fit", padded_ride(1536 * 1024));
+  put(st, "rides/b.fit", recorded_ride());
+  {
+    RideIndex idx(st);
+    REQUIRE(idx.refresh().size() == 1);  // a only: b waits for the next refresh
+    REQUIRE(idx.refresh().size() == 2);
+  }
+  // Both change; a uses the budget, so b's new size is not read yet.
+  put(st, "rides/a.fit", padded_ride(1600 * 1024));
+  std::vector<std::uint8_t> b2(recorded_ride().begin(), recorded_ride().end() - 100);
+  put(st, "rides/b.fit", b2);
+  RideIndex idx(st);
+  const auto& rides = idx.refresh();
+  REQUIRE(rides.size() == 1);
+  CHECK(rides[0].name == "a.fit");
+  CHECK(idx.pending() == 1);
+  CHECK(idx.to_json().find("b.fit") == std::string::npos);
+  // GET reads that one ride and sends its new size and CRC.
+  const auto b = idx.current("b.fit");
+  REQUIRE(b.has_value());
+  CHECK(b->size == b2.size());
+  CHECK(b->crc == crc32(b2));
+}
+
+TEST_CASE("ride index: the one-line index.json of the earlier format still loads") {
+  MemStorage st;
+  put(st, "rides/a.fit", std::vector<std::uint8_t>(10, 0));
+  put(st, "rides/b.fit", std::vector<std::uint8_t>(20, 0));
+  const std::string old =
+      R"({"version":1,"rides":[{"name":"a.fit","size":10,"crc":5,"start":1700000000,"distance_m":1.5,"moving_s":60,"synced":true},)"
+      R"({"name":"b.fit","size":20,"crc":6,"start":1700000100,"distance_m":2.5,"moving_s":70,"synced":false}]})";
+  put(st, RideIndex::kPath, std::vector<std::uint8_t>(old.begin(), old.end()));
+  RideIndex idx(st);
+  REQUIRE(idx.refresh().size() == 2);
+  CHECK(idx.rides()[0].name == "b.fit");
+  CHECK_FALSE(idx.rides()[0].synced);
+  CHECK(idx.rides()[1].synced);
+  CHECK(idx.rides()[1].crc == 5);  // taken from the file, not described again
+}
+
+TEST_CASE("ride index: braces and quotes inside names do not confuse the loader") {
+  MemStorage st;
+  put(st, "rides/a{b}.fit", std::vector<std::uint8_t>(10, 0));
+  {
+    RideIndex idx(st);
+    REQUIRE(idx.refresh().size() == 1);
+    idx.mark_synced("a{b}.fit");
+  }
+  RideIndex idx(st);
+  REQUIRE(idx.refresh().size() == 1);
+  CHECK(idx.rides()[0].synced);
 }
 
 TEST_CASE("ride index: 2000 rides load, refresh and list without a big memory peak") {

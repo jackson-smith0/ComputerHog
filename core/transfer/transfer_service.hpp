@@ -15,8 +15,9 @@ namespace hog {
 // operation runs at a time; another request meanwhile gets the busy error.
 class TransferService {
  public:
-  // A transfer the phone has not moved on for this long is dropped, so a phone that went quiet
-  // without disconnecting cannot keep the service busy.
+  // A transfer that has not moved for this long (no frame from the phone and none sent to it) is
+  // dropped, so a phone that went quiet without disconnecting cannot keep the service busy. A
+  // slow link that is still taking Out frames is not dropped.
   static constexpr std::uint32_t kStallMs = 30000;
 
   TransferService(Storage& st, RouteLibrary& lib, RideIndex& index, ConfigChecks checks)
@@ -24,7 +25,11 @@ class TransferService {
 
   Outgoing on_control(std::span<const std::uint8_t> frame, std::uint16_t mtu);
   Outgoing on_data(std::span<const std::uint8_t> frame);
-  Outgoing pump() { return sync_.pump(); }
+  Outgoing pump() {
+    Outgoing o = sync_.pump();
+    if (!o.out.empty()) touched_ = true;
+    return o;
+  }
   // Call now and then with a millisecond clock. Drops a stalled transfer and returns the ERROR
   // (8, "timed out") to send.
   Outgoing tick(std::uint32_t now_ms);
@@ -37,7 +42,7 @@ class TransferService {
  private:
   RouteReceiver receiver_;
   SyncServer sync_;
-  bool touched_ = true;  // a frame came from the phone since the last tick
+  bool touched_ = true;  // a frame came from the phone, or went out to it, since the last tick
   std::uint32_t last_ms_ = 0;
 };
 
