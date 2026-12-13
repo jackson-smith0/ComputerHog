@@ -9,9 +9,14 @@
   const params = new URLSearchParams(location.search);
   let url = params.get('bridge');
   // Back from Strava's sign-in: the address was left out of what went to Strava (it holds the
-  // token), so it comes back from this tab's session storage and goes back into the address.
-  if (!url && (params.has('code') || params.has('error'))) {
-    try { url = sessionStorage.getItem('hog.bridge'); } catch (e) { url = null; }
+  // token), so it comes back from what strava.js kept in this tab for this sign-in and goes back
+  // into the address. Only for the sign-in Strava answered, and only once.
+  if (!url && params.has('state')) {
+    try {
+      const kept = JSON.parse(sessionStorage.getItem('hog.bridge'));
+      if (kept && kept.state === params.get('state')) url = kept.bridge;
+      sessionStorage.removeItem('hog.bridge');
+    } catch (e) { url = null; }
     if (url) {
       const u = new URL(location.href);
       u.searchParams.set('bridge', url);

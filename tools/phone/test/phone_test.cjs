@@ -19,7 +19,24 @@ const failures = [];
 function check(cond, msg) {
   if (!cond) failures.push(msg);
 }
-const url = (query) => 'file://' + path.resolve(senderDir, 'index.html') + (query || '');
+// The page is served from a local web server, as GitHub Pages serves it, not opened as a file:
+// Chrome sometimes gives a file:// page fresh storage when it navigates back to itself (as the
+// pretend Strava sign-in does at once), which made the sign-in tests flaky.
+const http = require('http');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.cjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
+const root = path.resolve(senderDir);
+const server = http.createServer((req, res) => {
+  const file = path.join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+  if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    res.writeHead(404);
+    res.end();
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+  fs.createReadStream(file).pipe(res);
+});
+let base = '';
+const url = (query) => base + '/index.html' + (query || '');
 
 async function open(browser, query, init, arg) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -46,6 +63,8 @@ async function sendFile(page, file) {
 }
 
 (async () => {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  base = 'http://127.0.0.1:' + server.address().port;
   const browser = await playwright.chromium.launch();
 
   // A good send with the fake device.
@@ -457,22 +476,33 @@ async function sendFile(page, file) {
     await ctx.close();
   }
 
-  // The simulator's address (with its token) is not sent to Strava, and comes back after.
+  // The simulator's address (with its token) is not sent to Strava, and comes back after. The page
+  // leaves for Strava itself (location.href), as when the rider taps Connect Strava.
   {
     const bridge = 'ws://127.0.0.1:9/?t=SECRETTOKEN';
     const { page } = await open(browser, '?fake_strava=1&bridge=' + encodeURIComponent(bridge), remember, { relay: 'https://relay.fake', client_id: '999' });
     const [redirect, kept] = await page.evaluate(() => {
       let got = null;
-      window.__hogFakeAuthorize = (q) => { got = q.get('redirect_uri'); return ''; };
-      HogStrava.connectUrl();
-      return [got, sessionStorage.getItem('hog.bridge')];
+      window.__hogFakeAuthorize = (q) => {
+        got = q.get('redirect_uri');
+        const back = new URL(got);
+        back.searchParams.set('code', 'X');
+        back.searchParams.set('state', q.get('state'));
+        back.searchParams.set('scope', 'activity:write');
+        return back.toString();
+      };
+      const to = HogStrava.connectUrl();
+      setTimeout(() => { location.href = to; }, 0);
+      return [got, JSON.parse(sessionStorage.getItem('hog.bridge')).bridge];
     });
     check(redirect && !/bridge|SECRETTOKEN/.test(redirect), 'redirect without the bridge: ' + redirect);
-    check(kept === bridge, 'kept in this tab: ' + kept);
-    await page.goto(redirect + '&code=X&state=Y&scope=activity:write');
+    check(kept === bridge, 'kept for the sign-in: ' + kept);
+    const signedIn = await page.waitForFunction(() => /Connected to Strava/.test(document.querySelector('#strava-status').textContent), null, { timeout: 15000 }).then(() => true, () => false);
+    check(signedIn, 'connected after the sign-in: ' + await page.$eval('#strava-status', (e) => e.textContent));
     const back = new URL(page.url());
     check(back.searchParams.get('bridge') === bridge, 'bridge back in the address: ' + page.url());
     check(!back.searchParams.has('code'), 'code removed: ' + page.url());
+    check(await page.evaluate(() => sessionStorage.getItem('hog.bridge')) === null, 'kept address removed once used');
     await page.close();
   }
 
@@ -509,7 +539,8 @@ async function sendFile(page, file) {
     await page.click('#strava-save');
     await page.waitForSelector('#strava-connect:not([hidden])');
     await page.click('#strava-connect');
-    await page.waitForFunction(() => /Connected to Strava/.test(document.querySelector('#strava-status').textContent), null, { timeout: 15000 });
+    const connectedOk = await page.waitForFunction(() => /Connected to Strava/.test(document.querySelector('#strava-status').textContent), null, { timeout: 15000 }).then(() => true, () => false);
+    check(connectedOk, 'connected after the sign-in: ' + await page.$eval('#strava-status', (e) => e.textContent) + ' at ' + page.url() + ' errors ' + errors.join(' | '));
     check(!/code=/.test(page.url()), 'code removed from the address: ' + page.url());
     await waitStatuses(page, /On Strava/, 2);
     await page.click('#strava-disconnect');
@@ -646,6 +677,7 @@ async function sendFile(page, file) {
   }
 
   await browser.close();
+  server.close();
   if (failures.length) {
     console.error(failures.join('\n'));
     process.exit(1);

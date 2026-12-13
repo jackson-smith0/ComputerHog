@@ -93,13 +93,15 @@
     // Where to send the rider to allow uploads.
     connectUrl() {
       const s = load();
-      try {
-        const bridge = new URLSearchParams(location.search).get('bridge');
-        if (bridge) sessionStorage.setItem(BRIDGE_KEY, bridge);
-        else sessionStorage.removeItem(BRIDGE_KEY);
-      } catch (e) { /* private mode */ }
       const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
       try { localStorage.setItem(STATE_KEY, state); } catch (e) { /* private mode */ }
+      try {
+        // Kept in this tab with this sign-in's state, for bridge.js to put back when Strava
+        // answers it.
+        const bridge = new URLSearchParams(location.search).get('bridge');
+        if (bridge) sessionStorage.setItem(BRIDGE_KEY, JSON.stringify({ state, bridge }));
+        else sessionStorage.removeItem(BRIDGE_KEY);
+      } catch (e) { /* private mode */ }
       const q = new URLSearchParams({
         client_id: s.client_id,
         response_type: 'code',
