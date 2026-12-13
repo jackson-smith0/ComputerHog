@@ -4,8 +4,11 @@
 
 #define LV_COLOR_FORMAT_DEFAULT LV_COLOR_FORMAT_RGB565
 
+// The firmware sets its own allocator first (platform/cc700pro/lv_conf/lv_conf.h).
+#ifndef LV_USE_STDLIB_MALLOC
 #define LV_USE_STDLIB_MALLOC LV_STDLIB_BUILTIN
 #define LV_MEM_SIZE (256 * 1024U)
+#endif
 
 #define LV_DEF_REFR_PERIOD 33
 #define LV_DPI_DEF 143

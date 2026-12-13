@@ -5,3 +5,6 @@ out/
 .superpowers/
 __pycache__/
 hog_data/
+platform/cc700pro/sdkconfig
+platform/cc700pro/sdkconfig.old
+backups/

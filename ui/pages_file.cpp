@@ -110,14 +110,16 @@ PagesLoad parse_pages_json(std::string_view json) {
     const cJSON* field = nullptr;
     if (ok) {
       cJSON_ArrayForEach(field, fields) {
-        const auto id = cJSON_IsString(field) ? field_from_key(field->valuestring) : std::nullopt;
+        const std::string key = cJSON_IsString(field) ? field->valuestring : "";
+        // value_or rather than *id: GCC 14 at -Os (the firmware build) wrongly warns that the
+        // optional may be read uninitialised.
+        const auto id = field_from_key(key);
         if (!id) {
-          const std::string key = cJSON_IsString(field) ? field->valuestring : "";
           load.errors.push_back(page_ref(i, c.name) + ": unknown field \"" + key + "\"");
           ok = false;
           break;
         }
-        c.fields.push_back(*id);
+        c.fields.push_back(id.value_or(FieldId{}));
       }
     } else {
       load.errors.push_back(page_ref(i, c.name) + ": \"fields\" must be a list");

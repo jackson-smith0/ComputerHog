@@ -5,7 +5,10 @@
 #include <string>
 #include <vector>
 
+#include <fstream>
+
 #include "hal/mem_storage.hpp"
+#include "platform/cc700pro/main/fat_storage.hpp"
 #include "platform/host/dir_storage.hpp"
 
 using namespace hog;
@@ -67,6 +70,43 @@ TEST_CASE("storage: directory backend") {
   std::filesystem::remove_all(root);
   DirStorage st(root);
   exercise(st);
+  std::filesystem::remove_all(root);
+}
+
+TEST_CASE("storage: device FAT backend") {
+  const auto root = std::filesystem::temp_directory_path() / "hog_fat_storage_test";
+  std::filesystem::remove_all(root);
+  FatStorage st(root.string() + "/data");
+  exercise(st);
+  // rename onto an existing file replaces it, as FAT itself will not
+  CHECK(st.write_atomic("x", bytes("old")));
+  CHECK(st.write_atomic("y", bytes("new")));
+  CHECK(st.rename("y", "x"));
+  CHECK(text(st.read("x")) == "new");
+  CHECK_FALSE(st.exists("y"));
+  CHECK_FALSE(st.rename("missing", "x"));
+  CHECK(text(st.read("x")) == "new");
+  std::filesystem::remove_all(root);
+}
+
+TEST_CASE("storage: device FAT backend finishes a write cut between its renames") {
+  const auto root = std::filesystem::temp_directory_path() / "hog_fat_storage_cut";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root);
+  // The power went after settings.json became settings.json.old and before the new file,
+  // already synced as settings.json.tmp, took its name.
+  std::ofstream(root / "settings.json.old") << "{old}";
+  std::ofstream(root / "settings.json.tmp") << "{new}";
+  FatStorage st(root.string());
+  CHECK(st.exists("settings.json"));
+  CHECK(text(st.read("settings.json")) == "{new}");
+  CHECK(st.list("") == std::vector<std::string>{"settings.json"});
+  // A leftover .tmp alone is a write that never finished: the old state (no file) stands.
+  std::ofstream(root / "pages.json.tmp") << "{half";
+  CHECK_FALSE(st.exists("pages.json"));
+  CHECK(st.write_atomic("pages.json", bytes("{p}")));
+  CHECK(text(st.read("pages.json")) == "{p}");
+  CHECK(st.list("") == std::vector<std::string>{"pages.json", "settings.json"});
   std::filesystem::remove_all(root);
 }
 
