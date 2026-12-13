@@ -15,7 +15,8 @@ constexpr int kScreenH = 320;
 constexpr int kHintH = 24;
 constexpr int kMargin = 12;
 constexpr int kColW = 108;
-constexpr int kRowH = 46;
+constexpr int kRowH = 42;
+constexpr int kNoteH = 36;
 constexpr int kLapRowH = 22;
 
 lv_obj_t* text(lv_obj_t* parent, const lv_font_t* font, lv_color_t color, const std::string& s) {
@@ -70,7 +71,7 @@ SummaryScreen::SummaryScreen(const std::string& title, const std::string& subtit
 
   content_ = lv_obj_create(root_);
   lv_obj_remove_style_all(content_);
-  lv_obj_set_size(content_, kScreenW, kScreenH - kHintH);
+  lv_obj_set_size(content_, kScreenW, kScreenH - kHintH - kNoteH);
   lv_obj_set_scrollbar_mode(content_, LV_SCROLLBAR_MODE_OFF);
   lv_obj_set_scroll_dir(content_, LV_DIR_VER);
 
@@ -81,7 +82,7 @@ SummaryScreen::SummaryScreen(const std::string& title, const std::string& subtit
       FieldId::kDistance,  FieldId::kMovingTime, FieldId::kAvgSpeed,       FieldId::kMaxSpeed,
       FieldId::kAscent,    FieldId::kKilojoules, FieldId::kAvgPower,       FieldId::kNormalizedPower,
       FieldId::kAvgHeartRate, FieldId::kMaxHeartRate};
-  int y = 58;
+  int y = 54;
   for (std::size_t i = 0; i < std::size(kStats); ++i) {
     const FormattedField f = format_field(kStats[i], totals, units);
     const int x = kMargin + static_cast<int>(i % 2) * (kColW + 4);
@@ -141,7 +142,28 @@ SummaryScreen::SummaryScreen(const std::string& title, const std::string& subtit
   lv_obj_set_style_bg_color(hint_bar, p.surface, 0);
   lv_obj_t* hint = text(hint_bar, &hog_text_12, p.text_muted, "Power and Lap scroll    Start: done");
   lv_obj_center(hint);
+
+  lv_obj_t* note_bar = lv_obj_create(root_);
+  lv_obj_remove_style_all(note_bar);
+  lv_obj_set_size(note_bar, kScreenW, kNoteH);
+  lv_obj_set_pos(note_bar, 0, kScreenH - kHintH - kNoteH);
+  lv_obj_set_style_bg_opa(note_bar, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(note_bar, p.bg, 0);
+  lv_obj_set_style_border_side(note_bar, LV_BORDER_SIDE_TOP, 0);
+  lv_obj_set_style_border_width(note_bar, 1, 0);
+  lv_obj_set_style_border_color(note_bar, p.divider, 0);
+  note_ = text(note_bar, &hog_text_12, p.accent, kUploadNote);
+  lv_obj_set_width(note_, kScreenW - 2 * kMargin);
+  lv_label_set_long_mode(note_, LV_LABEL_LONG_MODE_WRAP);
+  lv_obj_set_style_text_align(note_, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_center(note_);
 }
+
+void SummaryScreen::set_note(const std::string& note) {
+  lv_label_set_text(note_, note.c_str());
+}
+
+std::string SummaryScreen::note() const { return lv_label_get_text(note_); }
 
 SummaryScreen::~SummaryScreen() {
   if (root_ != nullptr) lv_obj_delete(root_);

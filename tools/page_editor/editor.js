@@ -415,12 +415,39 @@
     reader.readAsText(file);
   }
 
-  function save() {
-    // Same form as the firmware writes: "kind" only for route pages.
+  // Same form as the firmware writes: "kind" only for route pages.
+  function pagesJson() {
     const data = { version: 1, pages: state.pages.map((p) => Object.assign(
       { name: p.name }, kindOf(p) === 'data' ? {} : { kind: p.kind },
       { layout: p.layout, visible: p.visible, fields: p.fields })) };
-    const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
+    return JSON.stringify(data, null, 2) + '\n';
+  }
+
+  // Sends pages.json straight to the bike computer over Bluetooth (tools/phone/device.js).
+  let device = null;
+  async function sendToDevice() {
+    if (!window.HogDevice || !navigator.bluetooth) {
+      notice("This browser can't use Bluetooth. Save pages.json and send it from the ComputerHog phone page, or use Chrome.");
+      return;
+    }
+    device = device || new window.HogDevice();
+    $('send-device').disabled = true;
+    try {
+      if (!device.connected && !(await device.connect())) {
+        notice('Could not connect to the bike computer. Is it on and close by?');
+      } else {
+        notice('Sending...');
+        await device.sendFile(new TextEncoder().encode(pagesJson()), { format: 'pages', name: 'pages.json' });
+        notice('Sent to the device. It shows these pages from its next start.');
+      }
+    } catch (e) {
+      notice((e && e.explain) || 'Sending failed. Try again.');
+    }
+    $('send-device').disabled = false;
+  }
+
+  function save() {
+    const blob = new Blob([pagesJson()], { type: 'application/json' });
     const a = el('a', { href: URL.createObjectURL(blob), download: 'pages.json' }, document.body);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
@@ -447,6 +474,7 @@
   }
   $('add-page').addEventListener('click', () => { $('add-menu').hidden = !$('add-menu').hidden; });
   $('save').addEventListener('click', save);
+  $('send-device').addEventListener('click', sendToDevice);
   $('load').addEventListener('click', () => $('load-file').click());
   $('load-file').addEventListener('change', (e) => {
     if (e.target.files[0]) load(e.target.files[0]);

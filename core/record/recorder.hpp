@@ -1,8 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 
 #include "core/record/fit.hpp"
 #include "core/ride/ride_engine.hpp"
@@ -36,6 +39,11 @@ class Recorder {
   // Closes a ride left open by a power cut or crash. Returns the saved file's path.
   std::optional<std::string> recover();
   bool active() const { return open_; }
+  // Called with each ride's path and whole file right after it is saved (by finish or
+  // recover), while the file is still in memory: the ride index describes it from these
+  // bytes instead of reading the file back later.
+  using SavedHook = std::function<void(std::string_view path, std::span<const std::uint8_t> file)>;
+  void set_on_saved(SavedHook hook) { on_saved_ = std::move(hook); }
 
   static constexpr const char* kCurrentFit = "rides/current.fit";
   static constexpr const char* kCurrentState = "rides/current.state";
@@ -65,6 +73,7 @@ class Recorder {
   Millis last_sync_ = 0;
   std::size_t fit_bytes_ = 0;             // bytes of current.fit known to be whole messages
   std::vector<std::uint8_t> pending_;  // encoded but not yet appended (retried after a failure)
+  SavedHook on_saved_;
 };
 
 }  // namespace hog

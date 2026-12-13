@@ -30,8 +30,13 @@ add_executable(hog_tests
   test_crc32.cpp
   test_route_receiver.cpp
   test_nav_robustness.cpp
+  test_ride_index.cpp
+  test_sync_server.cpp
+  test_transfer_service.cpp
+  test_ws.cpp
+  ride_fixtures.cpp
   alloc_counter.cpp)
-target_link_libraries(hog_tests PRIVATE hog_core hog_layout hog_host doctest::doctest)
+target_link_libraries(hog_tests PRIVATE hog_core hog_layout hog_host doctest::doctest cjson)
 # Project code builds without exceptions (as on ESP-IDF); REQUIRE then aborts the run on failure.
 target_compile_definitions(hog_tests PRIVATE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS)
 target_compile_definitions(hog_tests PRIVATE HOG_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
@@ -41,24 +46,29 @@ add_test(NAME hog_tests COMMAND hog_tests)
 set_tests_properties(hog_tests PROPERTIES FIXTURES_SETUP fit_sample)
 
 # Golden Bluetooth transfer frames made by the route sender's own encoder
-# (tools/route_sender/protocol.js), so the C++ receiver is tested against the real page.
+# (tools/phone/protocol.js), so the C++ receiver is tested against the real page.
 find_program(NODE_EXECUTABLE node)
 if(NODE_EXECUTABLE)
   set(frames ${CMAKE_BINARY_DIR}/route_frames)
-  set(make_frames ${PROJECT_SOURCE_DIR}/tools/route_sender/make_frames.cjs)
+  set(make_frames ${PROJECT_SOURCE_DIR}/tools/phone/make_frames.cjs)
   add_test(NAME route_frames COMMAND ${CMAKE_COMMAND} -E chdir ${CMAKE_CURRENT_SOURCE_DIR}/fixtures
     sh -c "mkdir -p ${frames} && \
       ${NODE_EXECUTABLE} ${make_frames} nav_route.gpx gpx 'Sunday loop' 180 ${frames}/gpx.frames && \
       ${NODE_EXECUTABLE} ${make_frames} nav_route_cues.tcx tcx 'Col du Test' 180 ${frames}/tcx.frames && \
-      ${NODE_EXECUTABLE} ${make_frames} nav_route.fit fit course 180 ${frames}/fit.frames")
+      ${NODE_EXECUTABLE} ${make_frames} nav_route.fit fit course 180 ${frames}/fit.frames && \
+      ${NODE_EXECUTABLE} ${make_frames} phone_settings.json settings settings.json 180 ${frames}/settings.frames && \
+      ${NODE_EXECUTABLE} ${make_frames} --sync 2024-01-01-000000.fit ${frames}/sync.frames")
   # Ordering only: if Node fails, hog_tests still runs and its golden-frame test says why.
   set_tests_properties(hog_tests PROPERTIES DEPENDS route_frames)
   target_compile_definitions(hog_tests PRIVATE HOG_HAVE_NODE=1)
 
-  add_test(NAME route_sender
-    COMMAND ${NODE_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/route_sender/test/sender_test.cjs
-            ${PROJECT_SOURCE_DIR}/tools/route_sender ${CMAKE_CURRENT_SOURCE_DIR}/fixtures)
-  set_tests_properties(route_sender PROPERTIES SKIP_RETURN_CODE 77)
+  add_test(NAME strava_relay COMMAND ${NODE_EXECUTABLE} --test
+    ${PROJECT_SOURCE_DIR}/tools/strava_relay/test/worker_test.mjs)
+
+  add_test(NAME phone_page
+    COMMAND ${NODE_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/phone/test/phone_test.cjs
+            ${PROJECT_SOURCE_DIR}/tools/phone ${CMAKE_CURRENT_SOURCE_DIR}/fixtures)
+  set_tests_properties(phone_page PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # Independent decode of FIT files written by our encoder (skipped without Python fitdecode).
@@ -138,4 +148,18 @@ if(HOG_BUILD_SIM)
   add_test(NAME sim_nav
     COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:hog_sim> -DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures
             -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sim_nav.cmake)
+endif()
+
+if(HOG_BUILD_SIM AND NODE_EXECUTABLE)
+  set(bridge_python "")
+  if(Python3_FOUND)
+    set(bridge_python ${Python3_EXECUTABLE})
+  endif()
+  add_test(NAME sim_bridge
+    COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:hog_sim> -DDATA=${CMAKE_BINARY_DIR}/sim_bridge
+            -DNODE=${NODE_EXECUTABLE} -DCLIENT=${CMAKE_CURRENT_SOURCE_DIR}/sim_bridge_client.mjs
+            -DPHONE=${PROJECT_SOURCE_DIR}/tools/phone -DSETTINGS=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/phone_settings.json
+            -DPYTHON=${bridge_python} -DCHECK=${CMAKE_CURRENT_SOURCE_DIR}/fit_check.py
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sim_bridge.cmake)
+  set_tests_properties(sim_bridge PROPERTIES TIMEOUT 120)
 endif()

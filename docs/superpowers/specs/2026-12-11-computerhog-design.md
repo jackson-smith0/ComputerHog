@@ -57,8 +57,8 @@ This is my proposed answer to "what else should a bike computer do". Edit freely
 - Navigation: import GPX, TCX and FIT courses. Route line page with heading-up view, turn prompts with beep (from the file's cues where present, computed from route shape for plain GPX such as Strava exports), distance to next turn, off-course alert with a pointer back to the route, distance and climbing remaining.
 - Route elevation profile and a climb view (upcoming climbs detected from the route, gradient colored, distance and meters to the top)
 - Turn prompts float over every page as a banner, so the rider gets directions on data pages too, not only on the route page
-- Routes sent from the phone over Bluetooth: a custom GATT service on the device (start, numbered chunks, end, with acknowledgements every 4 KB and a CRC32 check, files up to 4 MB, see `docs/route-transfer-protocol.md`) and a web page on GitHub Pages that sends GPX, TCX or FIT files with Web Bluetooth. On iPhone it runs in the Bluefy browser, because Safari's engine (used by every iPhone browser, Chrome included) has no Web Bluetooth; on Android and computers it runs in Chrome.
-- Getting files on and off: Wi-Fi web page served by the device (upload routes, download rides, edit settings and data pages), USB drive mode, automatic Strava upload after a ride when home Wi-Fi is in range
+- Routes sent from the phone over Bluetooth: a custom GATT service on the device (start, numbered chunks, end, with acknowledgements every 4 KB and a CRC32 check, files up to 4 MB, see `docs/phone-transfer-protocol.md`) and a web page on GitHub Pages that sends GPX, TCX or FIT files with Web Bluetooth. On iPhone it runs in the Bluefy browser, because Safari's engine (used by every iPhone browser, Chrome included) has no Web Bluetooth; on Android and computers it runs in Chrome.
+- Phone sync and automatic Strava upload, the way Garmin does it, with no home Wi-Fi: the same Bluetooth service also lists rides, sends them to the phone with flow control and a CRC32 check, records which are on Strava, and takes `settings.json` and `pages.json` (checked before saving). The phone page pulls new rides when it is opened and uploads them to Strava (gzipped FIT) through a small relay on the rider's own Cloudflare account, which holds the Strava app secret for the token swap. A ride Strava reports as a duplicate counts as synced.
 - Buttons-first controls that work with gloves and rain; touch as an extra (swipe between pages)
 - Light theme for sun, dark theme for night, backlight control, sleep and wake
 
@@ -67,7 +67,8 @@ This is my proposed answer to "what else should a bike computer do". Edit freely
 - Structured workouts with target gauge
 - ANT+ extras through the helper chip: electronic shifting, rear radar
 - Pulling routes straight from Strava and RideWithGPS accounts over Wi-Fi
-- A native iPhone app with a Share extension, so a route goes from the Strava or RideWithGPS app to the device in one tap (needs a Mac with Xcode to build). It speaks the same route transfer protocol as the web page.
+- A native iPhone app with a Share extension, so a route goes from the Strava or RideWithGPS app to the device in one tap, and rides sync to Strava in the background after a ride like Garmin Connect (needs a Mac with Xcode to build). It speaks the same transfer protocol as the web page.
+- Wi-Fi web page served by the device (upload routes, download rides, edit settings and data pages) and USB drive mode
 
 **Not planned**
 - On-device rerouting, phone notifications, live tracking
@@ -89,7 +90,7 @@ Each phase gets its own detailed task plan (superpowers:writing-plans) and is bu
 3. **Navigation.** Course import, route page, cues, floating turn prompts, off-course and wrong-way alerts, elevation profile, climb view, route list, the Bluetooth route transfer protocol (host-tested; the radio comes in Phase 4) and the web route sender.
 4. **Hardware bring-up** (needs the device and your computer for USB). Verify the chip and back up stock firmware, then display, touch, buttons, backlight, GNSS, helper-chip link (keys, battery, barometer, power off, buzzer), eMMC. First GPS-only ride.
 5. **Bluetooth sensors on device.** NimBLE central, pairing screens, reconnect behavior.
-6. **Sync.** Wi-Fi web page, USB drive mode, Strava upload.
+6. **Phone sync and Strava upload.** Rides to the phone page over Bluetooth and on to Strava through the relay, settings and pages from the phone, and a simulator bridge so the whole path runs on a computer before the radio exists. Wi-Fi web page and USB drive mode moved to Later.
 7. **Power and polish.** Sleep, battery estimate, watchdog and recovery, long-ride soak tests.
 
 ## Buying and first-contact checklist (you)
@@ -102,7 +103,7 @@ Each phase gets its own detailed task plan (superpowers:writing-plans) and is bu
 
 - `HighwayStar/c606-oss`: `docs/HARDWARE.md` (pin map, panel bus, helper-chip frame format `A5 N 6F DIR TYPE CMD payload CRC16/XMODEM`), `docs/FLASHING.md`, `flash_poc.py` (backup and restore flow), board drivers under `main/`
 - `enavarro222/opencc600`: `docs/CC700PRO.md`, `docs/NRF_FIRMWARE.md`, `docs/POWER.md`, `docs/REVERSE_NOTES.md` for barometer (SPL06-001) decoding and power behavior
-- ESP-IDF components: `esp_lcd` (ST7789 on 8-bit i80), NimBLE host, `esp_http_server`, TinyUSB mass storage, SDMMC for eMMC
+- ESP-IDF components: `esp_lcd` (ST7789 on 8-bit i80), NimBLE host, SDMMC for eMMC (later: `esp_http_server` and TinyUSB mass storage for the Wi-Fi page and USB drive mode)
 - LVGL 9 SDL driver for the simulator
 - FIT protocol written from the public specification (own minimal encoder)
 

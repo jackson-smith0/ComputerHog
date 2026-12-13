@@ -11,6 +11,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -27,8 +28,10 @@
 #include "hal/mem_storage.hpp"
 #include "platform/host/dir_storage.hpp"
 #include "platform/sim/headless.hpp"
+#include "platform/sim/phone_bridge.hpp"
 #include "platform/sim/sdl_input.hpp"
 #include "ui/app.hpp"
+#include "ui/config_checks.hpp"
 #include "ui/layout.hpp"
 #include "ui/nav_banner.hpp"
 #include "ui/pages_file.hpp"
@@ -61,6 +64,7 @@ struct Options {
   std::vector<int> at;
   std::string out = "out/screens";
   int scale = 1;
+  int bridge = -1;  // phone bridge port; 0 picks a free one
 };
 
 void usage() {
@@ -72,6 +76,9 @@ void usage() {
                "               --out dir [--scale n]\n"
                "       hog_sim --headless --record [--data-dir dir]\n"
                "       hog_sim --headless --nav-check --route course --replay ride.gpx\n"
+               "       hog_sim --headless --bridge port [--data-dir dir]\n"
+               "--bridge port: serve the phone page (open tools/phone/index.html?bridge=<the url it prints>)\n"
+               "               over a local WebSocket; headless, it exits when the page disconnects\n"
                "keys: 1 = Power, 2 = Lap, 3 = Start (hold for long press), Esc quits\n");
 }
 
@@ -119,6 +126,9 @@ bool parse_args(int argc, char** argv, Options& o) {
     } else if (a == "--scale" && has_value) {
       o.scale = std::atoi(argv[++i]);
       if (o.scale < 1 || o.scale > 8) return false;
+    } else if (a == "--bridge" && has_value) {
+      o.bridge = std::atoi(argv[++i]);
+      if (o.bridge < 0 || o.bridge > 65535) return false;
     } else if (a == "--out" && has_value) {
       o.out = argv[++i];
     } else {
@@ -127,7 +137,7 @@ bool parse_args(int argc, char** argv, Options& o) {
   }
   if (o.nav_check && o.route.empty()) return false;
   if (!o.nav_replay.empty() && o.route.empty()) return false;
-  return !o.headless || !o.at.empty() || o.record || o.flow || o.nav_check;
+  return !o.headless || !o.at.empty() || o.record || o.flow || o.nav_check || o.bridge >= 0;
 }
 
 std::optional<std::vector<std::uint8_t>> read_file(const std::string& path) {
@@ -222,6 +232,12 @@ int run_record(const Options& o, std::vector<hog::TrackPoint> track) {
   hog::RideEngine engine{settings.profile};
   hog::Replay replay{std::move(track)};
   hog::Recorder recorder{storage, host_utc};
+  // Each saved ride goes into the index from the bytes already in memory, so the phone's next
+  // LIST does not have to read it back.
+  hog::RideIndex index{storage};
+  recorder.set_on_saved([&index](std::string_view path, std::span<const std::uint8_t> file) {
+    index.add(hog::describe_ride_bytes(path, file));
+  });
   if (auto p = recorder.recover()) std::printf("recovered an unfinished ride: %s/%s\n", o.data_dir.c_str(), p->c_str());
   hog::App app{engine, hog::ThemeMode::kLight, settings.utc_offset_min, hog::default_pages(), &recorder};
   app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
@@ -236,7 +252,8 @@ int run_record(const Options& o, std::vector<hog::TrackPoint> track) {
   app.tick(t);
   app.handle({hog::Key::kStart, hog::Press::kLong}, t);
   app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // Save ride
-  const auto files = storage.list("rides");
+  std::vector<std::string> files = storage.list("rides");
+  std::erase_if(files, [](const std::string& f) { return !hog::is_ride_file_name(f); });
   if (app.summary_title() != "Ride saved" || files.empty()) {
     std::fprintf(stderr, "ride was not saved\n");
     return 1;
@@ -322,8 +339,12 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     if (!shot("SUMMARY")) return 1;
     app.handle({hog::Key::kPower, hog::Press::kShort}, t);
     if (!shot("LAPS")) return 1;
+    // Back to the top, then the phone page uploads the ride.
+    app.handle({hog::Key::kLap, hog::Press::kShort}, t);
+    app.rides_synced({app.summary_ride()}, t);
+    if (!shot("SYNCED")) return 1;
   }
-  std::printf("wrote 8 flow screenshots to %s\n", o.out.c_str());
+  std::printf("wrote 10 flow screenshots to %s\n", o.out.c_str());
   return 0;
 }
 
@@ -514,7 +535,45 @@ int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
   return 0;
 }
 
+// Starts the phone bridge and prints where the page should connect. Null if the port is taken.
+std::unique_ptr<hog::PhoneBridge> start_bridge(const Options& o, hog::Storage& st, hog::RouteLibrary& lib,
+                                               hog::RideIndex& index) {
+  auto bridge = std::make_unique<hog::PhoneBridge>(st, lib, index, hog::device_config_checks());
+  if (!bridge->listen(static_cast<std::uint16_t>(o.bridge))) {
+    std::fprintf(stderr, "could not listen on port %d\n", o.bridge);
+    return nullptr;
+  }
+  // The page link carries the bridge's random token: only a page opened with it can connect.
+  std::printf("bridge listening on %s\n", bridge->url().c_str());
+  std::printf("open tools/phone/index.html?bridge=%s in Chrome on this computer\n", bridge->url().c_str());
+  std::fflush(stdout);
+  return bridge;
+}
+
+void report(const hog::PhoneBridge::Result& r) {
+  if (r.received) std::printf("received %s\n", r.received->c_str());
+  for (const std::string& name : r.synced) std::printf("%s marked synced\n", name.c_str());
+  std::fflush(stdout);
+}
+
+// Headless: serves one page until it disconnects.
+int run_bridge(const Options& o) {
+  hog::DirStorage storage{o.data_dir};
+  hog::RouteLibrary routes{storage};
+  hog::RideIndex index{storage};
+  auto bridge = start_bridge(o, storage, routes, index);
+  if (!bridge) return 1;
+  bool served = false;
+  for (;;) {
+    const hog::PhoneBridge::Result r = bridge->poll(100);
+    served = served || r.connected;
+    report(r);
+    if (served && r.closed) return 0;
+  }
+}
+
 int run_headless(const Options& o, std::vector<hog::TrackPoint> track) {
+  if (o.bridge >= 0) return run_bridge(o);
   if (o.nav_check) return run_nav_check(o, std::move(track));
   if (o.record) return run_record(o, std::move(track));
   lv_init();
@@ -541,6 +600,12 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   hog::DirStorage storage{o.data_dir};
   hog::Settings settings = load_settings(storage, o.data_dir);
   hog::Recorder recorder{storage, host_utc};
+  // Each saved ride goes into the index from the bytes already in memory, so the phone's next
+  // LIST does not have to read it back.
+  hog::RideIndex index{storage};
+  recorder.set_on_saved([&index](std::string_view path, std::span<const std::uint8_t> file) {
+    index.add(hog::describe_ride_bytes(path, file));
+  });
   if (auto p = recorder.recover()) std::printf("recovered an unfinished ride: %s/%s\n", o.data_dir.c_str(), p->c_str());
   const hog::ThemeMode theme =
       o.theme.value_or(settings.dark_theme ? hog::ThemeMode::kDark : hog::ThemeMode::kLight);
@@ -559,6 +624,11 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   hog::App app{engine, theme, settings.utc_offset_min, rider_pages(o), &recorder, &buzzer, &routes};
   app.set_active_route_name(route_name);
   hog::ButtonDecoder buttons;
+  std::unique_ptr<hog::PhoneBridge> bridge;
+  if (o.bridge >= 0) {
+    bridge = start_bridge(o, storage, routes, index);
+    if (!bridge) return 1;
+  }
 
   const Uint32 wall_start = SDL_GetTicks();
   hog::Millis next_tick = 0;
@@ -570,6 +640,18 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
       if (auto ev = buttons.update(edge->key, edge->down, wall)) app.handle(*ev, sim);
     }
     if (auto ev = buttons.poll(wall)) app.handle(*ev, sim);
+    if (bridge) {
+      const hog::PhoneBridge::Result r = bridge->poll(0);
+      report(r);
+      if (r.received) {
+        if (*r.received == "settings.json" || *r.received == "pages.json") {
+          app.config_received(*r.received, sim);
+        } else {
+          app.route_received(*r.received);
+        }
+      }
+      app.rides_synced(r.synced, sim);
+    }
 
     while (next_tick <= sim) {
       replay.advance_to(next_tick, engine);

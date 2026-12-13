@@ -75,6 +75,32 @@ std::optional<std::vector<std::uint8_t>> DirStorage::read(std::string_view path)
   return out;
 }
 
+std::optional<std::vector<std::uint8_t>> DirStorage::read_at(std::string_view path,
+                                                             std::size_t offset,
+                                                             std::size_t len) {
+  std::FILE* f = std::fopen(full(path, false).c_str(), "rb");
+  if (!f) return std::nullopt;
+  std::vector<std::uint8_t> out;
+  bool ok = std::fseek(f, 0, SEEK_END) == 0;
+  const long end = ok ? std::ftell(f) : -1;
+  ok = ok && end >= 0;
+  if (ok && offset < static_cast<std::size_t>(end)) {
+    out.resize(std::min(len, static_cast<std::size_t>(end) - offset));
+    ok = std::fseek(f, static_cast<long>(offset), SEEK_SET) == 0 &&
+         std::fread(out.data(), 1, out.size(), f) == out.size();
+  }
+  std::fclose(f);
+  if (!ok) return std::nullopt;
+  return out;
+}
+
+std::optional<std::size_t> DirStorage::size(std::string_view path) {
+  std::error_code ec;
+  const auto n = fs::file_size(full(path, false), ec);
+  if (ec) return std::nullopt;
+  return static_cast<std::size_t>(n);
+}
+
 bool DirStorage::write_atomic(std::string_view path, std::span<const std::uint8_t> data) {
   const fs::path dst = full(path, true);
   fs::path tmp = dst;

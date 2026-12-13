@@ -170,7 +170,10 @@ SettingsLoad parse_settings_json(std::string_view json) {
   cJSON_ArrayForEach(item, root.get()) {
     bool known = false;
     for (const char* k : kKeys) known = known || std::string_view(k) == item->string;
-    if (!known) load.errors.push_back(std::string("unknown setting \"") + item->string + "\" ignored");
+    if (!known) {
+      load.errors.push_back(std::string("unknown setting \"") + item->string + "\" ignored");
+      load.unknown_keys.emplace_back(item->string);
+    }
   }
   return load;
 }

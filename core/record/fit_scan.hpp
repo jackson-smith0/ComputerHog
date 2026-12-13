@@ -22,6 +22,8 @@ struct FitScan {
   bool timer_running = false;       // the last timer event was a start
   std::optional<std::int64_t> first_timer_start_unix_s;
   double session_distance_m = 0;
+  std::optional<std::int64_t> session_start_unix_s;
+  double session_timer_s = 0;
 };
 
 // Walks the messages of a FIT file. Stops at the first incomplete or unknown message, so a

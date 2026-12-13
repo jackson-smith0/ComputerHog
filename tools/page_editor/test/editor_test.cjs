@@ -136,6 +136,32 @@ function check(cond, msg) {
 
   await page.screenshot({ path: outFile.replace(/\.json$/, '.png') });
   check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+
+  // Send to device: the same JSON as Save goes to the (fake) device as pages.json.
+  {
+    const sendPage = await browser.newPage({ acceptDownloads: true, viewport: { width: 1200, height: 900 } });
+    const sendErrors = [];
+    sendPage.on('pageerror', (e) => sendErrors.push(String(e)));
+    await sendPage.goto('file://' + path.resolve(editorDir, 'index.html') + '?fake=1');
+    await sendPage.waitForSelector('#preview rect.cell');
+    await sendPage.setInputFiles('#load-file', outFile);
+    await sendPage.waitForFunction(() => document.querySelectorAll('.page-item').length === 6);
+    const [dl] = await Promise.all([sendPage.waitForEvent('download'), sendPage.click('#save')]);
+    const savedText = fs.readFileSync(await dl.path(), 'utf8');
+    await sendPage.click('#send-device');
+    await sendPage.waitForFunction(() => /Sent to the device/.test(document.querySelector('#notice').textContent), null, { timeout: 15000 });
+    const sent = await sendPage.evaluate(() => {
+      const frames = window.__fakeFrames;
+      const at = frames.findIndex((x) => x.ch === 0 && x.bytes[0] === 0x01);
+      const out = [];
+      for (const x of frames.slice(at + 1)) { if (x.ch === 0) break; out.push(...x.bytes.subarray(2)); }
+      return { format: frames[at].bytes[9], text: new TextDecoder().decode(Uint8Array.from(out)) };
+    });
+    check(sent.format === 4, 'sent as pages.json (format 4): ' + sent.format);
+    check(sent.text === savedText, 'sent JSON equals saved JSON');
+    check(sendErrors.length === 0, 'browser errors (send): ' + sendErrors.join(' | '));
+    await sendPage.close();
+  }
   await browser.close();
 
   // The simulator reads the saved file without complaint: 5 visible pages x 2 themes.

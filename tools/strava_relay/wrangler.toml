@@ -1,0 +1,13 @@
+# Cloudflare Worker for the ComputerHog Strava relay. See docs/strava-setup.md.
+name = "computerhog-strava"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Your Strava API application's Client ID (strava.com/settings/api).
+STRAVA_CLIENT_ID = "REPLACE_WITH_YOUR_CLIENT_ID"
+# Where the phone page is served from. Add ", http://localhost:8000" to try it locally.
+ALLOWED_ORIGIN = "https://jackson-smith0.github.io"
+
+# The client secret is not kept here. Set it once with:
+#   npx wrangler secret put STRAVA_CLIENT_SECRET
