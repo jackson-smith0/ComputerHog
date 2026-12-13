@@ -37,6 +37,7 @@ RideEntry describe_ride_bytes(std::string_view path, std::span<const std::uint8_
 // rides/index.json: every finished ride with whether it has reached Strava. The ride being
 // recorded (current.fit) is never listed. Rides are described once and remembered; the recorder
 // adds each ride as it saves it (add), so refresh only reads rides that came another way.
+// Not thread-safe: the recorder's save hook and the sync server must call it from one task.
 class RideIndex {
  public:
   static constexpr const char* kPath = "rides/index.json";
@@ -56,22 +57,35 @@ class RideIndex {
   const std::vector<RideEntry>& rides() const { return rides_; }
   // Adds or replaces a ride and saves.
   void add(RideEntry e);
+  // The ride as GET sends it, without describing any other ride. A ride not described yet, or not
+  // on Strava yet and changed in size since it was described, is described first. Nothing if
+  // there is no such ride or its file cannot be read.
+  std::optional<RideEntry> current(std::string_view name);
   // False if the ride is not listed.
   bool mark_synced(std::string_view name);
   std::size_t unsynced() const;
   // Rides found by the last refresh but not described yet.
   std::size_t pending() const { return pending_; }
-  // What LIST sends: at most kListMax rides, newest first, with "more" (rides left out) and
-  // "pending" (rides not described yet).
+  // Rides the last refresh could not read. Each is tried again once its size changes, or after a
+  // restart, so one bad ride does not use up every refresh's budget.
+  std::size_t unreadable() const { return unreadable_.size(); }
+  // What LIST sends: at most kListMax rides, newest first, with "more" (synced rides left out),
+  // "unlisted" (rides not on Strava yet left out) and "pending" (rides not described yet).
   std::string to_json() const;
 
  private:
+  struct Unreadable {
+    std::string name;
+    std::optional<std::size_t> size;
+  };
+  void ensure_loaded();
   void load();
   bool save();
   void sort();
 
   Storage& st_;
   std::vector<RideEntry> rides_;
+  std::vector<Unreadable> unreadable_;
   std::size_t pending_ = 0;
   bool loaded_ = false;
 };

@@ -4,6 +4,11 @@
   'use strict';
   const KEY = 'hog.strava';
   const STATE_KEY = 'hog.strava.state';
+  const BRIDGE_KEY = 'hog.bridge';  // the simulator's address, kept out of what goes to Strava
+  // How long a relay call may take before it counts as failed: a hung call would otherwise hold
+  // the ride at "Uploading" and the renewal lock that other tabs wait on.
+  const TIMEOUT_MS = window.__hogRelayTimeoutMs || 30000;
+  const UPLOAD_TIMEOUT_MS = window.__hogRelayTimeoutMs || 120000;
   const AUTHORIZE = 'https://www.strava.com/oauth/authorize';
 
   const fail = (explain, extra) => Object.assign({ explain }, extra || {});
@@ -18,7 +23,11 @@
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(KEY) : null;
   if (channel) {
     channel.onmessage = (e) => {
-      try { localStorage.setItem(KEY, JSON.stringify(e.data)); } catch (err) { /* private mode */ }
+      // A message that arrives late must not put older tokens over newer ones.
+      const s = e.data || {};
+      const now = load();
+      if (s.refresh_token && now.refresh_token && s.refresh_token !== now.refresh_token && (s.expires_at || 0) < (now.expires_at || 0)) return;
+      try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (err) { /* private mode */ }
     };
   }
   function save(s) {
@@ -26,25 +35,37 @@
     if (channel) channel.postMessage(s);
   }
 
-  // This page's address without Strava's answer in it, for the redirect.
-  function pageUrl() {
+  // This page's address without Strava's answer in it. For Strava (the redirect), without the
+  // simulator's address either: it holds the bridge token. bridge.js puts it back on return.
+  function pageUrl(forStrava) {
     const u = new URL(location.href);
     for (const k of ['code', 'state', 'scope', 'error']) u.searchParams.delete(k);
+    if (forStrava) u.searchParams.delete('bridge');
     u.hash = '';
     return u.toString();
   }
 
-  async function relay(path, init) {
+  async function relay(path, init, timeoutMs) {
     const s = load();
-    let res;
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), timeoutMs || TIMEOUT_MS);
     try {
-      res = await fetch(s.relay.replace(/\/+$/, '') + path, init);
-    } catch (e) {
-      throw fail('Could not reach the relay. Check your connection and the relay address.');
+      let res;
+      try {
+        res = await fetch(s.relay.replace(/\/+$/, '') + path, Object.assign({}, init, { signal: abort.signal }));
+      } catch (e) {
+        if (abort.signal.aborted) throw fail('The relay did not answer in time. Retry in a minute.');
+        throw fail('Could not reach the relay. Check your connection and the relay address.');
+      }
+      let body = {};
+      try { body = await res.json(); } catch (e) {
+        if (abort.signal.aborted) throw fail('The relay did not answer in time. Retry in a minute.');
+        body = {};
+      }
+      return { status: res.status, ok: res.ok, body };
+    } finally {
+      clearTimeout(timer);
     }
-    let body = {};
-    try { body = await res.json(); } catch (e) { body = {}; }
-    return { status: res.status, ok: res.ok, body };
   }
 
   const HogStrava = {
@@ -74,10 +95,17 @@
       const s = load();
       const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
       try { localStorage.setItem(STATE_KEY, state); } catch (e) { /* private mode */ }
+      try {
+        // Kept in this tab with this sign-in's state, for bridge.js to put back when Strava
+        // answers it.
+        const bridge = new URLSearchParams(location.search).get('bridge');
+        if (bridge) sessionStorage.setItem(BRIDGE_KEY, JSON.stringify({ state, bridge }));
+        else sessionStorage.removeItem(BRIDGE_KEY);
+      } catch (e) { /* private mode */ }
       const q = new URLSearchParams({
         client_id: s.client_id,
         response_type: 'code',
-        redirect_uri: pageUrl(),
+        redirect_uri: pageUrl(true),
         approval_prompt: 'auto',
         scope: 'activity:write',
         state,
@@ -156,7 +184,9 @@
       const r = await relay('/refresh', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: s.refresh_token }),
       });
-      if (r.status === 400 || r.status === 401) {
+      // Strava refuses a refresh token with 400. The relay sends a refused app (its own settings)
+      // as 502, and anything else is not a reason to drop a refresh token that may still be good.
+      if (r.status === 400) {
         // Refused: another tab may have just renewed with this same refresh token, and its save
         // can take a moment to reach this tab. Use that renewal if it arrives.
         for (let i = 0; i < 20 && load().refresh_token === s.refresh_token; i++) await new Promise((res) => setTimeout(res, 50));
@@ -173,10 +203,10 @@
 
     // A relay call with the access token. A 401 renews the token once and tries again: the
     // phone's clock may be wrong, or Strava may have ended the token early.
-    async authed(path, init) {
+    async authed(path, init, timeoutMs) {
       let token = await this.token();
       for (let attempt = 0; ; attempt++) {
-        const r = await relay(path, Object.assign({}, init, { headers: { Authorization: 'Bearer ' + token } }));
+        const r = await relay(path, Object.assign({}, init, { headers: { Authorization: 'Bearer ' + token } }), timeoutMs);
         if (r.status !== 401) return r;
         if (attempt > 0) throw fail('Strava did not accept the sign-in. Retry in a minute.');
         token = await this.token(token);
@@ -187,13 +217,16 @@
     async upload(name, bytes, onStage) {
       const stage = onStage || (() => {});
       await this.token();
+      if (typeof CompressionStream !== 'function') {
+        throw fail('This browser cannot compress the ride for Strava. Use Chrome, or Safari 16.4 or later.');
+      }
       const gz = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
       const form = new FormData();
       form.append('data_type', 'fit.gz');
       form.append('external_id', name);
       form.append('file', new Blob([gz], { type: 'application/gzip' }), name + '.gz');
       stage('uploading');
-      const r = await this.authed('/upload', { method: 'POST', body: form });
+      const r = await this.authed('/upload', { method: 'POST', body: form }, UPLOAD_TIMEOUT_MS);
       if (!r.ok) throw fail('Strava refused the ride: ' + (r.body.error || r.status));
       stage('processing');
       const started = Date.now();

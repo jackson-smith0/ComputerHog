@@ -68,6 +68,12 @@ async function tokens(origin, env, grant) {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: env.STRAVA_CLIENT_ID, client_secret: env.STRAVA_CLIENT_SECRET, ...grant }).toString(),
   });
+  // Strava answers 401 when it refuses the app itself (a wrong client ID or secret) and 400 when
+  // it refuses the code or refresh token. Passing a 401 on would make the page drop a refresh
+  // token that is still good, so it is sent as a relay fault instead.
+  if (r.error && r.error.status === 401) {
+    return reply(origin, { error: 'Strava refused the relay\'s app settings. Check STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET.', status: 502 }, 502);
+  }
   if (r.error) return r.error;
   const b = r.body || {};
   return reply(origin, {

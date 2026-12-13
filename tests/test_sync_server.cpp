@@ -170,6 +170,7 @@ TEST_CASE("sync: mark synced answers done and updates the index") {
   REQUIRE(o.control.size() == 1);
   CHECK(o.control[0][0] == 0x12);
   CHECK(std::string(o.control[0].begin() + 2, o.control[0].end()) == "2024-01-01-000000.fit");
+  f.idx.refresh();
   CHECK(f.idx.unsynced() == 1);
   CHECK(f.srv.take_marked() == std::vector<std::string>{"2024-01-01-000000.fit"});
   CHECK(f.srv.take_marked().empty());
@@ -275,4 +276,29 @@ TEST_CASE("sync: read settings with no settings file sends an empty object") {
   REQUIRE(p.errors.empty());
   CHECK(p.kind == 2);
   CHECK(std::string(p.got.begin(), p.got.end()) == "{}");
+}
+
+TEST_CASE("sync: GET and MARK_SYNCED read only the ride they name") {
+  hog::test::CountingStorage st;
+  RideIndex idx(st);
+  SyncServer srv(st, idx);
+  for (int i = 0; i < 6; ++i) {
+    st.write_atomic("rides/2024-01-0" + std::to_string(i + 1) + "-000000.fit", recorded_ride());
+  }
+  // A ride the index knows, then a backlog of rides it has not read.
+  idx.add(describe_ride_bytes("rides/2024-01-01-000000.fit", recorded_ride()));
+  st.fit_read_ats = 0;
+  REQUIRE(srv.on_control(named(0x06, "2024-01-01-000000.fit"), kMtu).control[0][0] == 0x12);
+  CHECK(st.fit_read_ats == 0);
+  const Outgoing get = srv.on_control(named(0x05, "2024-01-01-000000.fit"), kMtu);
+  REQUIRE(get.control[0][0] == 0x14);
+  // Only the frames being sent were read.
+  CHECK(st.fit_read_ats == static_cast<int>(get.out.size()));
+  srv.on_disconnect();
+  // A ride not read yet is read on its own: one ride's worth, not the backlog.
+  st.fit_read_ats = 0;
+  REQUIRE(srv.on_control(named(0x06, "2024-01-06-000000.fit"), kMtu).control[0][0] == 0x12);
+  const int one_ride = st.fit_read_ats;
+  CHECK(one_ride > 0);
+  CHECK(one_ride < 2 * static_cast<int>(recorded_ride().size() / 4096 + 2));
 }

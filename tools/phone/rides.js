@@ -5,11 +5,15 @@
   'use strict';
   const { device, $ } = window.hog;
   const strava = window.HogStrava;
-  const UPLOADED_KEY = 'hog.uploaded';  // ride name -> Strava activity id
+  // Ride name -> Strava activity id, for each Strava account: a ride uploaded to one account is
+  // not on another.
+  const uploadedKey = () => 'hog.uploaded.' + (strava.settings().athlete_id || 'unknown');
 
   let rides = [];
-  let more = 0;     // synced rides the device left out of its list
-  let pending = 0;  // rides the device has not finished reading yet
+  let more = 0;      // synced rides the device left out of its list
+  let unlisted = 0;  // rides not on Strava yet that the device left out of its list
+  let pending = 0;   // rides the device has not finished reading yet
+  let stuck = '';    // why listing stopped with rides still left out
   const rows = {};  // name -> { text, cls, progress, activityId, retry, bytes }
   const syncing = new Set();  // names of the rides being synced now (by run or by Retry)
   let running = false;
@@ -18,12 +22,12 @@
   // Rides Strava has, with their activity ids (null for a duplicate Strava gave no id for).
   // Saved as soon as Strava answers, before the device is told, so a ride whose mark failed is
   // only marked on the next try, not uploaded again.
-  const uploaded = () => { try { return JSON.parse(localStorage.getItem(UPLOADED_KEY)) || {}; } catch (e) { return {}; } };
+  const uploaded = () => { try { return JSON.parse(localStorage.getItem(uploadedKey())) || {}; } catch (e) { return {}; } };
   const onStrava = (name) => Object.prototype.hasOwnProperty.call(uploaded(), name);
   function remember(name, id) {
     const u = uploaded();
     u[name] = id;
-    try { localStorage.setItem(UPLOADED_KEY, JSON.stringify(u)); } catch (e) { /* private mode */ }
+    try { localStorage.setItem(uploadedKey(), JSON.stringify(u)); } catch (e) { /* private mode */ }
   }
 
   const miles = () => { try { return localStorage.getItem('hog-units') === 'mi'; } catch (e) { return false; } };
@@ -117,11 +121,14 @@
     if (text) { $('rides-summary').textContent = text; return; }
     if (!device.connected && !rides.length) { $('rides-summary').textContent = 'Connect the bike computer to see its rides.'; return; }
     if (!rides.length) { $('rides-summary').textContent = 'No rides on the device yet.'; return; }
-    const waiting = rides.filter((r) => !r.synced).length;
+    const waiting = rides.filter((r) => !r.synced).length + unlisted;
+    const rideCount = (n) => n + (n === 1 ? ' ride' : ' rides');
     $('rides-summary').textContent = (waiting === 0 ? 'Every ride is on Strava.'
-      : strava.connected() ? waiting + (waiting === 1 ? ' ride' : ' rides') + ' to upload.'
-      : waiting + (waiting === 1 ? ' ride' : ' rides') + ' not on Strava yet. Set up Strava below to upload them.')
-      + (more ? ' ' + more + (more === 1 ? ' older ride is' : ' older rides are') + ' on Strava and not shown.' : '');
+      : strava.connected() ? rideCount(waiting) + ' to upload.'
+      : rideCount(waiting) + ' not on Strava yet. Set up Strava below to upload them.')
+      + (unlisted ? ' ' + unlisted + (unlisted === 1 ? ' of them is' : ' of them are') + ' not shown yet.' : '')
+      + (more ? ' ' + more + (more === 1 ? ' older ride is' : ' older rides are') + ' on Strava and not shown.' : '')
+      + (stuck ? ' ' + stuck : '');
   }
 
   async function pull(r) {
@@ -172,26 +179,36 @@
     }
   }
 
+  // Lists the rides and syncs each new one. The device lists at most 100 rides and reads a
+  // few new ones per list, so it lists again while that gets further: rides it had not read
+  // yet, or rides it left out that fit now the listed ones are synced. A pass that gets no
+  // further stops, so a ride that keeps failing cannot make the page list for ever.
   async function run() {
     if (running) { again = true; return; }
     running = true;
+    let lastPending = Infinity;
     try {
       do {
         again = false;
+        stuck = '';
         summary('Checking the device...');
-        ({ rides, more, pending } = await device.list());
+        ({ rides, more, unlisted, pending } = await device.list());
         for (const r of rides) if (!syncing.has(r.name) && (!rows[r.name] || !rows[r.name].retry)) delete rows[r.name];
         render();
         if (pending) summary('Reading ' + pending + (pending === 1 ? ' more ride' : ' more rides') + ' on the device...');
+        let synced = 0;
         if (strava.connected()) {
           for (const r of rides) {
             if (r.synced || (rows[r.name] && rows[r.name].retry)) continue;
             await syncOne(r);
+            if (r.synced) synced++;
           }
         }
-        // The device reads a few rides per list: ask again until it has read them all.
-        if (pending) again = true;
-        else summary();
+        if (pending && pending < lastPending) again = true;
+        else if (pending) stuck = 'The device could not read ' + pending + (pending === 1 ? ' ride' : ' rides') + ' yet. Tap Refresh to try again.';
+        if (unlisted && synced && strava.connected()) again = true;
+        lastPending = pending;
+        if (!again) summary();
       } while (again);
     } catch (e) {
       if (e && e.offline) {

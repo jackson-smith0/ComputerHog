@@ -2,7 +2,10 @@
 // address is https://relay.fake. Modes: 1 (uploads work), duplicate, error, slow (never
 // finishes processing), refreshfail (renewing the sign-in is refused), revoke (the first access
 // token is refused with 401 though it has not expired), errorthenslow (the first upload fails, the
-// rest never finish processing). Each renewal makes a new refresh token
+// rest never finish processing), hang (renewals and uploads never answer), hangupload (uploads
+// never answer), relayfault (the relay's own Strava app settings are refused: 502 to renewals).
+// ?relaytimeout=N makes the page give up on a relay call after N ms. Each renewal makes a new
+// refresh token
 // and refuses the old one, as Strava does. ?refreshms=N makes each renewal take N ms. Uploads land in
 // window.__fakeUploads (name, unzipped bytes, token) and renewals are counted in
 // window.__fakeRefreshes.
@@ -17,6 +20,12 @@
   window.HogFakeRelay = RELAY;
   window.__hogPollMs = 50;
   window.__hogPollLimitMs = 1500;
+  if (params.has('relaytimeout')) window.__hogRelayTimeoutMs = +params.get('relaytimeout');
+  // A call that never answers, until the page gives up on it.
+  const hang = (init) => new Promise((resolve, reject) => {
+    const signal = init && init.signal;
+    if (signal) signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+  });
   let nextId = 1;
   const uploads = {};
   const realFetch = window.fetch.bind(window);
@@ -47,6 +56,8 @@
     }
     if (path === '/refresh' && method === 'POST') {
       window.__fakeRefreshes++;
+      if (mode === 'hang') return hang(init);
+      if (mode === 'relayfault') return json({ error: 'Strava refused the relay\'s app settings. Check STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET.', status: 502 }, 502);
       if (params.has('refreshms')) await new Promise((r) => setTimeout(r, +params.get('refreshms')));
       if (mode === 'refreshfail') return json({ error: 'Bad Request (refresh_token invalid)', status: 400 }, 400);
       // Like Strava, each renewal replaces the refresh token: the old one is refused after that.
@@ -60,6 +71,7 @@
     // revoke: Strava ends the first access token early, though its expiry time has not passed.
     if (mode === 'revoke' && token === 'A1') valid.delete('A1');
     if (!valid.has(token)) return json({ error: 'Authorization Error', status: 401 }, 401);
+    if (path === '/upload' && method === 'POST' && (mode === 'hang' || mode === 'hangupload')) return hang(init);
     if (path === '/upload' && method === 'POST') {
       const form = init.body;
       const file = form.get('file');

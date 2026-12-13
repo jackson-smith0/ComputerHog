@@ -7,7 +7,22 @@
 (function () {
   'use strict';
   const params = new URLSearchParams(location.search);
-  const url = params.get('bridge');
+  let url = params.get('bridge');
+  // Back from Strava's sign-in: the address was left out of what went to Strava (it holds the
+  // token), so it comes back from what strava.js kept in this tab for this sign-in and goes back
+  // into the address. Only for the sign-in Strava answered, and only once.
+  if (!url && params.has('state')) {
+    try {
+      const kept = JSON.parse(sessionStorage.getItem('hog.bridge'));
+      if (kept && kept.state === params.get('state')) url = kept.bridge;
+      sessionStorage.removeItem('hog.bridge');
+    } catch (e) { url = null; }
+    if (url) {
+      const u = new URL(location.href);
+      u.searchParams.set('bridge', url);
+      history.replaceState(null, '', u.toString());
+    }
+  }
   if (!url) return;
   const P = window.HogProtocol;
 

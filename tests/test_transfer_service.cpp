@@ -333,3 +333,23 @@ TEST_CASE("transfer service: a transfer the phone stops moving times out") {
   CHECK(g.svc.tick(100000 + TransferService::kStallMs).control.size() == 1);
   CHECK_FALSE(g.st.exists("routes/incoming.part"));
 }
+
+TEST_CASE("transfer service: frames still going out keep a slow GET alive") {
+  Fixture f;
+  f.svc.tick(0);
+  // GET sends the first frames at once; the phone has not written anything since.
+  REQUIRE_FALSE(f.svc.on_control(named(0x05, "2024-01-01-000000.fit"), kMtu).out.empty());
+  std::uint32_t t = 0;
+  // The radio takes a few frames every 20 s: each one counts as the transfer moving.
+  for (;;) {
+    t += 20000;
+    const Outgoing more = f.svc.pump();
+    CHECK(f.svc.tick(t).control.empty());
+    if (more.out.empty()) break;  // the window is full: the phone has to acknowledge now
+  }
+  CHECK(t > 20000);
+  // Nothing moving at all: dropped once the stall time has passed since the last frame.
+  const Outgoing o = f.svc.tick(t + TransferService::kStallMs);
+  REQUIRE(o.control.size() == 1);
+  CHECK(o.control[0][1] == 8);
+}

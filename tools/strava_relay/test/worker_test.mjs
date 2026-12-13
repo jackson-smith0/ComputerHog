@@ -68,6 +68,16 @@ test('refresh', async () => {
   assert.deepEqual(Object.fromEntries(new URLSearchParams(calls[0].body)), { client_id: '12345', client_secret: SECRET, refresh_token: 'R', grant_type: 'refresh_token' });
 });
 
+test('a refused app (wrong secret) is a relay fault, not a refused refresh token', async () => {
+  answer = () => Response.json({ message: 'Authorization Error', errors: [{ resource: 'Application', field: 'client_secret', code: 'invalid' }] }, { status: 401 });
+  const res = await worker.fetch(req('/refresh', { method: 'POST', body: { refresh_token: 'R' } }), env);
+  assert.equal(res.status, 502);
+  assert.match((await json(res)).error, /STRAVA_CLIENT_SECRET/);
+  answer = () => Response.json({ message: 'Bad Request', errors: [{ resource: 'RefreshToken', field: 'refresh_token', code: 'invalid' }] }, { status: 400 });
+  const bad = await worker.fetch(req('/refresh', { method: 'POST', body: { refresh_token: 'R' } }), env);
+  assert.equal(bad.status, 400);
+});
+
 test('missing code or refresh token is a 400 and Strava is not called', async () => {
   for (const path of ['/token', '/refresh']) {
     const res = await worker.fetch(req(path, { method: 'POST', body: {} }), env);
