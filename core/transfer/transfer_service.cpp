@@ -4,7 +4,22 @@ namespace hog {
 
 using namespace transfer;
 
+Outgoing TransferService::tick(std::uint32_t now_ms) {
+  Outgoing o;
+  if (touched_ || !(receiver_.busy() || sync_.busy())) {
+    touched_ = false;
+    last_ms_ = now_ms;
+    return o;
+  }
+  if (now_ms - last_ms_ < kStallMs) return o;
+  on_disconnect();
+  o.control.push_back(error_note(kAborted, "timed out"));
+  last_ms_ = now_ms;
+  return o;
+}
+
 Outgoing TransferService::on_control(std::span<const std::uint8_t> frame, std::uint16_t mtu) {
+  touched_ = true;
   Outgoing o;
   if (frame.empty()) return o;
   switch (frame[0]) {
@@ -39,6 +54,7 @@ Outgoing TransferService::on_control(std::span<const std::uint8_t> frame, std::u
 }
 
 Outgoing TransferService::on_data(std::span<const std::uint8_t> frame) {
+  touched_ = true;
   Outgoing o;
   o.control = receiver_.on_data(frame);
   return o;

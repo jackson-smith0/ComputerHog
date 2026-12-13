@@ -77,7 +77,7 @@ void usage() {
                "       hog_sim --headless --record [--data-dir dir]\n"
                "       hog_sim --headless --nav-check --route course --replay ride.gpx\n"
                "       hog_sim --headless --bridge port [--data-dir dir]\n"
-               "--bridge port: serve the phone page (tools/phone/index.html?bridge=ws://127.0.0.1:port)\n"
+               "--bridge port: serve the phone page (open tools/phone/index.html?bridge=<the url it prints>)\n"
                "               over a local WebSocket; headless, it exits when the page disconnects\n"
                "keys: 1 = Power, 2 = Lap, 3 = Start (hold for long press), Esc quits\n");
 }
@@ -232,6 +232,12 @@ int run_record(const Options& o, std::vector<hog::TrackPoint> track) {
   hog::RideEngine engine{settings.profile};
   hog::Replay replay{std::move(track)};
   hog::Recorder recorder{storage, host_utc};
+  // Each saved ride goes into the index from the bytes already in memory, so the phone's next
+  // LIST does not have to read it back.
+  hog::RideIndex index{storage};
+  recorder.set_on_saved([&index](std::string_view path, std::span<const std::uint8_t> file) {
+    index.add(hog::describe_ride_bytes(path, file));
+  });
   if (auto p = recorder.recover()) std::printf("recovered an unfinished ride: %s/%s\n", o.data_dir.c_str(), p->c_str());
   hog::App app{engine, hog::ThemeMode::kLight, settings.utc_offset_min, hog::default_pages(), &recorder};
   app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
@@ -246,7 +252,8 @@ int run_record(const Options& o, std::vector<hog::TrackPoint> track) {
   app.tick(t);
   app.handle({hog::Key::kStart, hog::Press::kLong}, t);
   app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // Save ride
-  const auto files = storage.list("rides");
+  std::vector<std::string> files = storage.list("rides");
+  std::erase_if(files, [](const std::string& f) { return !hog::is_ride_file_name(f); });
   if (app.summary_title() != "Ride saved" || files.empty()) {
     std::fprintf(stderr, "ride was not saved\n");
     return 1;
@@ -536,7 +543,9 @@ std::unique_ptr<hog::PhoneBridge> start_bridge(const Options& o, hog::Storage& s
     std::fprintf(stderr, "could not listen on port %d\n", o.bridge);
     return nullptr;
   }
-  std::printf("bridge listening on ws://127.0.0.1:%u\n", static_cast<unsigned>(bridge->port()));
+  // The page link carries the bridge's random token: only a page opened with it can connect.
+  std::printf("bridge listening on %s\n", bridge->url().c_str());
+  std::printf("open tools/phone/index.html?bridge=%s in Chrome on this computer\n", bridge->url().c_str());
   std::fflush(stdout);
   return bridge;
 }
@@ -591,6 +600,12 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   hog::DirStorage storage{o.data_dir};
   hog::Settings settings = load_settings(storage, o.data_dir);
   hog::Recorder recorder{storage, host_utc};
+  // Each saved ride goes into the index from the bytes already in memory, so the phone's next
+  // LIST does not have to read it back.
+  hog::RideIndex index{storage};
+  recorder.set_on_saved([&index](std::string_view path, std::span<const std::uint8_t> file) {
+    index.add(hog::describe_ride_bytes(path, file));
+  });
   if (auto p = recorder.recover()) std::printf("recovered an unfinished ride: %s/%s\n", o.data_dir.c_str(), p->c_str());
   const hog::ThemeMode theme =
       o.theme.value_or(settings.dark_theme ? hog::ThemeMode::kDark : hog::ThemeMode::kLight);
@@ -609,7 +624,6 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   hog::App app{engine, theme, settings.utc_offset_min, rider_pages(o), &recorder, &buzzer, &routes};
   app.set_active_route_name(route_name);
   hog::ButtonDecoder buttons;
-  hog::RideIndex index{storage};
   std::unique_ptr<hog::PhoneBridge> bridge;
   if (o.bridge >= 0) {
     bridge = start_bridge(o, storage, routes, index);

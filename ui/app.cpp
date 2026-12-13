@@ -181,6 +181,12 @@ void App::save(Millis now) {
   if (s.utc_s) subtitle = format_ride_start(*s.utc_s - s.elapsed_ms / 1000, utc_offset_min_);
   summary_ = std::make_unique<SummaryScreen>(title, subtitle, s, engine_.laps(),
                                              engine_.profile().units, theme_);
+  // Only a saved ride can go to Strava; without a recorder there is nothing to say.
+  if (recorder_ == nullptr) {
+    summary_->set_note("");
+  } else if (summary_ride_.empty()) {
+    summary_->set_note(SummaryScreen::kNotSavedNote);
+  }
   lv_screen_load(summary_->root());
   choice_.reset();
   mode_ = AppMode::kSummary;

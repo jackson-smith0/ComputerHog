@@ -21,9 +21,11 @@ class CountingStorage : public MemStorage {
   std::optional<std::vector<std::uint8_t>> read_at(std::string_view p, std::size_t o,
                                                    std::size_t n) override {
     ++read_ats;
+    if (p.size() > 4 && p.substr(p.size() - 4) == ".fit") ++fit_read_ats;
     return MemStorage::read_at(p, o, n);
   }
   int reads = 0, read_ats = 0;
+  int fit_read_ats = 0;  // read_at calls on ride files
 };
 
 }  // namespace hog::test

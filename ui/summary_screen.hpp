@@ -19,6 +19,8 @@ class SummaryScreen {
   static constexpr const char* kUploadNote =
       "Open the ComputerHog page on your phone to upload to Strava";
   static constexpr const char* kUploadedNote = "Uploaded to Strava";
+  // Saving failed: the ride stays in rides/current.fit and is saved before the next ride starts.
+  static constexpr const char* kNotSavedNote = "Saving failed. The device tries again before your next ride";
 
   // Laps listed at most; the rest are counted in one line.
   static constexpr std::size_t kMaxLapRows = 40;

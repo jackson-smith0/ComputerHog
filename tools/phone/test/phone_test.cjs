@@ -296,6 +296,89 @@ async function sendFile(page, file) {
     await page.close();
   }
 
+  // Strava answers 401 to a token whose expiry has not passed (a wrong phone clock, or a token
+  // ended early): the page renews once and uploads, and the rider stays connected.
+  {
+    const { page, errors } = await open(browser, '?fake=1&fake_strava=revoke&rides=1', remember, CONNECTED);
+    await waitStatuses(page, /On Strava/, 1);
+    check(await page.evaluate(() => window.__fakeRefreshes) === 1, 'renewed once after the 401');
+    check(await page.evaluate(() => window.__fakeUploads.map((u) => u.token).join()) === 'A2', 'uploaded with the renewed token');
+    check(await page.evaluate(() => HogStrava.connected()), 'still connected to Strava');
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // Renewals asked for at the same time are one renewal: Strava would refuse the second one's
+  // refresh token and sign the rider out. Within one page, and across two tabs.
+  {
+    const { page } = await open(browser, '?fake=1&fake_strava=1&rides=0', remember, { ...CONNECTED, access_token: 'OLD', expires_at: 1000 });
+    const tokens = await page.evaluate(() => Promise.all([HogStrava.token(), HogStrava.token(), HogStrava.token()]));
+    check(tokens.join() === 'A2,A2,A2', 'one token for all: ' + tokens);
+    check(await page.evaluate(() => window.__fakeRefreshes) === 1, 'renewed once');
+    check(await page.evaluate(() => HogStrava.connected()), 'still connected after parallel renewals');
+    await page.close();
+
+    const ctx = await browser.newContext();
+    const tabs = [];
+    for (let i = 0; i < 2; i++) {
+      const tab = await ctx.newPage();
+      await tab.addInitScript((s) => {
+        localStorage.setItem('hog.device', 'fake-computerhog');
+        if (!localStorage.getItem('hog.strava.seeded')) {
+          localStorage.setItem('hog.strava.seeded', '1');
+          localStorage.setItem('hog.strava', JSON.stringify(s));
+        }
+      }, { ...CONNECTED, access_token: 'OLD', expires_at: 1000 });
+      await tab.goto(url('?fake=1&fake_strava=1&rides=0&refreshms=300'));
+      tabs.push(tab);
+    }
+    await Promise.all(tabs.map((t) => t.evaluate(() => HogStrava.token())));
+    const renewals = (await Promise.all(tabs.map((t) => t.evaluate(() => window.__fakeRefreshes)))).reduce((a, b) => a + b, 0);
+    check(renewals === 1, 'one renewal across two tabs: ' + renewals);
+    check(await tabs[1].evaluate(() => HogStrava.connected()), 'still connected after two tabs renewed');
+    await ctx.close();
+  }
+
+  // Retry while the same ride is already being synced again does not upload it twice.
+  {
+    const { page, errors } = await open(browser, '?fake=1&fake_strava=errorthenslow&rides=1', remember, CONNECTED);
+    await page.waitForSelector('#rides-list button.retry', { timeout: 15000 });
+    await page.click('#rides-list button.retry');
+    await page.waitForFunction(() => window.__fakeUploads.length === 2);
+    await page.waitForSelector('#rides-refresh:not([hidden])');
+    await page.click('#rides-refresh');
+    await page.waitForFunction(() => window.__fakeLists >= 2);
+    await page.waitForTimeout(400);
+    check(await page.evaluate(() => window.__fakeUploads.length) === 2, 'not uploaded a third time');
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // Strava has the ride but marking it on the device fails: Retry only marks it.
+  {
+    const { page, errors } = await open(browser, '?fake=1&fake_strava=1&rides=1&failmark=1', remember, CONNECTED);
+    await page.waitForSelector('#rides-list button.retry', { timeout: 15000 });
+    check(await page.evaluate(() => window.__fakeUploads.length) === 1, 'uploaded once');
+    await page.click('#rides-list button.retry');
+    await waitStatuses(page, /On Strava/, 1);
+    check(await page.evaluate(() => window.__fakeUploads.length) === 1, 'not uploaded again for the mark');
+    check((await markFrames(page)).length === 2, 'mark sent again');
+    const link = await page.$eval('#rides-list a.view', (a) => a.href);
+    check(/\/activities\/9001$/.test(link), 'link to the first upload: ' + link);
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
+  // The device is still reading older rides: the page lists again until it has them all.
+  {
+    const { page, errors } = await open(browser, '?fake=1&fake_strava=1&rides=3&pending=2', remember, CONNECTED);
+    await waitStatuses(page, /On Strava/, 3);
+    check((await markFrames(page)).length === 3, 'all three marked');
+    check(await page.evaluate(() => window.__fakeLists) === 3, 'listed until nothing was pending: ' + await page.evaluate(() => window.__fakeLists));
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
   // Closing the page while Strava is still processing marks nothing.
   {
     const { page } = await open(browser, '?fake=1&fake_strava=slow&rides=1', remember, CONNECTED);
@@ -420,6 +503,35 @@ async function sendFile(page, file) {
     await page.click('#settings-send');
     await page.waitForFunction(() => /errors in that file/.test(document.querySelector('#settings-result').textContent), null, { timeout: 15000 });
     check(await page.$eval('#settings-result', (e) => e.classList.contains('error')), 'refusal styled as an error');
+    await page.close();
+  }
+
+  // The device's own reason for refusing the file is shown.
+  {
+    const { page } = await open(browser, '?fake=1&fail=9&failmsg=' + encodeURIComponent('max_hr: 300 is outside 100 to 230, using 190'));
+    await connect(page);
+    await page.click('#tab-device');
+    await settingsLoaded(page);
+    await page.click('#settings-send');
+    await page.waitForFunction(() => /max_hr: 300 is outside 100 to 230/.test(document.querySelector('#settings-result').textContent), null, { timeout: 15000 });
+    await page.close();
+  }
+
+  // Values the device ignores are not sent back to be refused: zones that don't rise are left
+  // out (the device keeps using its defaults) and an unknown unit shows as the default.
+  {
+    const { page, errors } = await open(browser, '?fake=1&devsettings=bad');
+    await connect(page);
+    await page.click('#tab-device');
+    await settingsLoaded(page);
+    check(await page.$eval('#set-units', (e) => e.value) === 'metric', 'unknown unit shown as the default');
+    await page.click('#settings-send');
+    await page.waitForFunction(() => /Saved on the device/.test(document.querySelector('#settings-result').textContent), null, { timeout: 15000 });
+    const sent = JSON.parse(await sentFile(page, 3));
+    check(!('hr_zones_pct' in sent), 'bad zones left out: ' + JSON.stringify(sent));
+    check(JSON.stringify(sent.power_zones_pct) === '[55,75,90,105,120,150]', 'good zones kept: ' + JSON.stringify(sent));
+    check(sent.units === 'metric' && sent.ftp_w === 300 && sent.version === 1, 'the rest as read: ' + JSON.stringify(sent));
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
     await page.close();
   }
 

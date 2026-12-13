@@ -96,8 +96,11 @@ upload when you open the page, not on their own after a ride. A native iPhone ap
 ./build/platform/sim/hog_sim --bridge 8765 --data-dir hog_data
 ```
 
-Then open `tools/phone/index.html?bridge=ws://127.0.0.1:8765` in Chrome on the same computer. The first
-command records the built-in test ride; the second shows the device and serves the page. With your relay
+Then open the page link the second command prints, `tools/phone/index.html?bridge=ws://127.0.0.1:8765/?t=...`,
+in Chrome on the same computer. The `t=` part is a random token made at each start: the bridge only answers a
+page that has it and was opened from this computer, so another website open in the browser can't read your
+rides or change the simulator's settings. The first command records the built-in test ride; the second shows
+the device and serves the page. With your relay
 set up, the ride goes to your real Strava account. Add `&fake_strava=1` to try it against a pretend Strava
 instead. The `sim_bridge` test runs this whole path in CI.
 

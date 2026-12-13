@@ -12,7 +12,7 @@
 namespace hog {
 
 // Puts the device's phone service (TransferService) behind a local WebSocket, so the phone page
-// opened with ?bridge=ws://127.0.0.1:PORT talks to the simulator as it would to the device over
+// opened with ?bridge=<url()> talks to the simulator as it would to the device over
 // Bluetooth. Each message starts with a channel byte:
 //   page to sim: 0 = Control write, 1 = Data write
 //   sim to page: 0x10 = Control notification, 0x11 = Out notification
@@ -26,6 +26,8 @@ class PhoneBridge {
 
   bool listen(std::uint16_t port) { return ws_.listen(port); }
   std::uint16_t port() const { return ws_.port(); }
+  // ws://127.0.0.1:PORT/?t=TOKEN: the page needs the token, so other pages cannot connect.
+  std::string url() const { return ws_.url(); }
 
   struct Result {
     bool connected = false;  // a page connected during this poll

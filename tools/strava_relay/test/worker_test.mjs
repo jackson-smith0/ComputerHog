@@ -158,3 +158,20 @@ test('unknown path is 404', async () => {
   const res = await worker.fetch(req('/nope'), env);
   assert.equal(res.status, 404);
 });
+
+test('upload refuses what is not a ride form, with CORS headers, before calling Strava', async () => {
+  const auth = { Authorization: 'Bearer A' };
+  const cases = [
+    ['plain text', req('/upload', { method: 'POST', body: 'hello', headers: { ...auth, 'Content-Type': 'text/plain' } }), 415],
+    ['multipart that does not parse', req('/upload', { method: 'POST', body: 'garbage', headers: { ...auth, 'Content-Type': 'multipart/form-data; boundary=x' } }), 400],
+    ['a form without a file', (() => { const f = new FormData(); f.append('data_type', 'fit.gz'); return req('/upload', { method: 'POST', body: f, headers: auth }); })(), 400],
+    ['too large', (() => { const f = new FormData(); f.append('file', new Blob([new Uint8Array(8 * 1024 * 1024 + 1)]), 'big.fit.gz'); return req('/upload', { method: 'POST', body: f, headers: auth }); })(), 413],
+  ];
+  for (const [what, request, status] of cases) {
+    const res = await worker.fetch(request, env);
+    assert.equal(res.status, status, what);
+    assert.equal(res.headers.get('Access-Control-Allow-Origin'), ORIGIN, what + ': CORS header');
+    assert.ok((await json(res)).error, what + ': error text');
+  }
+  assert.equal(calls.length, 0);
+});

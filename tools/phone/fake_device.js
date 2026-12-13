@@ -6,7 +6,9 @@
 // count notification listeners and disconnects, for the reconnect test. Like Chrome, reconnecting
 // gives back the same characteristics, old listeners included.
 // It holds two rides (window.__fakeRides); ?rides=N holds N instead, ?synced=1 marks the oldest one synced already, ?failget=N answers GET with error N, ?dropget=1
-// drops the connection part way through the first GET. ?devsettings=1 starts with a settings.json
+// drops the connection part way through the first GET, ?failmark=N answers the first N MARK_SYNCED
+// with error 6, ?pending=N lists the N oldest rides only one LIST at a time (as a device still
+// reading them would), ?failmsg=text is the message sent with ?fail. ?devsettings=1 starts with a settings.json
 // (otherwise there is none and READ_SETTINGS answers {}); a settings.json sent to it replaces it.
 (function () {
   'use strict';
@@ -22,10 +24,13 @@
   const saved = new Set();
   const failGet = +params.get('failget') || 0;
   let dropGet = params.has('dropget');
-  let settingsText = params.has('devsettings')
-    ? JSON.stringify({ version: 1, units: 'imperial', theme: 'dark', utc_offset_min: -300, ftp_w: 300, max_hr: 181,
-      hr_zones_pct: [50, 65, 80, 92], wheel_mm: 2110, auto_pause: false, auto_pause_kmh: 5, future_key: 'kept' })
-    : null;
+  // ?devsettings=bad: values the device itself ignores (zones not rising, an unknown unit).
+  let settingsText = params.get('devsettings') === 'bad'
+    ? JSON.stringify({ version: 1, units: 'furlongs', ftp_w: 300, hr_zones_pct: [90, 80, 70, 60], power_zones_pct: [55, 75, 90, 105, 120, 150] })
+    : params.has('devsettings')
+      ? JSON.stringify({ version: 1, units: 'imperial', theme: 'dark', utc_offset_min: -300, ftp_w: 300, max_hr: 181,
+        hr_zones_pct: [50, 65, 80, 92], wheel_mm: 2110, auto_pause: false, auto_pause_kmh: 5, future_key: 'kept' })
+      : null;
   const disconnectListeners = new Set();
   window.__fakeFrames = [];
 
@@ -46,6 +51,9 @@
     });
   }
   window.__fakeIndex = rides;
+  let notRead = +params.get('pending') || 0;
+  let failMark = +params.get('failmark') || 0;  // answer the first N MARK_SYNCED with error 6
+  window.__fakeLists = 0;
   let out = null;  // { bytes, sent, acked, seq }
 
   let listeners = [];
@@ -108,7 +116,11 @@
         return;
       }
       if (b[0] === 0x04) {
-        startOut(new TextEncoder().encode(JSON.stringify({ version: 1, rides })), 0);
+        // ?pending=N: the device has not read its N oldest rides yet; each LIST reads one more.
+        const shown = rides.slice(0, rides.length - notRead);
+        startOut(new TextEncoder().encode(JSON.stringify({ version: 1, more: 0, pending: notRead, rides: shown })), 0);
+        window.__fakeLists++;
+        if (notRead) notRead--;
         return;
       }
       const ride = rides.find((r) => r.name === nameOf(b));
@@ -123,6 +135,9 @@
             device.gatt.disconnect();
           }, 5);
         }
+      } else if (failMark) {
+        failMark--;
+        errorNote(6, 'storage full or write failed');
       } else {
         ride.synced = true;
         const n = enc(ride.name);
@@ -144,7 +159,7 @@
       notify([0x10, MAX_PAYLOAD & 0xff, MAX_PAYLOAD >> 8]);
     } else if (b[0] === 0x02 && t) {
       if (failCode) {
-        const msg = enc('error');
+        const msg = enc(params.get('failmsg') || (failCode === 9 ? 'file has errors' : 'error'));
         notify([0x13, failCode, msg.length, ...msg]);
       } else {
         if (t.format === 3) settingsText = new TextDecoder().decode(Uint8Array.from(t.bytes));

@@ -15,12 +15,19 @@ namespace hog {
 // operation runs at a time; another request meanwhile gets the busy error.
 class TransferService {
  public:
+  // A transfer the phone has not moved on for this long is dropped, so a phone that went quiet
+  // without disconnecting cannot keep the service busy.
+  static constexpr std::uint32_t kStallMs = 30000;
+
   TransferService(Storage& st, RouteLibrary& lib, RideIndex& index, ConfigChecks checks)
       : receiver_(st, lib, std::move(checks)), sync_(st, index) {}
 
   Outgoing on_control(std::span<const std::uint8_t> frame, std::uint16_t mtu);
   Outgoing on_data(std::span<const std::uint8_t> frame);
   Outgoing pump() { return sync_.pump(); }
+  // Call now and then with a millisecond clock. Drops a stalled transfer and returns the ERROR
+  // (8, "timed out") to send.
+  Outgoing tick(std::uint32_t now_ms);
   void on_disconnect();
   // A route path, "settings.json" or "pages.json" saved since the last call.
   std::optional<std::string> take_received() { return receiver_.take_received(); }
@@ -30,6 +37,8 @@ class TransferService {
  private:
   RouteReceiver receiver_;
   SyncServer sync_;
+  bool touched_ = true;  // a frame came from the phone since the last tick
+  std::uint32_t last_ms_ = 0;
 };
 
 }  // namespace hog

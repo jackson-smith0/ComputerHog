@@ -23,10 +23,14 @@ struct Outgoing {
 // the phone's last ACK_IN.
 class SyncServer {
  public:
+  // Most Out frames one call returns, so a small MTU never means a whole window of frames in
+  // memory at once: the radio code calls pump() again as it sends them.
+  static constexpr std::size_t kFramesPerCall = 8;
+
   SyncServer(Storage& st, RideIndex& index) : st_(st), index_(index) {}
 
   Outgoing on_control(std::span<const std::uint8_t> frame, std::uint16_t mtu);
-  // More Out frames, as far as the window allows.
+  // More Out frames, as far as the window allows, at most kFramesPerCall.
   Outgoing pump();
   bool busy() const { return active_; }
   void on_disconnect() { reset(); }

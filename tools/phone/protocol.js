@@ -124,7 +124,14 @@
       case 0x10: return { type: 'ready', maxPayload: v.getUint16(1, true) };
       case 0x11: return { type: 'ack', received: v.getUint32(1, true) };
       case 0x12: return { type: 'done', name: text(2, b[1]) };
-      case 0x13: return { type: 'error', code: b[1], message: text(3, b[2]), explain: ERRORS[b[1]] || 'The device reported an error.' };
+      case 0x13: {
+        const message = text(3, b[2]);
+        // For a refused settings or pages file the device says what is wrong with it.
+        const explain = b[1] === 9 && message && message !== 'file has errors'
+          ? 'The device kept its current file. It found: ' + message
+          : ERRORS[b[1]] || 'The device reported an error.';
+        return { type: 'error', code: b[1], message, explain };
+      }
       case 0x14: return { type: 'outStart', size: v.getUint32(1, true), crc: v.getUint32(5, true), kind: OUT_KINDS[b[9]] || 'unknown' };
       case 0x15: return { type: 'outEnd' };
       default: return { type: 'unknown' };

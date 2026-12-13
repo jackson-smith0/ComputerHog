@@ -43,11 +43,15 @@ const char* message(Error e) {
 
 }  // namespace
 
-Bytes transfer::error_note(Error e) {
-  const char* m = message(e);
-  const std::size_t n = std::strlen(m);
+Bytes transfer::error_note(Error e, std::string_view text, std::size_t max_message) {
+  std::string_view m = text.empty() ? std::string_view(message(e)) : text;
+  std::size_t n = std::min({m.size(), max_message, std::size_t{255}});
+  // Never cut a UTF-8 character in half.
+  if (n < m.size()) {
+    while (n > 0 && (static_cast<unsigned char>(m[n]) & 0xC0) == 0x80) --n;
+  }
   Bytes b{kError, static_cast<std::uint8_t>(e), static_cast<std::uint8_t>(n)};
-  b.insert(b.end(), m, m + n);
+  b.insert(b.end(), m.begin(), m.begin() + static_cast<std::ptrdiff_t>(n));
   return b;
 }
 
@@ -103,6 +107,7 @@ std::vector<Bytes> RouteReceiver::start(std::span<const std::uint8_t> frame, std
   if (t.size == 0) return {error(kSizeMismatch)};
   t.format = format;
   t.running_crc = kCrc32Init;
+  t.mtu = std::max(mtu, kMinMtu);
 
   st_.remove(kPartPath);  // left over from a power cut
   t_ = std::move(t);
@@ -139,7 +144,13 @@ std::vector<Bytes> RouteReceiver::finish() {
     const bool settings = t_->format == kFormatSettings;
     const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
     std::string why;
-    if (!(settings ? checks_.settings : checks_.pages)(text, why)) return {fail(kBadSettings)};
+    if (!(settings ? checks_.settings : checks_.pages)(text, why)) {
+      // The first problem goes to the phone, so the rider can see what to fix: as much of it
+      // as fits one notification (3 bytes of attribute header, 3 of ERROR header).
+      const std::size_t room = static_cast<std::size_t>(t_->mtu) - 6;
+      drop();
+      return {error_note(kBadSettings, why, room)};
+    }
     path = settings ? "settings.json" : "pages.json";
   } else {
     if (!parse_course(*bytes, t_->name)) return {fail(kNotARoute)};

@@ -17,6 +17,14 @@
 
   let onDevice = null;  // the device's settings.json as last read, or null until read
 
+  // Zones are not on the form and are sent back as read. The device ignores zones it cannot use
+  // (and refuses a file sent with them), so those are left out: it goes on using its defaults.
+  const ZONES = { hr_zones_pct: [4, 30, 100], power_zones_pct: [6, 30, 250] };
+  function zonesOk(v, [count, lo, hi]) {
+    return Array.isArray(v) && v.length === count &&
+      v.every((x, i) => Number.isInteger(x) && x >= lo && x <= hi && (i === 0 || x > v[i - 1]));
+  }
+
   function current() { return Object.assign({}, DEFAULTS, onDevice || {}); }
 
   async function load() {
@@ -52,10 +60,18 @@
     sel.value = String(selected);
   }
 
+  // Sets a list to `value`, or to the default when the device holds something not in the list.
+  function choose(id, value, fallback) {
+    const sel = $(id);
+    sel.value = String(value);
+    if (sel.value === '' || sel.selectedIndex < 0) sel.value = String(fallback);
+  }
+
   function show(s) {
-    $('set-units').value = s.units;
-    $('set-theme').value = s.theme;
+    choose('set-units', s.units, DEFAULTS.units);
+    choose('set-theme', s.theme, DEFAULTS.theme);
     fillTimeZones(s.utc_offset_min);
+    if ($('set-utc').selectedIndex < 0) $('set-utc').value = String(DEFAULTS.utc_offset_min);
     $('set-ftp').value = s.ftp_w;
     $('set-maxhr').value = s.max_hr;
     $('set-wheel').value = s.wheel_mm;
@@ -88,9 +104,13 @@
         return { error: label + ' must be ' + lo + ' to ' + hi + ' ' + unit + '.' };
       }
     }
+    s.version = 1;  // what this page writes
+    for (const [key, rule] of Object.entries(ZONES)) {
+      if (key in s && !zonesOk(s[key], rule)) delete s[key];
+    }
     // The keys this page knows first, in its order, then anything else the device had.
     const ordered = {};
-    for (const k of Object.keys(DEFAULTS)) ordered[k] = s[k];
+    for (const k of Object.keys(DEFAULTS)) if (k in s) ordered[k] = s[k];
     for (const k of Object.keys(s)) if (!(k in ordered)) ordered[k] = s[k];
     return { settings: ordered };
   }

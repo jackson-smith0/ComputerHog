@@ -1,5 +1,6 @@
 #include "platform/sim/phone_bridge.hpp"
 
+#include <chrono>
 #include <span>
 
 namespace hog {
@@ -53,6 +54,9 @@ PhoneBridge::Result PhoneBridge::poll(int timeout_ms) {
       }
     }
   }
+  const auto now = std::chrono::steady_clock::now().time_since_epoch();
+  send(service_.tick(static_cast<std::uint32_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(now).count())));
   if (ws_.has_client()) {
     for (;;) {
       Outgoing more = service_.pump();
