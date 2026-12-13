@@ -4,11 +4,12 @@
 #   tools/build_firmware.sh            build
 #   tools/build_firmware.sh menuconfig any other idf.py command
 set -euo pipefail
-IDF_IMAGE="${IDF_IMAGE:-docker.io/espressif/idf:v5.4.2}"
+# Same image as the CI firmware job, pinned by digest.
+IDF_IMAGE="${IDF_IMAGE:-docker.io/espressif/idf:v5.4.2@sha256:4317595a911886e04cbc6d731315d5fc2918e510b6733fc7d03381ab2d270082}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 engine="$(command -v docker || command -v podman || true)"
 if [ -z "$engine" ]; then
-  echo "needs docker or podman (or run idf.py build in platform/cc700pro with ESP-IDF 5.5)" >&2
+  echo "needs docker or podman (or run idf.py build in platform/cc700pro with ESP-IDF 5.4.2)" >&2
   exit 1
 fi
 tty=()

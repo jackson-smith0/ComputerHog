@@ -101,12 +101,27 @@ TEST_CASE("storage: device FAT backend finishes a write cut between its renames"
   CHECK(st.exists("settings.json"));
   CHECK(text(st.read("settings.json")) == "{new}");
   CHECK(st.list("") == std::vector<std::string>{"settings.json"});
-  // A leftover .tmp alone is a write that never finished: the old state (no file) stands.
+  // A leftover .tmp alone is a write that never finished: the old state (no file) stands, and
+  // listings do not show it.
   std::ofstream(root / "pages.json.tmp") << "{half";
   CHECK_FALSE(st.exists("pages.json"));
+  CHECK(st.list("") == std::vector<std::string>{"settings.json"});
   CHECK(st.write_atomic("pages.json", bytes("{p}")));
   CHECK(text(st.read("pages.json")) == "{p}");
   CHECK(st.list("") == std::vector<std::string>{"pages.json", "settings.json"});
+  // A stale .old next to the file, then a cut in the middle of the next write, then the file
+  // deleted: the half-written .tmp must never come back as the file.
+  std::ofstream(root / "pages.json.old") << "{stale}";
+  std::ofstream(root / "pages.json.tmp") << "{half";
+  CHECK(st.remove("pages.json"));
+  CHECK_FALSE(st.exists("pages.json"));
+  CHECK_FALSE(std::filesystem::exists(root / "pages.json.tmp"));
+  CHECK_FALSE(std::filesystem::exists(root / "pages.json.old"));
+  // write_atomic clears a stale .old before it writes .tmp
+  std::ofstream(root / "settings.json.old") << "{stale}";
+  CHECK(st.write_atomic("settings.json", bytes("{newer}")));
+  CHECK_FALSE(std::filesystem::exists(root / "settings.json.old"));
+  CHECK(text(st.read("settings.json")) == "{newer}");
   std::filesystem::remove_all(root);
 }
 

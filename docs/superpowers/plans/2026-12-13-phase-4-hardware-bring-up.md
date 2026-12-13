@@ -54,7 +54,7 @@ These need only the unit, a USB-C data cable and a computer. Nothing is written 
 - [ ] **D7 (Jackson).** `python3 tools/device/flash_app.py -p <port> --dry-run`; send the printed partition table. Expected: `ota_0` at `0x20000`, size `0x7d0000`.
 - [ ] **D8 (Jackson).** Get `computerhog.bin` from the latest green CI run (artifact `computerhog-cc700pro`) or `tools/build_firmware.sh`, then `python3 tools/device/flash_app.py -p <port> --app computerhog.bin`.
 - [ ] **D9 (Jackson).** Open the log: `python3 -m serial.tools.miniterm <port> 115200` (or `idf.py -p <port> monitor`). Send the first 200 lines and a photo of the screen.
-- [ ] **D10 (Jackson).** Restore drill, before going further: `python3 tools/device/flash_app.py -p <port> --restore backups/<folder>/partitions/ota_0.bin`; confirm the stock firmware starts with its settings; then flash ComputerHog again (D8).
+- [ ] **D10 (Jackson).** Restore drill, before going further: `python3 tools/device/flash_app.py -p <port> --restore backups/<folder>` (writes back the saved `ota_0` and `otadata`); confirm the stock firmware starts with its settings; then flash ComputerHog again (D8).
 - [ ] **Step 1:** From the log, check: PSRAM about 8 MB free, `ST7789 240x320 on i80x8`, touch `CST328 at 0x5A`, the helper chip answers the power-on command (no shutdown after a few seconds), eMMC mounted, `NMEA detected at 115200 baud`. Each one that fails becomes its own fix with a host test where possible.
 - [ ] **Step 2:** If the unit boot-loops or stays dark: restore (D10) and compare against c606-oss's `cc700pro` build on the same unit to separate a driver problem from a glue problem.
 
@@ -89,7 +89,7 @@ These need only the unit, a USB-C data cable and a computer. Nothing is written 
 
 - [ ] **Step 1:** Battery percent on the status bar matches the stock firmware's (D14: Jackson compares).
 - [ ] **Step 2:** The barometer and temperature stream only starts after a long press of the Power key following an ESP32-only reset (c606-oss). On our UI a long Power opens the route list. Decide the rider-facing answer (for example a "hold Power to start the barometer" hint until the first sample, or living with GPS altitude until then) and test it.
-- [ ] **Step 3:** Power off: hold Power 4.5 s with no ride switches off; during a ride it does nothing. D15: Jackson confirms the unit stays off and starts again with the Power key.
+- [ ] **Step 3:** Power off: hold Power 4.5 s before a ride or on the summary switches off; during a ride or at the Save/Discard prompt it does nothing. Decide whether the long press should still open the route list on its way there. D15: Jackson confirms the unit stays off and starts again with the Power key.
 - [ ] **Step 4:** Charger: a power-on reason of 5 or 6 means the charger woke the unit. Decide whether to show a charging screen or switch off again; D16: Jackson plugs in a switched-off unit and reports what happens.
 - [ ] **Step 5:** Buzzer: no command is known yet (not in c606-oss). Check `enavarro222/opencc600` notes; until then `LogBuzzer` logs beeps.
 

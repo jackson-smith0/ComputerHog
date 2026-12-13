@@ -9,7 +9,8 @@ namespace hog {
 // Storage in a folder of the eMMC's FAT volume, with plain POSIX calls (no std::filesystem).
 // FAT cannot rename over an existing file, so write_atomic swaps through "<name>.old": a power
 // cut in the middle leaves the new file as "<name>.tmp" next to "<name>.old", and the next access
-// finishes the swap. Also builds on the host, where tests run it.
+// finishes the swap. list() leaves those two suffixes out, and remove() deletes them with the
+// file. Also builds on the host, where tests run it.
 class FatStorage : public Storage {
  public:
   explicit FatStorage(std::string root);

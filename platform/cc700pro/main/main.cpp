@@ -163,6 +163,7 @@ extern "C" void app_main(void) {
 
   hog::cc700::KeyTranslator keys;
   bool helper_alive = false;
+  bool queried = false;
   hog::Millis last_power_on = -1000;
   hog::Millis next_tick = now_ms();
   std::uint32_t last_sentences = 0;
@@ -170,9 +171,15 @@ extern "C" void app_main(void) {
   for (;;) {
     const hog::Millis now = now_ms();
 
-    // c606-oss main.c: the helper chip wants SendPowerOnCmd every second until it answers,
-    // otherwise it switches the ESP32 off again.
+    // c606-oss main.c (the vendor boot): SendQuerySlaveModeCmd once, then SendPowerOnCmd every
+    // second until the helper chip answers, otherwise it switches the ESP32 off again.
     if (!helper_alive && now - last_power_on >= 1000) {
+      if (!queried) {
+        queried = true;
+        const std::uint8_t query[8] = {0x24, 0x01, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF};
+        nrf_link_send(NRF_TYPE_SET, 0x01, query, sizeof query);
+        vTaskDelay(pdMS_TO_TICKS(50));
+      }
       last_power_on = now;
       nrf_link_send_power_on();
       nrf_link_send_gps_power(NRF_GPS_ON);
@@ -201,8 +208,12 @@ extern "C" void app_main(void) {
       }
     }
 
-    // Holding Power switches off, but never in the middle of a ride.
-    if (keys.take_power_off(now) && engine.snapshot().state == hog::RideTimer::State::kIdle) {
+    // Holding Power switches off before a ride or on the summary after it (saved or
+    // discarded), never while a ride is running or waiting for Save or Discard. The long press
+    // opens the route list first; switching off follows about 4 s later.
+    const bool ride_open = engine.snapshot().state != hog::RideTimer::State::kIdle &&
+                           app.mode() != hog::AppMode::kSummary;
+    if (keys.take_power_off(now) && !ride_open) {
       switch_off();
     }
 

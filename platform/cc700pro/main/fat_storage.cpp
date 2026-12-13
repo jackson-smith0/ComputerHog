@@ -35,6 +35,10 @@ void make_parents(const std::string& p) {
   }
 }
 
+bool ends_with(const std::string& s, std::string_view tail) {
+  return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+}
+
 bool sync_file(std::FILE* f) { return std::fflush(f) == 0 && ::fsync(::fileno(f)) == 0; }
 
 }  // namespace
@@ -126,12 +130,14 @@ bool FatStorage::write_atomic(std::string_view path, std::span<const std::uint8_
   const std::string dst = full(path, true);
   const std::string tmp = dst + ".tmp";
   const std::string old = dst + ".old";
+  // A stale .old (left by a cut after the swap) must go before .tmp is rewritten, or a cut in
+  // the middle of this write would leave the pair that full() reads as a finished swap.
+  if (is_file(old) && std::remove(old.c_str()) != 0) return false;
   std::FILE* f = std::fopen(tmp.c_str(), "wb");
   if (!f) return false;
   bool ok = write_all(f, data) && sync_file(f);
   ok = std::fclose(f) == 0 && ok;
   if (!ok) return false;
-  std::remove(old.c_str());
   const bool had_old = is_file(dst);
   if (had_old && std::rename(dst.c_str(), old.c_str()) != 0) return false;
   if (std::rename(tmp.c_str(), dst.c_str()) != 0) {
@@ -152,7 +158,11 @@ bool FatStorage::rename(std::string_view from, std::string_view to) {
 
 bool FatStorage::remove(std::string_view path) {
   const std::string p = full(path, false);
-  return is_file(p) && std::remove(p.c_str()) == 0;
+  const bool ok = is_file(p) && std::remove(p.c_str()) == 0;
+  // Leftovers of an interrupted write_atomic go with the file, so they cannot come back as it.
+  std::remove((p + ".tmp").c_str());
+  std::remove((p + ".old").c_str());
+  return ok;
 }
 
 bool FatStorage::exists(std::string_view path) { return is_file(full(path, false)); }
@@ -165,6 +175,7 @@ std::vector<std::string> FatStorage::list(std::string_view dir) {
   while (const dirent* e = ::readdir(h)) {
     const std::string name = e->d_name;
     if (name == "." || name == "..") continue;
+    if (ends_with(name, ".tmp") || ends_with(name, ".old")) continue;  // write_atomic's own
     if (is_file(d + "/" + name)) out.push_back(name);
   }
   ::closedir(h);

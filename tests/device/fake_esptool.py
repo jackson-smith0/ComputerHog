@@ -7,6 +7,9 @@ file plus a few FAKE_* environment variables:
   FAKE_STUB_BAD      address whose 4 KB sector the flasher stub cannot read (as c606-oss saw)
   FAKE_FLIP_READ     address where read-flash returns a wrong byte (a bad transfer)
   FAKE_NVS_CHANGED   the vendor firmware rewrote nvs after the backup
+  FAKE_VERSION       esptool version to report (default 5.7.0)
+  FAKE_NO_RAW        espefuse leaves raw_value out of its JSON, as before esptool 5.3
+  FAKE_VERIFY_STUB   verify-flash fails with the stub (port trouble), works with --no-stub
   FAKE_LOG           file to append each command line to
 """
 import hashlib, json, os, sys
@@ -24,6 +27,10 @@ def main():
     while i < len(words) and words[i].startswith("-"):
         i += 2
     cmd, rest = words[i], words[i + 1:]
+    if cmd == "version":
+        v = os.environ.get("FAKE_VERSION", "5.7.0")
+        print("esptool v%s\n%s" % (v, v))
+        return 0
     flash = open(os.environ["FAKE_FLASH"], "rb").read()
     print("Connected to ESP32-S3 on /dev/fake:")
     print("Chip type:          ESP32-S3 (QFN56) (revision v0.2)")
@@ -47,6 +54,9 @@ def main():
         return 0
     if cmd == "verify-flash":
         off, path = int(rest[0], 0), rest[1]
+        if stub and os.environ.get("FAKE_VERIFY_STUB"):
+            print("A fatal error occurred: Serial data stream stopped")
+            return 2
         want = open(path, "rb").read()
         have = flash[off:off + len(want)]
         if os.environ.get("FAKE_NVS_CHANGED") and off == 0x9000:
@@ -54,6 +64,18 @@ def main():
         ok = hashlib.md5(have).digest() == hashlib.md5(want).digest()
         print("Verification successful (digest matched)." if ok else "Verification failed (digest mismatch).")
         return 0 if ok else 2
+    if cmd == "write-flash":
+        off, data = int(rest[0], 0), open(rest[1], "rb").read()
+        flash = flash[:off] + data + flash[off + len(data):]
+        open(os.environ["FAKE_FLASH"], "wb").write(flash)
+        return 0
+    if cmd == "erase-region":
+        off, size = int(rest[0], 0), int(rest[1], 0)
+        flash = flash[:off] + b"\xff" * size + flash[off + size:]
+        open(os.environ["FAKE_FLASH"], "wb").write(flash)
+        return 0
+    if cmd == "chip-id":
+        return 0
     print("fake esptool: unknown command " + cmd)
     return 2
 
@@ -66,6 +88,9 @@ def efuse(args):
         fuses["KEY_PURPOSE_%d" % i] = {"raw_value": "0x0", "value": "USER"}
     for name, raw in json.loads(os.environ.get("FAKE_EFUSE", "{}")).items():
         fuses[name]["raw_value"] = raw
+    if os.environ.get("FAKE_NO_RAW"):
+        for f in fuses.values():
+            del f["raw_value"]
     json.dump(fuses, open(path, "w"))
     return 0
 

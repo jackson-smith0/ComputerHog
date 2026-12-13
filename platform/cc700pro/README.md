@@ -39,7 +39,7 @@ stock firmware can always be put back.
    `computerhog.bin` to `ota_0`, erases `otadata` and resets.
 4. Logs: `idf.py -p PORT monitor` (or any serial terminal at the USB-C port).
 
-Back to stock: `python3 tools/device/flash_app.py -p PORT --restore backups/<folder>/partitions/ota_0.bin`.
+Back to stock: `python3 tools/device/flash_app.py -p PORT --restore backups/<folder>` (writes the saved `ota_0` and `otadata` back).
 
 If the device hangs, hold all three buttons for a few seconds: the helper chip power-cycles the ESP32.
 
@@ -47,4 +47,5 @@ If the device hangs, hold all three buttons for a few seconds: the helper chip p
 
 The helper chip reports key 0, 1 and 2. They map to Power, Lap and Start as in the simulator (the
 c606-oss key roles for this board; confirming them is a Phase 4 step). Holding Power for about 4.5 s
-while no ride is in progress switches the device off.
+switches the device off before a ride or on the summary after one, never while a ride is running or
+waiting for Save or Discard. The long press opens the route list first, as in the simulator.

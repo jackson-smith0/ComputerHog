@@ -271,7 +271,7 @@ navigation screens):
 
 ## License
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). The CC700 Pro board drivers in `platform/cc700pro/board/` and
+Copyright (C) 2026 Jackson Smith. Licensed under GPL-3.0-or-later, see [LICENSE](LICENSE). The CC700 Pro board drivers in `platform/cc700pro/board/` and
 `tools/device/flash_app.py` come from [c606-oss](https://github.com/HighwayStar/c606-oss) by the c606-oss
 authors (GPL-3.0-or-later); [platform/cc700pro/board/README.md](platform/cc700pro/board/README.md) lists
 each file and what changed. Third-party libraries keep their own licenses: LVGL (MIT), tinyxml2 (zlib),

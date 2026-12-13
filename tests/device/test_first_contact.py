@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shlex
+import binascii
 import struct
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SCRIPT = os.path.join(ROOT, "tools", "device", "first_contact.py")
+FLASH_APP = os.path.join(ROOT, "tools", "device", "flash_app.py")
 FAKE = os.path.join(HERE, "fake_esptool.py")
 MB = 1024 * 1024
 
@@ -35,7 +37,12 @@ def esp_image(payload, chip_id=9):
     return img + hashlib.sha256(img).digest()
 
 
-def flash_image(app=None):
+def otadata_entry(seq):
+    head = struct.pack("<I", seq) + b"\xff" * 20 + struct.pack("<I", 2)  # state VALID
+    return head + struct.pack("<I", binascii.crc32(head[0:4], 0xFFFFFFFF))
+
+
+def flash_image(app=None, ota_seq=None):
     flash = bytearray(b"\xff" * (16 * MB))
     boot = esp_image(b"bootloader" * 100)
     flash[0:len(boot)] = boot
@@ -46,6 +53,9 @@ def flash_image(app=None):
     flash[0x9000:0x9100] = bytes(range(256))  # some nvs content
     app = app if app is not None else esp_image(os.urandom(200000))
     flash[0x20000:0x20000 + len(app)] = app
+    if ota_seq is not None:
+        flash[0xD000:0xD000 + 32] = otadata_entry(ota_seq)
+        flash[0x7F0000:0x7F0000 + len(app)] = app
     return flash
 
 
@@ -140,6 +150,32 @@ class FirstContact(unittest.TestCase):
         self.assertIn("PSRAM is 2 MB, expected 8 MB", out)
         self.assertNotIn("read-flash", self.commands())
 
+    def test_espefuse_without_raw_values_never_passes(self):
+        code, out, _ = self.run_script(FAKE_NO_RAW="1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("has no raw value", out)
+        self.assertNotIn("read-flash", self.commands())
+
+    def test_old_esptool_stops_first(self):
+        code, out, _ = self.run_script(FAKE_VERSION="5.2.0")
+        self.assertEqual(code, 1, out)
+        self.assertIn("esptool 5.2.0 is too old", out)
+        self.assertNotIn("flash-id", self.commands())
+
+    def test_verify_retries_through_the_rom_loader(self):
+        code, out, _ = self.run_script(FAKE_VERIFY_STUB="1")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("DIFFERS", out)
+
+    def test_reports_the_slot_the_vendor_firmware_boots(self):
+        code, out, _ = self.run_script()
+        self.assertIn("boots from ota_0 (otadata empty)", out)
+        self.flash = flash_image(ota_seq=2)
+        code, out, _ = self.run_script()
+        self.assertEqual(code, 0, out)
+        self.assertIn("boots from ota_1", out)
+        self.assertIn("ota_1 image is valid", out)
+
     def test_corrupt_app_image_fails(self):
         app = bytearray(esp_image(os.urandom(5000)))
         app[100] ^= 1
@@ -147,6 +183,76 @@ class FirstContact(unittest.TestCase):
         code, out, _ = self.run_script()
         self.assertEqual(code, 1, out)
         self.assertIn("ota_0: checksum", out)
+
+
+
+class FlashApp(unittest.TestCase):
+    """tools/device/flash_app.py: install, back up and restore against the fake device."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = self.tmp.name
+        self.device = os.path.join(self.dir, "device.bin")
+        self.stock = flash_image(ota_seq=2)  # vendor firmware running from ota_1
+        with open(self.device, "wb") as f:
+            f.write(self.stock)
+        self.env = dict(os.environ, FAKE_FLASH=self.device, FAKE_LOG=os.path.join(self.dir, "log"),
+                        HOG_ESPTOOL=shlex.join([sys.executable, FAKE]),
+                        HOG_ESPEFUSE=shlex.join([sys.executable, FAKE, "efuse"]))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_tool(self, script, *args, **fake):
+        p = subprocess.run([sys.executable, script, "-p", "/dev/fake", *args], env=dict(self.env, **fake),
+                           cwd=self.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                           timeout=600)
+        return p.returncode, p.stdout
+
+    def device_bytes(self):
+        with open(self.device, "rb") as f:
+            return f.read()
+
+    def test_install_then_restore_puts_the_stock_flash_back(self):
+        code, out = self.run_tool(SCRIPT, "--out", "backups")
+        self.assertEqual(code, 0, out)
+        backup = os.path.join(self.dir, "backups", os.listdir(os.path.join(self.dir, "backups"))[0])
+        app = os.path.join(self.dir, "computerhog.bin")
+        with open(app, "wb") as f:
+            f.write(esp_image(b"computerhog" * 1000))
+        # the stub cannot read 0x5BE000, which lies inside ota_0
+        code, out = self.run_tool(FLASH_APP, "--app", app, FAKE_STUB_BAD="0x5BE000")
+        self.assertEqual(code, 0, out)
+        now = self.device_bytes()
+        self.assertEqual(now[0x20000:0x20000 + os.path.getsize(app)], open(app, "rb").read())
+        self.assertEqual(now[0xD000:0xF000], b"\xff" * 0x2000)  # otadata erased: boots ota_0
+        self.assertEqual(now[:0x20000][:0xD000], bytes(self.stock[:0xD000]))
+        self.assertEqual(now[0x7F0000:], bytes(self.stock[0x7F0000:]))
+        saved = [f for f in os.listdir(self.dir) if f.endswith("-ota_0.bin")]
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(open(os.path.join(self.dir, saved[0]), "rb").read(), bytes(self.stock[0x20000:0x7F0000]))
+
+        code, out = self.run_tool(FLASH_APP, "--restore", backup, "--no-backup")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.device_bytes(), bytes(self.stock))
+
+    def test_refuses_a_file_that_is_not_an_app(self):
+        nvs = os.path.join(self.dir, "nvs.bin")
+        with open(nvs, "wb") as f:
+            f.write(bytes(self.stock[0x9000:0xD000]))
+        code, out = self.run_tool(FLASH_APP, "--app", nvs)
+        self.assertNotEqual(code, 0)
+        self.assertIn("refusing to write it", out)
+        self.assertEqual(self.device_bytes(), bytes(self.stock))
+
+    def test_restore_needs_the_saved_otadata(self):
+        lone = os.path.join(self.dir, "backup-x-ota_0.bin")
+        with open(lone, "wb") as f:
+            f.write(bytes(self.stock[0x20000:0x7F0000]))
+        code, out = self.run_tool(FLASH_APP, "--restore", lone)
+        self.assertNotEqual(code, 0)
+        self.assertIn("otadata.bin not found", out)
+        self.assertEqual(self.device_bytes(), bytes(self.stock))
 
 
 if __name__ == "__main__":

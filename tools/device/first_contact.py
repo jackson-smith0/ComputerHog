@@ -16,10 +16,10 @@ Read only: this script never writes, erases or burns anything on the device.
      it while running; everything else must match. The bootloader and both app slots
      are checked as ESP32-S3 images (checksum and SHA-256).
   5. Writes flash-16MB.bin, one file per partition, efuse.json, SHA256SUMS and
-     report.txt into backups/<date>-<MAC>/, then resets the device back into its
-     vendor firmware.
+     report.txt into backups/<date>-<MAC>/, notes which app slot the vendor
+     firmware boots from, then resets the device back into its vendor firmware.
 
-Needs esptool 5 (pip install -r tools/device/requirements.txt) and a USB-C data cable.
+Needs esptool 5.3 or newer (pip install -r tools/device/requirements.txt) and a USB-C data cable.
 
   python3 tools/device/first_contact.py -p /dev/ttyACM0      (macOS: /dev/cu.usbmodem*, Windows: COM5)
 
@@ -28,6 +28,7 @@ folder somewhere safe (two copies): it is the only way back to the stock firmwar
 For tests, HOG_ESPTOOL and HOG_ESPEFUSE replace the esptool and espefuse commands.
 """
 import argparse
+import binascii
 import datetime
 import hashlib
 import json
@@ -45,6 +46,8 @@ PIECE = 64 * 1024
 ESP32S3_CHIP_ID = 9
 # Partitions the vendor firmware may rewrite between the backup and the check.
 MAY_CHANGE = {"nvs"}
+# espefuse writes each eFuse's raw bits into its JSON summary from esptool 5.3 on.
+MIN_ESPTOOL = (5, 3)
 
 
 class Failed(Exception):
@@ -104,7 +107,38 @@ def raw(efuses, name):
     e = efuses.get(name)
     if e is None:
         raise Failed(f"eFuse {name} missing from the espefuse summary")
-    return int(str(e.get("raw_value", "0")), 0)
+    if "raw_value" not in e:
+        # Never guess 0 here: that would pass a locked unit.
+        raise Failed(f"eFuse {name} has no raw value: espefuse is too old, "
+                     "pip install -r tools/device/requirements.txt")
+    return int(str(e["raw_value"]), 0)
+
+
+def parse_version(text):
+    m = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", text)
+    return tuple(int(g or 0) for g in m.groups()) if m else None
+
+
+def otadata_slot(otadata, app_count):
+    """Which ota_N the bootloader picks from the otadata partition, or None when no entry is
+    valid (it then boots ota_0). Same rules as ESP-IDF's bootloader: the valid entry with the
+    highest sequence number wins, and slot = (seq - 1) % number of OTA slots."""
+    best = None
+    for base in (0, 0x1000):
+        entry = otadata[base:base + 32]
+        if len(entry) < 32:
+            continue
+        seq, = struct.unpack("<I", entry[0:4])
+        state, crc = struct.unpack("<II", entry[24:32])
+        if seq in (0, 0xFFFFFFFF) or state in (3, 4):  # empty, INVALID or ABORTED
+            continue
+        if binascii.crc32(entry[0:4], 0xFFFFFFFF) != crc:
+            continue
+        if best is None or seq > best:
+            best = seq
+    if best is None or app_count == 0:
+        return None
+    return (best - 1) % app_count
 
 
 def check_security(efuses):
@@ -235,6 +269,13 @@ def main(argv=None):
         lines.append(msg)
 
     try:
+        code, out = run(command("HOG_ESPTOOL", "esptool") + ["version"], quiet=True)
+        version = parse_version(out) if code == 0 else None
+        if version is None:
+            raise Failed("esptool is not installed: pip install -r tools/device/requirements.txt")
+        if version[:2] < MIN_ESPTOOL:
+            raise Failed(f"esptool {'.'.join(map(str, version))} is too old (5.3 or newer needed): "
+                         "pip install -r tools/device/requirements.txt")
         log("1. Chip")
         code, out = run(esptool(a.port, "flash-id"))
         if code != 0:
@@ -290,6 +331,9 @@ def main(argv=None):
             with open(path, "wb") as f:
                 f.write(flash[r["off"]:r["off"] + r["size"]])
             code, out = run(esptool(a.port, "verify-flash", hex(r["off"]), path), quiet=True)
+            if code != 0:
+                # A stub or port problem fails the same way as a mismatch: ask the ROM loader too.
+                code, out = run(esptool(a.port, "verify-flash", hex(r["off"]), path, stub=False), quiet=True)
             if code == 0:
                 log(f"  {r['name']:<10} matches the device")
             elif r["name"] in MAY_CHANGE:
@@ -300,6 +344,12 @@ def main(argv=None):
         if failed:
             raise Failed("the backup does not match the device in " + ", ".join(failed) + "; run again")
         apps = [p for p in parts if p["type"] == 0]
+        ota = [p for p in parts if p["type"] == 0 and 0x10 <= p["sub"] < 0x20]
+        od = next((p for p in parts if p["type"] == 1 and p["sub"] == 0), None)
+        if od:
+            slot = otadata_slot(bytes(flash[od["off"]:od["off"] + od["size"]]), len(ota))
+            running = f"ota_{slot}" if slot is not None else "ota_0 (otadata empty)"
+            log(f"  the vendor firmware boots from {running}")
         boot_problem = check_image(bytes(flash[0:base]), "bootloader")
         if boot_problem:
             raise Failed(boot_problem)
@@ -329,8 +379,8 @@ def main(argv=None):
 
         log("5. Done: every check passed and the backup is verified")
         log(f"  {os.path.abspath(folder)}")
-        log("  Copy this folder somewhere safe, twice. Restore the stock app later with:")
-        log(f"  python3 tools/device/flash_app.py -p {a.port} --restore {os.path.join(folder, 'partitions', 'ota_0.bin')}")
+        log("  Copy this folder somewhere safe, twice. Restore the stock firmware later with:")
+        log(f"  python3 tools/device/flash_app.py -p {a.port} --restore {folder}")
         with open(os.path.join(folder, "report.txt"), "w") as f:
             f.write("\n".join(lines) + "\n")
         run(esptool(a.port, "flash-id", after="hard-reset"), quiet=True)
