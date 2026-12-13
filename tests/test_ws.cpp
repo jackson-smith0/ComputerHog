@@ -379,9 +379,11 @@ TEST_CASE("ws server: a second page while one is connected is told the bridge is
 TEST_CASE("ws server: a client that stops answering pings is dropped") {
   WsServer s;
   REQUIRE(s.listen(0));
-  s.set_keepalive(std::chrono::milliseconds(60));
   Client c(s.port());
   open(s, c);
+  // Set after the handshake: open() polls for about 100 ms and reads what arrives, so a ping sent
+  // during it would be read there and go unanswered.
+  s.set_keepalive(std::chrono::milliseconds(200));
   // Answers the first ping: still connected.
   bool pinged = false;
   const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
