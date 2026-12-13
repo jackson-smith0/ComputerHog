@@ -9,3 +9,7 @@
   The `page_editor_catalog_current` test fails while the catalogue is stale.
 - Build and test: `cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build --output-on-failure`.
 - Code builds with `-Werror -fno-exceptions -fno-rtti`; LVGL 9.6 deprecated APIs are errors too.
+- Firmware: `tools/build_firmware.sh` builds `platform/cc700pro` in the ESP-IDF 5.4.2 container. Never
+  suggest `idf.py flash` (it overwrites the vendor bootloader); installs go through
+  `tools/device/flash_app.py`. Files copied from c606-oss keep their source header, and
+  `platform/cc700pro/board/README.md` lists what changed.
