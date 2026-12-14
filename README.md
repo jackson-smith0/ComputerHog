@@ -200,6 +200,24 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+## Firmware (Geoid CC700 Pro)
+
+The device firmware is an ESP-IDF project in [`platform/cc700pro/`](platform/cc700pro/README.md). It runs
+the same ride engine, pages and recorder as the simulator on board drivers taken from
+[c606-oss](https://github.com/HighwayStar/c606-oss). It is not yet tested on a device (Phase 4).
+
+```bash
+tools/build_firmware.sh        # ESP-IDF 5.4.2 in Docker or Podman; image in platform/cc700pro/build/
+```
+
+Before anything is written to a new unit, run the read-only first-contact check. It confirms the chip has
+8 MB PSRAM with secure boot and flash encryption off, then takes and verifies a full 16 MB backup:
+
+```bash
+pip install -r tools/device/requirements.txt
+python3 tools/device/first_contact.py -p /dev/ttyACM0
+```
+
 ## Simulator
 
 `hog_sim` runs the real UI in a 240x320 window (shown at 2x) and replays a GPX ride through the ride
@@ -250,3 +268,11 @@ navigation screens):
 ```bash
 ./build/platform/sim/hog_sim --headless --at 300,900,1230 --out out/screens
 ```
+
+## License
+
+Copyright (C) 2026 Jackson Smith. Licensed under GPL-3.0-or-later, see [LICENSE](LICENSE). The CC700 Pro board drivers in `platform/cc700pro/board/` and
+`tools/device/flash_app.py` come from [c606-oss](https://github.com/HighwayStar/c606-oss) by the c606-oss
+authors (GPL-3.0-or-later); [platform/cc700pro/board/README.md](platform/cc700pro/board/README.md) lists
+each file and what changed. Third-party libraries keep their own licenses: LVGL (MIT), tinyxml2 (zlib),
+cJSON (MIT), doctest (MIT), stb (public domain, simulator screenshots only), and the Barlow fonts in `ui/fonts/` (SIL Open Font License 1.1).

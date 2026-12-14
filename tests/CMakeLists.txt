@@ -34,6 +34,9 @@ add_executable(hog_tests
   test_sync_server.cpp
   test_transfer_service.cpp
   test_ws.cpp
+  test_cc700pro_inputs.cpp
+  ${PROJECT_SOURCE_DIR}/platform/cc700pro/main/device_inputs.cpp
+  ${PROJECT_SOURCE_DIR}/platform/cc700pro/main/fat_storage.cpp
   ride_fixtures.cpp
   alloc_counter.cpp)
 target_link_libraries(hog_tests PRIVATE hog_core hog_layout hog_host doctest::doctest cjson)
@@ -92,6 +95,9 @@ if(Python3_FOUND)
             --expect count.lap=2 --expect count.session=1 --expect count.activity=1)
   set_tests_properties(fit_recorded_ride_decodes fit_recovered_ride_decodes PROPERTIES
     SKIP_RETURN_CODE 77 FIXTURES_REQUIRED fit_sample)
+  # The device first-contact script (chip checks, backup, verify) against a fake esptool.
+  add_test(NAME first_contact_script
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/device/test_first_contact.py)
 endif()
 
 if(HOG_BUILD_SIM)

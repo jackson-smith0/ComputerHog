@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Firmware entry for the Geoid CC700 Pro: starts the c606-oss board drivers (board/) and runs
+// ComputerHog's ride engine, recorder and screens on them, the way platform/sim/main.cpp runs
+// them on SDL.
+
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+
+// The c606-oss headers have no extern "C" of their own. The ESP-IDF headers they include come
+// first, outside the block, because some of them declare C++ overloads.
+#include "driver/sdmmc_host.h"
+#include "esp_err.h"
+#include "esp_lcd_panel_io.h"
+extern "C" {
+#include "backlight.h"
+#include "board.h"
+#include "gps.h"
+#include "lcd.h"
+#include "nrf_link.h"
+#include "sdcard.h"
+#include "touch.h"
+#include "ui_port.h"
+}
+
+#include "core/nav/route_library.hpp"
+#include "core/record/recorder.hpp"
+#include "core/ride/ride_engine.hpp"
+#include "core/settings/settings_file.hpp"
+#include "core/transfer/ride_index.hpp"
+#include "hal/buzzer.hpp"
+#include "hal/mem_storage.hpp"
+#include "platform/cc700pro/main/device_inputs.hpp"
+#include "platform/cc700pro/main/fat_storage.hpp"
+#include "ui/app.hpp"
+#include "ui/layout.hpp"
+#include "ui/pages_file.hpp"
+
+namespace {
+
+const char* const TAG = "hog";
+// Everything ComputerHog writes lives in this folder of the eMMC; the vendor's files stay as
+// they are.
+constexpr const char* kDataDir = SD_MOUNT_POINT "/computerhog";
+constexpr std::uint8_t kBacklightPct = 60;
+
+hog::Millis now_ms() { return esp_timer_get_time() / 1000; }
+
+// Helper chip frames arrive on the link task; the main task takes them from this queue.
+QueueHandle_t g_frames;
+hog::cc700::WallClock g_clock;
+
+void on_frame(const std::uint8_t* f, std::size_t len, void*) {
+  const hog::cc700::HelperFrame h = hog::cc700::decode_helper_frame({f, len});
+  if (h.kind != hog::cc700::HelperFrame::Kind::kOther) xQueueSend(g_frames, &h, 0);
+}
+
+std::optional<std::int64_t> wall_utc() { return g_clock.now(now_ms()); }
+
+// The buzzer is driven by the helper chip, with a command not found yet (Phase 4 plan, Task 8).
+class LogBuzzer : public hog::Buzzer {
+ public:
+  void beep(int count) override { ESP_LOGI(TAG, "beep x%d", count); }
+};
+
+hog::cc700::NmeaState nmea_state(const gps_fix_t& g) {
+  hog::cc700::NmeaState s;
+  s.valid = g.valid;
+  s.fix_quality = g.fix_quality;
+  s.sats_used = g.sats_used;
+  s.hdop = g.hdop;
+  s.lat = g.lat;
+  s.lon = g.lon;
+  s.alt_m = g.alt_m;
+  s.speed_kmh = g.speed_kmh;
+  s.course_deg = g.course_deg;
+  s.hh = g.hh;
+  s.mm = g.mm;
+  s.ss = g.ss;
+  s.day = g.day;
+  s.mon = g.mon;
+  s.year2 = g.year;
+  return s;
+}
+
+std::string text_of(hog::Storage& st, const char* path) {
+  const auto bytes = st.read(path);
+  return bytes ? std::string(bytes->begin(), bytes->end()) : std::string();
+}
+
+void switch_off() {
+  ESP_LOGI(TAG, "switching off");
+  backlight_set(0);
+  lcd_display_on(false);
+  vTaskDelay(pdMS_TO_TICKS(100));
+  nrf_link_send_power_off();  // the helper chip cuts our power
+  for (;;) vTaskDelay(portMAX_DELAY);
+}
+
+}  // namespace
+
+extern "C" void app_main(void) {
+  ESP_LOGI(TAG, "heap: internal %u KB, psram %u KB",
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+
+  ESP_ERROR_CHECK(backlight_init());
+  ESP_ERROR_CHECK(lcd_init());
+  touch_init();  // optional: logs and carries on without touch
+  ESP_ERROR_CHECK(ui_port_init());
+
+  g_frames = xQueueCreate(32, sizeof(hog::cc700::HelperFrame));
+  ESP_ERROR_CHECK(nrf_link_init(on_frame, nullptr));
+  ESP_ERROR_CHECK(gps_init(nullptr, nullptr));
+
+  std::unique_ptr<hog::Storage> storage;
+  if (sdcard_mount() == ESP_OK) {
+    storage = std::make_unique<hog::FatStorage>(kDataDir);
+  } else {
+    ESP_LOGW(TAG, "no eMMC: rides are kept in memory only");
+    storage = std::make_unique<hog::MemStorage>();
+  }
+
+  const hog::SettingsLoad settings = hog::parse_settings_json(text_of(*storage, "settings.json"));
+  for (const std::string& e : settings.errors) ESP_LOGW(TAG, "settings.json: %s", e.c_str());
+  const std::string pages_text = text_of(*storage, "pages.json");
+  std::vector<hog::PageLayout> pages = hog::default_pages();
+  if (!pages_text.empty()) {
+    hog::PagesLoad load = hog::parse_pages_json(pages_text);
+    for (const std::string& e : load.errors) ESP_LOGW(TAG, "pages.json: %s", e.c_str());
+    pages = std::move(load.pages);
+  }
+
+  hog::Recorder recorder{*storage, wall_utc};
+  hog::RideIndex index{*storage};
+  recorder.set_on_saved([&index](std::string_view path, std::span<const std::uint8_t> file) {
+    index.add(hog::describe_ride_bytes(path, file));
+  });
+  if (auto p = recorder.recover()) ESP_LOGI(TAG, "recovered an unfinished ride: %s", p->c_str());
+
+  hog::RideEngine engine{settings.settings.profile};
+  LogBuzzer buzzer;
+  hog::RouteLibrary routes{*storage};
+  ui_lock();
+  hog::App app{engine,
+               settings.settings.dark_theme ? hog::ThemeMode::kDark : hog::ThemeMode::kLight,
+               settings.settings.utc_offset_min,
+               std::move(pages),
+               &recorder,
+               &buzzer,
+               &routes};
+  ui_unlock();
+  vTaskDelay(pdMS_TO_TICKS(100));  // let the first frame reach the panel before the light comes on
+  backlight_set(kBacklightPct);
+
+  hog::cc700::KeyTranslator keys;
+  bool helper_alive = false;
+  bool queried = false;
+  hog::Millis last_power_on = -1000;
+  hog::Millis next_tick = now_ms();
+  std::uint32_t last_sentences = 0;
+
+  for (;;) {
+    const hog::Millis now = now_ms();
+
+    // c606-oss main.c (the vendor boot): SendQuerySlaveModeCmd once, then SendPowerOnCmd every
+    // second until the helper chip answers, otherwise it switches the ESP32 off again.
+    if (!helper_alive && now - last_power_on >= 1000) {
+      if (!queried) {
+        queried = true;
+        const std::uint8_t query[8] = {0x24, 0x01, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF};
+        nrf_link_send(NRF_TYPE_SET, 0x01, query, sizeof query);
+        vTaskDelay(pdMS_TO_TICKS(50));
+      }
+      last_power_on = now;
+      nrf_link_send_power_on();
+      nrf_link_send_gps_power(NRF_GPS_ON);
+    }
+
+    hog::cc700::HelperFrame h;
+    while (xQueueReceive(g_frames, &h, 0) == pdTRUE) {
+      using K = hog::cc700::HelperFrame::Kind;
+      switch (h.kind) {
+        case K::kKey:
+          ESP_LOGI(TAG, "key %d event %d", h.key, h.key_event);
+          if (auto ev = keys.on_event(h.key, h.key_event, now)) {
+            ui_lock();
+            app.handle(*ev, now);
+            ui_unlock();
+          }
+          break;
+        case K::kBattery: engine.set_battery_pct(h.battery_pct); break;
+        case K::kBaro: engine.on_baro({now, h.pressure_pa, h.temp_c}); break;
+        case K::kRtc: g_clock.set_from_rtc(h.rtc_unix_s, now); break;
+        case K::kPowerAck:
+          if (!helper_alive) ESP_LOGI(TAG, "helper chip answered the power-on command");
+          helper_alive = true;
+          break;
+        case K::kOther: break;
+      }
+    }
+
+    // Holding Power switches off before a ride or on the summary after it (saved or
+    // discarded), never while a ride is running or waiting for Save or Discard. The long press
+    // opens the route list first; switching off follows about 4 s later.
+    const bool ride_open = engine.snapshot().state != hog::RideTimer::State::kIdle &&
+                           app.mode() != hog::AppMode::kSummary;
+    if (keys.take_power_off(now) && !ride_open) {
+      switch_off();
+    }
+
+    if (now >= next_tick) {
+      next_tick += 1000;
+      gps_fix_t g;
+      gps_get(&g);
+      if (g.sentences != last_sentences) {
+        last_sentences = g.sentences;
+        const hog::GnssFix fix = hog::cc700::to_gnss_fix(nmea_state(g), now);
+        if (fix.utc_s && fix.valid) g_clock.set_from_gps(*fix.utc_s, now);
+        engine.on_gnss(fix);
+      }
+      engine.tick(now);
+      ui_lock();
+      app.tick(now);
+      ui_unlock();
+    }
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}

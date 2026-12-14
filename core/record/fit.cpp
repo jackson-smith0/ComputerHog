@@ -110,7 +110,7 @@ void FitEncoder::s8(std::optional<int> v) {
 }
 
 void FitEncoder::s32(std::optional<std::int32_t> v) {
-  put32(out_, static_cast<std::uint32_t>(v ? std::min(*v, 0x7FFFFFFE) : 0x7FFFFFFF));
+  put32(out_, static_cast<std::uint32_t>(v ? std::min<std::int32_t>(*v, 0x7FFFFFFE) : 0x7FFFFFFF));
 }
 
 void FitEncoder::file_id(std::int64_t created_unix_s) {

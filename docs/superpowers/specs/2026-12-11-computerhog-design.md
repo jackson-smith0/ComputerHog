@@ -27,6 +27,8 @@ Write our own firmware from a clean architecture, and borrow only the low-level 
 ### License
 Reusing c606-oss board code (screen init, helper-chip protocol, flash script) requires this repo to move from MIT to **GPL-3.0-or-later**. Approved with the design, since it saves weeks of reverse engineering. The switch happens in Phase 4, in the same change that first brings in GPL code. Phases 0 to 3 contain only original code and MIT/zlib/OFL/public domain dependencies, so the repo stays MIT until then and the choice remains open. If you decide to stay MIT, the board layer gets written from documented hardware facts only, and Phase 4 takes longer.
 
+**Done 2026-12-13:** Jackson chose GPL. The repo is GPL-3.0-or-later from the Phase 4 change that brought in the c606-oss board drivers (`platform/cc700pro/board/`) and `flash_poc.py` (now `tools/device/flash_app.py`).
+
 ### Layout
 
 ```
