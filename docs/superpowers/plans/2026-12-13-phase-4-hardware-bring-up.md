@@ -79,7 +79,7 @@ These need only the unit, a USB-C data cable and a computer. Nothing is written 
 
 **Files:** `platform/cc700pro/board/board_cc700pro.h`, `platform/cc700pro/main/main.cpp`
 
-- [ ] **Step 1:** c606-oss found this unit's GNSS at 115200 baud, not the 921600 that `board_c606pro.h` opens first. Define `GPS_UART_BAUD 115200` for the CC700 Pro (a change to note in the board README) so the probe does not cost 2 s per boot.
+- [x] **Step 1:** c606-oss found this unit's GNSS at 115200 baud, not the 921600 that `board_c606pro.h` opens first. Define `GPS_UART_BAUD 115200` for the CC700 Pro (a change to note in the board README) so the probe does not cost 2 s per boot.
 - [ ] **D13 (Jackson).** Outdoors, unit on, still: note the time to the first fix (GPS icon) and send the log.
 - [ ] **Step 2:** Check `RideEngine` gets one fix per second with speed and altitude, and that the clock switches from the helper chip RTC to GPS time (c606-oss saw the RTC 79 min off on a never-activated unit).
 

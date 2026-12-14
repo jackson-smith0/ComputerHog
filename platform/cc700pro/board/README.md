@@ -10,7 +10,7 @@ Each file starts with a header naming its source file and whether it was changed
 
 | File | What it does | Changed |
 |---|---|---|
-| `board.h`, `board_c606pro.h`, `board_cc700pro.h` | Pin map, panel bus, helper chip frame constants, key roles | `board.h`: only the CC700 Pro is selected |
+| `board.h`, `board_c606pro.h`, `board_cc700pro.h` | Pin map, panel bus, helper chip frame constants, key roles | `board.h`: only the CC700 Pro is selected; `board_cc700pro.h`: GNSS opened at 115200 baud first |
 | `lcd.c/.h` | ST7789 240x320 on the 8-bit i80 bus, vendor init sequence | no |
 | `backlight.c/.h` | Backlight PWM on GPIO45 | no |
 | `touch.c/.h` | FT6336 / CST328 / AXS15231 touch over I2C | no |
@@ -22,5 +22,5 @@ Each file starts with a header naming its source file and whether it was changed
 Everything above this layer (ride engine, pages, navigation, recording, phone sync) is ComputerHog's
 own code in `core/` and `ui/`, joined to these drivers by `platform/cc700pro/main/`.
 
-To take a newer c606-oss version: copy the files again, redo the two changes listed above, update
+To take a newer c606-oss version: copy the files again, redo the changes listed above, update
 the commit in this file and in each header, and build.

@@ -44,7 +44,10 @@ def esptool(port, *args, after="no-reset"):
     subprocess.run(cmd, check=True)
 
 def read_flash(port, off, size, out):
-    esptool(port, "read-flash", hex(off), hex(size), out)
+    # With first_contact.py's fallbacks: a plain stub read fails at some addresses on this device.
+    data = first_contact.read_region(port, off, size, out, print)
+    with open(out, "wb") as f:
+        f.write(data)
 
 def parse_parttable(data):
     ents = {}

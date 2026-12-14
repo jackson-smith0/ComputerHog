@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * From c606-oss (https://github.com/HighwayStar/c606-oss), main/board_cc700pro.h at commit
- * ec9f1ee6ef88bda847091ef94180399831e63f87. Unmodified.
+ * ec9f1ee6ef88bda847091ef94180399831e63f87. Modified for ComputerHog on 2026-12-14: the GNSS is
+ * opened at 115200 baud first.
  * See platform/cc700pro/board/README.md. */
 /*
  * Geoid CC700 Pro board definition: the C606 Pro's pins, 8-bit panel bus,
@@ -18,6 +19,12 @@
 #define BOARD_NAME           "CC700 Pro"
 #define LCD_ST7789_INIT_PRO  0    /* the C606's init table */
 #include "board_c606pro.h"
+
+/* c606-oss docs/HARDWARE.md: on the CC700 Pro the GNSS answered at 115200, not the
+ * 921600 the C606 Pro opens it at. Start there so the baud probe (gps.c) does not
+ * spend 2 s on 921600 every boot; it still tries the other rates. */
+#undef GPS_UART_BAUD
+#define GPS_UART_BAUD        115200
 
 /* The vendor firmware leaves GPIO43/44 (default UART0 pins) as plain
  * outputs driven high; mirror that before LCD init. The C606 / C706 vendor
