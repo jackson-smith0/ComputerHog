@@ -225,16 +225,17 @@ def read_region(port, off, size, path, log):
     data = bytearray()
     for p in range(off, off + size, PIECE):
         piece = path + ".piece"
-        code, out = run(esptool(port, "read-flash", hex(p), hex(PIECE), piece), quiet=True)
+        n = min(PIECE, off + size - p)  # the last piece of a region that is not 64 KB aligned
+        code, out = run(esptool(port, "read-flash", hex(p), hex(n), piece), quiet=True)
         if code != 0:
             log(f"  {p:#x}: stub failed again, reading through the ROM loader (slow)")
-            code, out = run(esptool(port, "read-flash", hex(p), hex(PIECE), piece, stub=False), quiet=True)
+            code, out = run(esptool(port, "read-flash", hex(p), hex(n), piece, stub=False), quiet=True)
             if code != 0:
                 print(out)
                 raise Failed(f"could not read flash at {p:#x}, even without the stub")
         with open(piece, "rb") as f:
             chunk = f.read()
-        if len(chunk) != PIECE:
+        if len(chunk) != n:
             raise Failed(f"short read at {p:#x}")
         data += chunk
         os.remove(piece)

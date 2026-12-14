@@ -236,6 +236,17 @@ class FlashApp(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.device_bytes(), bytes(self.stock))
 
+    def test_backup_of_a_small_region_keeps_its_size_when_the_stub_fails(self):
+        app = os.path.join(self.dir, "computerhog.bin")
+        with open(app, "wb") as f:
+            f.write(esp_image(b"computerhog" * 1000))
+        # otadata is 8 KB: the fallback must not read a whole 64 KB piece for it
+        code, out = self.run_tool(FLASH_APP, "--app", app, FAKE_STUB_BAD="0xD000")
+        self.assertEqual(code, 0, out)
+        saved = [f for f in os.listdir(self.dir) if f.endswith("-otadata.bin")]
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(open(os.path.join(self.dir, saved[0]), "rb").read(), bytes(self.stock[0xD000:0xF000]))
+
     def test_refuses_a_file_that_is_not_an_app(self):
         nvs = os.path.join(self.dir, "nvs.bin")
         with open(nvs, "wb") as f:
