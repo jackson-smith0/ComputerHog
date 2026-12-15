@@ -91,7 +91,8 @@ clone without tags is older than any release).
 
 `HOG_TEST_CRASH=1 tools/build_firmware.sh -B build-crash build` builds firmware that crashes at
 every start, in `platform/cc700pro/build-crash/`. Install
-it only with `push.py`: the unit should restart four times and come back on the firmware it had,
+it only with `push.py`: the unit should come back on the firmware it had (after one restart with the
+vendor bootloader's own rollback, or four with only the firmware's),
 with Updates saying the update didn't start. (Over USB there is no previous firmware to go back
 to; flash a normal build to recover.)
 
@@ -100,5 +101,6 @@ to; flash a normal build to recover.)
 The vendor bootloader is not changed. The firmware asks for rollback support
 (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`), which marks a new image as on trial in `otadata`; if the
 vendor bootloader acts on it too, it also goes back on its own after a reset before confirmation.
-The firmware does not depend on that: `ota_boot_guard()` counts the starts in RTC memory and sets
+On Jackson's unit it seems to (Dec 15 test: the crash-test image was abandoned after one restart),
+so a bad update usually comes back after a single restart. The firmware does not depend on that: `ota_boot_guard()` counts the starts in RTC memory and sets
 the previous slot to start itself.

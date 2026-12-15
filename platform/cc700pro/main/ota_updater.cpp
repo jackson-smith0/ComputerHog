@@ -189,6 +189,18 @@ OtaUpdater::OtaUpdater() {
     g_rolled_back_magic = 0;
     g_rolled_back_from[sizeof g_rolled_back_from - 1] = '\0';
     status_.message = std::string(g_rolled_back_from) + " didn't start, so this one is back";
+    return;
+  }
+  // A bootloader with rollback support may have gone back by itself: the start after the crash
+  // then runs the previous slot, and the slot given up on is marked invalid or aborted.
+  const esp_reset_reason_t why = esp_reset_reason();
+  const bool after_crash = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT ||
+                           why == ESP_RST_WDT || why == ESP_RST_BROWNOUT;
+  const esp_partition_t* given_up = esp_ota_get_last_invalid_partition();
+  esp_app_desc_t desc;
+  if (after_crash && given_up != nullptr && esp_ota_get_partition_description(given_up, &desc) == ESP_OK) {
+    ESP_LOGW(TAG, "the bootloader went back from %s (%s)", desc.version, given_up->label);
+    status_.message = std::string(desc.version) + " didn't start, so this one is back";
   }
 }
 
