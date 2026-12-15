@@ -734,6 +734,18 @@ void App::tick(Millis now) {
     received_since_.reset();
   }
   if (wifi_ != nullptr && wifi_->is_open()) wifi_->poll();
+  if (mode_ == AppMode::kUpdates && pending_update_ != PendingUpdate::kNone && wifi_ != nullptr) {
+    const WifiLink l = wifi_->link();
+    const PendingUpdate what = pending_update_;
+    if (l.state == WifiLinkState::kConnected) {
+      pending_update_ = PendingUpdate::kNone;
+      if (what == PendingUpdate::kCheck) updater_->check();
+      if (what == PendingUpdate::kListen) updater_->listen(true);
+    } else if (l.state != WifiLinkState::kConnecting && !wifi_->scanning()) {
+      pending_update_ = PendingUpdate::kNone;  // no saved network joined: choose one
+      open_wifi();
+    }
+  }
   if (mode_ == AppMode::kWifi || mode_ == AppMode::kUpdates) show_wireless_page(false);
   wireless_upkeep();
   const int beeps = prompter_.update(engine_.snapshot(), now);
@@ -745,6 +757,10 @@ void App::tick(Millis now) {
 void App::refresh() {
   screen_.set_route_loaded(engine_.navigator() != nullptr);
   const RideSnapshot& s = engine_.snapshot();
+  const bool joined = wifi_ != nullptr && wifi_->is_open() && wifi_->link().state == WifiLinkState::kConnected;
+  screen_.status_bar().set_wifi(joined);
+  if (home_) home_->status_bar().set_wifi(joined);
+  if (settings_) settings_->status_bar().set_wifi(joined);
   if (mode_ == AppMode::kRide) screen_.update(s);
   if (mode_ == AppMode::kHome) home_->update(s, ride_detail());
   if (mode_ == AppMode::kSettings) settings_->update(s);
@@ -786,7 +802,11 @@ void App::wireless_upkeep() {
       updater_->status().stage == UpdateStage::kListening) {
     updater_->listen(false);
   }
-  if (wifi_ != nullptr && wifi_->is_open() && !on_wireless_page() && !busy) {
+  // Once on, Wi-Fi stays on in the settings (so a network joined on the Wi-Fi page is still
+  // joined on Updates) and goes off on leaving them.
+  const bool in_settings = on_wireless_page() || mode_ == AppMode::kSettings;
+  if (pending_update_ != PendingUpdate::kNone && mode_ != AppMode::kUpdates) pending_update_ = PendingUpdate::kNone;
+  if (wifi_ != nullptr && wifi_->is_open() && !in_settings && !busy) {
     if (updater_ != nullptr) updater_->listen(false);  // nothing can reach it without Wi-Fi
     wifi_->close();
   }
@@ -887,6 +907,8 @@ std::vector<ChoiceOption> App::update_options(std::string& subtitle) const {
       if (!st.message.empty()) github.detail = st.message;
       break;
   }
+  if (pending_update_ == PendingUpdate::kCheck) github.detail = "Joining Wi-Fi first...";
+  if (pending_update_ == PendingUpdate::kListen) computer.detail = "Joining Wi-Fi first...";
   return {github, computer, {"Close", ""}};
 }
 
@@ -1022,11 +1044,18 @@ void App::choose_update(int pick) {
     updater_->restart();
     return;
   }
+  // Opening Updates joins a saved network by itself, which takes a few seconds: a choice made
+  // meanwhile waits for it. With no saved network in range, the Wi-Fi page opens instead.
+  const WifiLink link = wifi_ != nullptr ? wifi_->link() : WifiLink{};
+  const bool joining = wifi_ != nullptr && (link.state == WifiLinkState::kConnecting ||
+                                            (wifi_->scanning() && !wifi_->saved().empty()));
   if (pick == kGithubRow) {
     if (st.stage == UpdateStage::kAvailable && online) {
       updater_->install();
     } else if (online) {
       updater_->check();
+    } else if (joining) {
+      pending_update_ = PendingUpdate::kCheck;
     } else {
       open_wifi();  // nothing to reach GitHub with yet
       return;
@@ -1035,6 +1064,8 @@ void App::choose_update(int pick) {
     updater_->listen(false);
   } else if (online) {
     updater_->listen(true);
+  } else if (joining) {
+    pending_update_ = PendingUpdate::kListen;
   } else {
     open_wifi();
     return;

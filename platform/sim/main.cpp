@@ -356,7 +356,6 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     app.show_home();
     if (!shot("HOME")) return 1;
     app.open_settings();
-    if (!shot("SETTINGS")) return 1;
     // Wi-Fi: the networks found, typing the password for one, then joined; and Updates
     // offering a newer release.
     app.open_wifi();
@@ -373,7 +372,10 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     updater.set_status({hog::UpdateStage::kAvailable, "v0.5.0", 0, "", ""});
     app.tick(t);
     if (!shot("UPDATES")) return 1;
+    // Settings, joined to Wi-Fi: its icon is in the status bar.
     app.open_settings();
+    app.tick(t);
+    if (!shot("SETTINGS")) return 1;
     app.handle({hog::Key::kPower, hog::Press::kLong}, t);
     if (!shot("TURNOFF")) return 1;
   }

@@ -38,6 +38,9 @@ class RideScreen {
   int page_count() const { return static_cast<int>(pages_.size()); }
   PageKind page_kind() const;
   void update(const RideSnapshot& s);
+  // The Wi-Fi icon in the status bar, shown while joined to a network.
+  StatusBar& status_bar() { return *status_; }
+  const StatusBar& status_bar() const { return *status_; }
   // Where route pages find the route being followed (the engine's navigator, read each time
   // they draw, so a route swapped in the engine never leaves a stale pointer here).
   void set_nav_source(const RideEngine* engine) { engine_ = engine; }

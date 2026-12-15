@@ -28,6 +28,9 @@ class HomeScreen {
   void set_theme(ThemeMode mode);
   // Clock, battery and date from the snapshot; `ride_detail` is the line under "Ride".
   void update(const RideSnapshot& s, const std::string& ride_detail);
+  // The Wi-Fi icon in the status bar, shown while joined to a network.
+  StatusBar& status_bar() { return *status_; }
+  const StatusBar& status_bar() const { return *status_; }
   void next() { select(selected_ == kRide ? kSettings : kRide); }
   void select(int option);
   int selected() const { return selected_; }

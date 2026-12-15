@@ -176,7 +176,8 @@ class App {
   std::vector<ChoiceOption> wifi_options(std::string& subtitle) const;
   std::vector<ChoiceOption> update_options(std::string& subtitle) const;
   std::string wifi_value() const;
-  // Wi-Fi is on only on the Wi-Fi and Updates pages, or while an update is being written.
+  // Wi-Fi is on only from opening the Wi-Fi or Updates page until leaving the settings, or
+  // while an update is being written.
   void wireless_upkeep();
   bool on_wireless_page() const;
 
@@ -204,6 +205,9 @@ class App {
   std::vector<std::string> wifi_rows_;   // the network on each row of the Wi-Fi page
   std::string shown_subtitle_;           // what the Wi-Fi or Updates page shows now
   std::vector<ChoiceOption> shown_options_;
+  // A choice on Updates made while Wi-Fi was still joining, done once it has joined.
+  enum class PendingUpdate { kNone, kCheck, kListen };
+  PendingUpdate pending_update_ = PendingUpdate::kNone;
   Base base_ = Base::kRide;
   AppMode mode_ = AppMode::kRide;
   Backlight* backlight_ = nullptr;

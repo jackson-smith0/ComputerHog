@@ -1496,10 +1496,15 @@ TEST_CASE("ui: Wi-Fi lists networks, joins one with a typed password and remembe
   CHECK(saved[0].ssid == "Hog Barn");
   CHECK(saved[0].password == "oinkoink");
 
-  press(app, hog::Key::kLap, hog::Press::kLong);  // back to settings, Wi-Fi off
+  press(app, hog::Key::kLap, hog::Press::kLong);  // back to settings: still joined
   CHECK(app.mode() == hog::AppMode::kSettings);
   CHECK(app.settings_screen()->value(4) == "Hog Barn");
+  CHECK(radio.powered);
+  CHECK(app.settings_screen()->status_bar().wifi_shown());
+  press(app, hog::Key::kLap, hog::Press::kLong);  // home: Wi-Fi off
+  CHECK(app.mode() == hog::AppMode::kHome);
   CHECK_FALSE(radio.powered);
+  CHECK_FALSE(app.home_screen()->status_bar().wifi_shown());
 }
 
 TEST_CASE("ui: the password page goes back on a long Lap and joins on Start") {
@@ -1601,7 +1606,7 @@ TEST_CASE("ui: Updates checks GitHub, downloads and offers a restart") {
   CHECK(radio.powered);
   wireless_second(app, radio, &up, t);
   CHECK(up.status().stage == hog::UpdateStage::kInstalled);
-  CHECK_FALSE(radio.powered);
+  CHECK(radio.powered);  // still in the settings
   app.open_updates();
   CHECK(app.choice_screen()->option_text(0) == "Restart now");
   CHECK(app.choice_screen()->option_detail(0) == "v0.5.0 is installed");
@@ -1637,4 +1642,69 @@ TEST_CASE("ui: Updates without Wi-Fi goes to the Wi-Fi page; listening stops on 
   press(app, hog::Key::kLap, hog::Press::kLong);
   CHECK(up.status().stage == hog::UpdateStage::kIdle);
   CHECK_FALSE(radio.powered);
+}
+
+TEST_CASE("ui: Send from computer while a saved network is still joining waits for it") {
+  make_display();
+  hog::MemStorage st;
+  const std::string json = hog::write_wifi_json({{"Hog Barn", "oinkoink"}});
+  st.write_atomic("wifi.json", std::vector<std::uint8_t>(json.begin(), json.end()));
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, &st};
+  hog::FakeUpdater up;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_wireless(&wifi, &up);
+  app.show_home();
+  app.open_settings();
+  app.open_updates();
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // straight away: the scan has not even finished
+  CHECK(app.mode() == hog::AppMode::kUpdates);
+  CHECK(app.choice_screen()->option_detail(1) == "Joining Wi-Fi first...");
+  hog::Millis t = 0;
+  wireless_second(app, radio, &up, t);  // scan done, joining
+  CHECK(up.status().stage == hog::UpdateStage::kIdle);
+  wireless_second(app, radio, &up, t);  // joined: now it listens
+  CHECK(up.status().stage == hog::UpdateStage::kListening);
+  CHECK(app.choice_screen()->option_text(1) == "Waiting for computer");
+}
+
+TEST_CASE("ui: with no saved network in range, Updates sends the rider to the Wi-Fi page") {
+  make_display();
+  hog::MemStorage st;
+  const std::string json = hog::write_wifi_json({{"Far away", "12345678"}});
+  st.write_atomic("wifi.json", std::vector<std::uint8_t>(json.begin(), json.end()));
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, &st};
+  hog::FakeUpdater up;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_wireless(&wifi, &up);
+  app.open_updates();
+  press(app, hog::Key::kStart);  // Check for update, while the scan runs
+  CHECK(app.choice_screen()->option_detail(0) == "Joining Wi-Fi first...");
+  hog::Millis t = 0;
+  wireless_second(app, radio, &up, t);  // the scan finds no saved network
+  CHECK(app.mode() == hog::AppMode::kWifi);
+}
+
+TEST_CASE("ui: the status bar shows Wi-Fi only while joined") {
+  make_display();
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, nullptr};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_wireless(&wifi, nullptr);
+  app.show_home();
+  app.open_settings();
+  CHECK_FALSE(app.settings_screen()->status_bar().wifi_shown());
+  app.open_wifi();
+  hog::Millis t = 0;
+  wireless_second(app, radio, nullptr, t);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Cafe Velo, open
+  wireless_second(app, radio, nullptr, t);
+  CHECK(app.settings_screen()->status_bar().wifi_shown());
+  CHECK(app.ride_screen().status_bar().wifi_shown());
 }
