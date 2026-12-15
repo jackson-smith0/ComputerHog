@@ -39,8 +39,18 @@ add_library(hog_core STATIC
   map/map_camera.cpp
   map/raster.cpp
   map/map_renderer.cpp
+  map/mapsforge_source.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp
   ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp)
 target_include_directories(hog_core PUBLIC ${PROJECT_SOURCE_DIR})
 hog_set_warnings(hog_core)
 target_link_libraries(hog_core PRIVATE tinyxml2::tinyxml2 cjson)
+
+# The Mapsforge file reader from c606-oss (core/map/mapsforge/README.md), plain C. On the host
+# it finds stand-ins for the two ESP-IDF headers it includes.
+add_library(hog_mapfile STATIC map/mapsforge/mapfile.c)
+target_include_directories(hog_mapfile PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/map/mapsforge
+  ${CMAKE_CURRENT_SOURCE_DIR}/map/mapsforge/host)
+target_compile_options(hog_mapfile PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(hog_mapfile PRIVATE m)
+target_link_libraries(hog_core PUBLIC hog_mapfile)

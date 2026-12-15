@@ -43,6 +43,8 @@ constexpr std::array kOther = {
     Rule{"waterway=stream", MapFeature::kStream},
     Rule{"waterway=drain", MapFeature::kStream},
     Rule{"waterway=ditch", MapFeature::kStream},
+    Rule{"natural=sea", MapFeature::kSea},
+    Rule{"natural=nosea", MapFeature::kLand},
     Rule{"natural=water", MapFeature::kWater},
     Rule{"waterway=riverbank", MapFeature::kWater},
     Rule{"landuse=reservoir", MapFeature::kWater},
@@ -88,9 +90,7 @@ MapFeature classify(std::span<const std::string_view> tags) {
   return highway != MapFeature::kNone ? highway : other;
 }
 
-bool is_area(MapFeature f) {
-  return f == MapFeature::kWater || f == MapFeature::kPark || f == MapFeature::kWood;
-}
+bool is_area(MapFeature f) { return f >= MapFeature::kSea && f <= MapFeature::kWood; }
 
 bool is_road(MapFeature f) { return f >= MapFeature::kMotorway && f <= MapFeature::kTrack; }
 

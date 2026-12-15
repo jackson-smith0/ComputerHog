@@ -41,7 +41,11 @@ LatLon at(double x_m, double y_m) { return hog::LocalFrame(kTownOrigin).to_latlo
 
 double river_y(double x) { return 470 + 60 * std::sin(x / 260.0) + 25 * std::sin(x / 97.0); }
 
-void build_town(hog::MemoryMapSource& m) {
+void build_town(const AddWay& add) {
+  const auto put = [&add](MapFeature f, std::string n, std::vector<LatLon> p,
+                          std::vector<std::uint32_t> r = {}) {
+    add(f, std::move(n), std::move(p), std::move(r));
+  };
   const double ns[] = {-900, -750, -600, -450, -300, -150, 0, 150, 300, 450, 600, 750, 900};
   const double ew[] = {-880, -770, -660, -550, -440, -330, -220, -110,
                        0,    110,  220,  330,  640,  750,  860};
@@ -51,7 +55,7 @@ void build_town(hog::MemoryMapSource& m) {
   for (double x = -1400; x <= 1400; x += 20) river.push_back(at(x, river_y(x) - 27.5));
   for (double x = 1400; x >= -1400; x -= 20) river.push_back(at(x, river_y(x) + 27.5));
   river.push_back(river.front());
-  m.add(MapFeature::kWater, "Mill River", river);
+  put(MapFeature::kWater, "Mill River", river);
 
   // Park with a pond (a hole) in it.
   std::vector<LatLon> park = line({{150, 240},
@@ -64,7 +68,7 @@ void build_town(hog::MemoryMapSource& m) {
       line({{200, 280}, {240, 280}, {240, 310}, {200, 310}, {200, 280}});
   const std::uint32_t outer = static_cast<std::uint32_t>(park.size());
   park.insert(park.end(), pond.begin(), pond.end());
-  m.add(MapFeature::kPark, "Mill Park", park, {outer, static_cast<std::uint32_t>(pond.size())});
+  put(MapFeature::kPark, "Mill Park", park, {outer, static_cast<std::uint32_t>(pond.size())});
 
   for (double x : ns) {
     const bool major = x == 0 || x == 600;
@@ -78,8 +82,8 @@ void build_town(hog::MemoryMapSource& m) {
       }
       if (hi <= lo || in_park(x, (lo + hi) / 2)) continue;
       if (in_curvy(x, (lo + hi) / 2) && !major) continue;
-      m.add(major ? MapFeature::kPrimary : MapFeature::kResidential, x == 0 ? "Main St" : "",
-            line({{x, lo}, {x, hi}}));
+      put(major ? MapFeature::kPrimary : MapFeature::kResidential, x == 0 ? "Main St" : "",
+          line({{x, lo}, {x, hi}}));
     }
   }
   for (double y : ew) {
@@ -89,21 +93,112 @@ void build_town(hog::MemoryMapSource& m) {
       if (y > 0 && y < 600 && river_y(mid) - 45 < y) continue;
       if (in_park(mid, y)) continue;
       if (in_curvy(mid, y) && !major) continue;
-      m.add(major ? MapFeature::kSecondary : MapFeature::kResidential, y == 220 ? "Elm St" : "",
-            line({{a, y}, {b, y}}));
+      put(major ? MapFeature::kSecondary : MapFeature::kResidential, y == 220 ? "Elm St" : "",
+          line({{a, y}, {b, y}}));
     }
   }
-  m.add(MapFeature::kSecondary, "Canal Rd", line({{-1300, -1100}, {-260, river_y(-260) - 45}}));
-  m.add(MapFeature::kResidential, "Crescent Way", arc(450, -620, 150, -80, 80));
-  m.add(MapFeature::kResidential, "Crescent Way", arc(450, -620, 150, 100, 260));
-  m.add(MapFeature::kService, "", line({{600, -560}, {660, -540}, {700, -560}}));
-  m.add(MapFeature::kTrack, "", line({{-1200, 900}, {-900, 1000}, {-600, 980}}));
+  put(MapFeature::kSecondary, "Canal Rd", line({{-1300, -1100}, {-260, river_y(-260) - 45}}));
+  put(MapFeature::kResidential, "Crescent Way", arc(450, -620, 150, -80, 80));
+  put(MapFeature::kResidential, "Crescent Way", arc(450, -620, 150, 100, 260));
+  put(MapFeature::kService, "", line({{600, -560}, {660, -540}, {700, -560}}));
+  put(MapFeature::kTrack, "", line({{-1200, 900}, {-900, 1000}, {-600, 980}}));
 
   std::vector<LatLon> trail;
   for (double x = -1300; x <= 1300; x += 25) trail.push_back(at(x, river_y(x) - 38));
-  m.add(MapFeature::kCycleway, "River Trail", trail);
-  m.add(MapFeature::kCycleway, "",
-        line({{300, 220}, {300, 270}, {285, 320}, {305, 370}, {300, river_y(300) - 38}}));
+  put(MapFeature::kCycleway, "River Trail", trail);
+  put(MapFeature::kCycleway, "",
+      line({{300, 220}, {300, 270}, {285, 320}, {305, 370}, {300, river_y(300) - 38}}));
+}
+
+void build_town(hog::MemoryMapSource& m) {
+  build_town(
+      [&m](MapFeature f, std::string n, std::vector<LatLon> p, std::vector<std::uint32_t> r) {
+        m.add(f, std::move(n), std::move(p), std::move(r));
+      });
+}
+
+namespace {
+
+const char* osm_tag(MapFeature f) {
+  switch (f) {
+    case MapFeature::kPrimary:
+      return "highway\" v=\"primary";
+    case MapFeature::kSecondary:
+      return "highway\" v=\"secondary";
+    case MapFeature::kResidential:
+      return "highway\" v=\"residential";
+    case MapFeature::kService:
+      return "highway\" v=\"service";
+    case MapFeature::kTrack:
+      return "highway\" v=\"track";
+    case MapFeature::kCycleway:
+      return "highway\" v=\"cycleway";
+    case MapFeature::kWater:
+      return "natural\" v=\"water";
+    case MapFeature::kPark:
+      return "leisure\" v=\"park";
+    default:
+      return nullptr;
+  }
+}
+
+}  // namespace
+
+bool write_town_osm(const std::string& path) {
+  std::ofstream out(path);
+  out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<osm version=\"0.6\">\n";
+  const LatLon lo = at(-1500, -1300), hi = at(1500, 1300);
+  out.precision(9);
+  out << "  <bounds minlat=\"" << lo.lat_deg << "\" minlon=\"" << lo.lon_deg << "\" maxlat=\""
+      << hi.lat_deg << "\" maxlon=\"" << hi.lon_deg << "\"/>\n";
+  std::string ways, rels;
+  long id = 1;
+  const char* stamp = " version=\"1\" timestamp=\"2026-12-15T00:00:00Z\"";
+  // One OSM way per ring; nodes are written as they come (closed rings reuse their first node).
+  auto ring_way = [&](const std::vector<LatLon>& p, std::size_t from, std::size_t n,
+                      const std::string& tags) {
+    std::vector<long> ids;
+    for (std::size_t i = 0; i < n; ++i) {
+      const bool closes = i + 1 == n && n > 2 && p[from].lat_deg == p[from + i].lat_deg &&
+                          p[from].lon_deg == p[from + i].lon_deg;
+      if (closes) {
+        ids.push_back(ids.front());
+        continue;
+      }
+      out << "  <node id=\"" << id << "\" lat=\"" << p[from + i].lat_deg << "\" lon=\""
+          << p[from + i].lon_deg << "\"" << stamp << "/>\n";
+      ids.push_back(id++);
+    }
+    const long wid = id++;
+    ways += "  <way id=\"" + std::to_string(wid) + "\"" + stamp + ">\n";
+    for (long n2 : ids) ways += "    <nd ref=\"" + std::to_string(n2) + "\"/>\n";
+    ways += tags + "  </way>\n";
+    return wid;
+  };
+  build_town(
+      [&](MapFeature f, std::string name, std::vector<LatLon> p, std::vector<std::uint32_t> rings) {
+        const char* tag = osm_tag(f);
+        if (!tag) return;
+        std::string tags = "    <tag k=\"" + std::string(tag) + "\"/>\n";
+        if (!name.empty()) tags += "    <tag k=\"name\" v=\"" + name + "\"/>\n";
+        if (rings.size() <= 1) {
+          ring_way(p, 0, p.size(), tags);
+          return;
+        }
+        // Outline plus holes: a multipolygon relation over untagged ring ways.
+        std::string members;
+        std::size_t from = 0;
+        for (std::size_t r = 0; r < rings.size(); ++r) {
+          const long w = ring_way(p, from, rings[r], "");
+          members += "    <member type=\"way\" ref=\"" + std::to_string(w) + "\" role=\"" +
+                     (r == 0 ? "outer" : "inner") + "\"/>\n";
+          from += rings[r];
+        }
+        rels += "  <relation id=\"" + std::to_string(id++) + "\"" + stamp + ">\n" + members +
+                "    <tag k=\"type\" v=\"multipolygon\"/>\n" + tags + "  </relation>\n";
+      });
+  out << ways << rels << "</osm>\n";
+  return static_cast<bool>(out);
 }
 
 bool write_bmp(const std::string& path, const hog::Canvas565& c) {
