@@ -14,6 +14,23 @@ enum EndOption { kSaveOption, kDiscardOption, kResumeOption };
 enum DiscardOption { kConfirmDiscard, kKeepRide };
 enum ReceivedOption { kNavigate, kLater };
 enum PowerOption { kTurnOffOption, kCancelOption };
+enum ForgetOption { kForgetOption, kKeepOption };
+
+// "strong signal" and so on, from the received signal strength in dBm.
+const char* signal_word(int rssi) {
+  if (rssi >= -65) return "strong signal";
+  if (rssi >= -80) return "fair signal";
+  return "weak signal";
+}
+
+const char* link_word(LinkState s) {
+  switch (s) {
+    case LinkState::kConnected: return "connected";
+    case LinkState::kConnecting: return "connecting";
+    case LinkState::kSearching: return "searching";
+  }
+  return "";
+}
 
 constexpr double kMetersPerMile = 1609.344;
 constexpr double kFeetPerMeter = 3.2808399;
@@ -88,6 +105,9 @@ void App::handle(ButtonEvent e, Millis now) {
     case AppMode::kDiscardConfirm:
     case AppMode::kPowerConfirm:
     case AppMode::kRideMenu:
+    case AppMode::kSensors:
+    case AppMode::kSensorSearch:
+    case AppMode::kSensorForget:
       handle_choice(e, now);
       break;
     case AppMode::kRoutePicker:
@@ -205,7 +225,8 @@ void App::choose_setting(int row, Millis /*now*/) {
       open_route_picker();
       break;
     case SettingsItem::kSensors:
-      break;  // nothing to pair yet
+      open_sensors();
+      break;
     case SettingsItem::kTurnOff:
       open_power_confirm();
       break;
@@ -237,7 +258,7 @@ void App::open_ride_menu() {
   base_ = Base::kRide;
   std::vector<ChoiceOption> options{
       {"Routes", active_route_name_.empty() ? "None" : "Following " + active_route_name_},
-      {"Sensors", "Coming soon"},
+      {"Sensors", sensors_value(false)},
       {"Brightness", std::to_string(brightness_pct_) + "%"},
       {"Theme", theme_ == ThemeMode::kDark ? "Dark" : "Light"},
       {"Close", ""},
@@ -251,15 +272,25 @@ void App::open_ride_menu() {
 }
 
 void App::handle_choice(ButtonEvent e, Millis now) {
-  if (mode_ == AppMode::kRideMenu && ride_open() && e.press == Press::kShort) {
+  const bool touch_menu = mode_ == AppMode::kRideMenu || sensor_mode();
+  if (touch_menu && ride_open() && e.press == Press::kShort) {
     // Mid-ride the menu is for touch: a short Start or Lap closes it and pauses or laps as
     // usual, so a menu opened by accident never costs a lap or a pause.
     close_choice();
     handle_ride(e, now);
     return;
   }
-  if (mode_ == AppMode::kRideMenu && ride_open() && e.key == Key::kStart) {
+  if (touch_menu && ride_open() && e.key == Key::kStart) {
     return;  // a long Start must not end the ride from under the menu
+  }
+  if (sensor_mode() && e.key == Key::kLap && e.press == Press::kLong) {
+    // Back one step: from the search or "Forget?" to the sensor list, from there out.
+    if (mode_ == AppMode::kSensors) {
+      close_choice();
+    } else {
+      open_sensors();
+    }
+    return;
   }
   if ((mode_ == AppMode::kPowerConfirm || mode_ == AppMode::kRideMenu) && e.key == Key::kLap &&
       e.press == Press::kLong) {
@@ -305,7 +336,8 @@ void App::choose(int pick, Millis now) {
           open_route_picker();
           break;
         case RideMenuItem::kSensors:
-          break;  // nothing to pair yet
+          open_sensors();
+          break;
         case RideMenuItem::kBrightness:
           step_brightness();
           open_ride_menu();  // shows the new value
@@ -318,6 +350,11 @@ void App::choose(int pick, Millis now) {
           close_choice();
           break;
       }
+      break;
+    case AppMode::kSensors:
+    case AppMode::kSensorSearch:
+    case AppMode::kSensorForget:
+      choose_sensor(pick);
       break;
     case AppMode::kRoutePicker: {
       if (picker_has_stop_ && pick == 0) {
@@ -345,6 +382,7 @@ void App::choose(int pick, Millis now) {
 }
 
 void App::load_choice(std::unique_ptr<ChoiceScreen> next, AppMode mode) {
+  if (sensors_ != nullptr && mode != AppMode::kSensorSearch) sensors_->stop_search();
   choice_input_at_ = last_now_;
   next->set_on_tap([this](int pick) {
     choice_input_at_ = last_now_;
@@ -357,6 +395,7 @@ void App::load_choice(std::unique_ptr<ChoiceScreen> next, AppMode mode) {
 }
 
 void App::show_base() {
+  if (sensors_ != nullptr) sensors_->stop_search();
   switch (base_) {
     case Base::kRide:
       lv_screen_load(screen_.root());
@@ -375,6 +414,7 @@ void App::show_base() {
       break;
     case Base::kSettings:
       settings_->set_value(static_cast<int>(SettingsItem::kRoutes), route_value());
+      settings_->set_value(static_cast<int>(SettingsItem::kSensors), sensors_value(true));
       lv_screen_load(settings_->root());
       mode_ = AppMode::kSettings;
       break;
@@ -414,7 +454,7 @@ void App::open_settings() {
       {LV_SYMBOL_EYE_OPEN, "Brightness", std::to_string(brightness_pct_) + "%"},
       {LV_SYMBOL_TINT, "Theme", theme_ == ThemeMode::kDark ? "Dark" : "Light"},
       {LV_SYMBOL_GPS, "Routes", route_value()},
-      {LV_SYMBOL_BLUETOOTH, "Sensors", "Coming soon"},
+      {LV_SYMBOL_BLUETOOTH, "Sensors", sensors_value(true)},
       {LV_SYMBOL_POWER, "Turn off", ""},
   };
   settings_ = std::make_unique<SettingsScreen>(std::move(rows), theme_, utc_offset_min_);
@@ -666,6 +706,133 @@ void App::handle_route_choice(ButtonEvent e, Millis now) {
   choose(choice_->selected(), now);
 }
 
+bool App::sensor_mode() const {
+  return mode_ == AppMode::kSensors || mode_ == AppMode::kSensorSearch ||
+         mode_ == AppMode::kSensorForget;
+}
+
+std::string App::sensors_value(bool short_form) const {
+  if (sensors_ == nullptr || sensors_->paired_count() == 0) return "None paired";
+  const std::size_t on = sensors_->connected_count();
+  const std::size_t all = sensors_->paired_count();
+  if (short_form) return std::to_string(on) + "/" + std::to_string(all) + " connected";
+  return std::to_string(on) + " of " + std::to_string(all) + " connected";
+}
+
+void App::open_sensors() {
+  if (sensors_ == nullptr) return;
+  const int keep = mode_ == AppMode::kSensors && choice_ ? choice_->selected() : -1;
+  std::vector<ChoiceOption> options;
+  for (const SensorStatus& st : sensors_->status()) {
+    std::string detail = std::string(sensor_kind_name(st.sensor.kind)) + ", " + link_word(st.state);
+    if (st.battery_pct && st.state == LinkState::kConnected) {
+      detail += ", battery " + std::to_string(*st.battery_pct) + "%";
+    }
+    options.push_back({st.sensor.name, detail});
+  }
+  const int add = static_cast<int>(options.size());
+  const bool full = sensors_->paired_count() >= SensorManager::kMaxPaired;
+  options.push_back({"Add sensor", full ? "Forget one first" : "Heart rate, power, speed"});
+  options.push_back({"Close", ""});
+  const std::string subtitle =
+      sensors_->paired_count() == 0 ? "None paired yet." : sensors_value(false) + ".";
+  auto next = std::make_unique<ChoiceScreen>("Sensors", subtitle, std::move(options), -1, theme_,
+                                             "Tap, or Lap moves    hold Lap closes",
+                                             keep >= 0 ? keep : add);
+  sensors_seen_ = sensors_->revision();
+  load_choice(std::move(next), AppMode::kSensors);
+}
+
+void App::open_sensor_search() {
+  if (sensors_ == nullptr) return;
+  // Keep the highlight on the same sensor (or Cancel) as the list grows.
+  std::optional<BleAddress> keep;
+  bool keep_cancel = mode_ != AppMode::kSensorSearch;
+  if (mode_ == AppMode::kSensorSearch && choice_) {
+    const int sel = choice_->selected();
+    if (sel >= 0 && sel < static_cast<int>(search_shown_.size())) {
+      keep = search_shown_[static_cast<std::size_t>(sel)];
+    } else {
+      keep_cancel = true;
+    }
+  }
+  sensors_->start_search();
+  search_shown_.clear();
+  std::vector<ChoiceOption> options;
+  int initial = -1;
+  for (const FoundSensor& f : sensors_->found()) {
+    if (keep && f.address == *keep) initial = static_cast<int>(options.size());
+    search_shown_.push_back(f.address);
+    options.push_back({f.name, std::string(sensor_kind_name(f.kind)) + ", " + signal_word(f.rssi)});
+  }
+  options.push_back({"Cancel", ""});
+  if (initial < 0 || keep_cancel) initial = static_cast<int>(options.size()) - 1;
+  const std::string subtitle =
+      search_shown_.empty() ? "Searching. Wake your sensor." : "Tap your sensor to pair it.";
+  auto next = std::make_unique<ChoiceScreen>("Add sensor", subtitle, std::move(options), -1, theme_,
+                                             "Tap, or Lap moves    hold Lap goes back", initial);
+  sensors_seen_ = sensors_->revision();
+  load_choice(std::move(next), AppMode::kSensorSearch);
+}
+
+void App::open_sensor_forget(int index) {
+  const std::vector<SensorStatus> list = sensors_->status();
+  if (index < 0 || index >= static_cast<int>(list.size())) return;
+  forget_index_ = index;
+  const PairedSensor& s = list[static_cast<std::size_t>(index)].sensor;
+  auto next = std::make_unique<ChoiceScreen>(
+      "Forget sensor?", s.name, std::vector<ChoiceOption>{{"Forget", ""}, {"Keep", ""}},
+      kForgetOption, theme_, ChoiceScreen::kDefaultHint, kKeepOption);
+  sensors_seen_ = sensors_->revision();
+  load_choice(std::move(next), AppMode::kSensorForget);
+}
+
+void App::choose_sensor(int pick) {
+  if (sensors_ == nullptr) return;
+  if (mode_ == AppMode::kSensors) {
+    const int paired = static_cast<int>(sensors_->paired_count());
+    if (pick < paired) {
+      open_sensor_forget(pick);
+    } else if (pick == paired) {
+      if (paired < static_cast<int>(SensorManager::kMaxPaired)) open_sensor_search();
+    } else {
+      close_choice();
+    }
+    return;
+  }
+  if (mode_ == AppMode::kSensorSearch) {
+    if (pick >= 0 && pick < static_cast<int>(search_shown_.size())) {
+      sensors_->pair(search_shown_[static_cast<std::size_t>(pick)]);
+    }
+    open_sensors();  // stops the search
+    return;
+  }
+  if (mode_ == AppMode::kSensorForget) {
+    const int index = forget_index_;
+    forget_index_ = -1;
+    if (pick == kForgetOption && index >= 0) {
+      sensors_->forget(static_cast<std::size_t>(index));
+      open_sensors();
+    } else {
+      open_sensors();
+      if (choice_) choice_->select(index);  // back on the sensor kept
+    }
+  }
+}
+
+void App::follow_sensors() {
+  if (sensors_ == nullptr || sensors_->revision() == sensors_seen_) return;
+  sensors_seen_ = sensors_->revision();
+  // Drawing the list again is not input: the idle time keeps running.
+  const Millis input_at = choice_input_at_;
+  if (mode_ == AppMode::kSensors) open_sensors();
+  if (mode_ == AppMode::kSensorSearch) open_sensor_search();
+  choice_input_at_ = input_at;
+  if (mode_ == AppMode::kSettings) {
+    settings_->set_value(static_cast<int>(SettingsItem::kSensors), sensors_value(true));
+  }
+}
+
 void App::rides_synced(const std::vector<std::string>& names, Millis now) {
   const std::size_t n = names.size();
   if (n == 0) return;
@@ -698,6 +865,10 @@ void App::tick(Millis now) {
       now - choice_input_at_ >= kIdleCloseMs) {
     close_choice();  // left open by a stray touch or press: back to what was there
   }
+  if (sensor_mode() && ride_open() && now - choice_input_at_ >= kSensorIdleCloseMs) {
+    close_choice();  // the ride's data must not stay covered
+  }
+  follow_sensors();
   // During a ride a route sent from a phone must not cover the data for long: after 10 s
   // the question closes as "Later" (the route stays in the list).
   if (mode_ == AppMode::kRouteReceived && engine_.snapshot().state != RideTimer::State::kIdle) {

@@ -34,10 +34,12 @@ extern "C" {
 #include "core/nav/route_library.hpp"
 #include "core/record/recorder.hpp"
 #include "core/ride/ride_engine.hpp"
+#include "core/sensors/sensor_manager.hpp"
 #include "core/settings/settings_file.hpp"
 #include "core/transfer/ride_index.hpp"
 #include "hal/buzzer.hpp"
 #include "hal/mem_storage.hpp"
+#include "platform/cc700pro/main/ble_nimble.hpp"
 #include "platform/cc700pro/main/device_inputs.hpp"
 #include "platform/cc700pro/main/fat_storage.hpp"
 #include "ui/app.hpp"
@@ -151,6 +153,13 @@ extern "C" void app_main(void) {
   if (auto p = recorder.recover()) ESP_LOGI(TAG, "recovered an unfinished ride: %s", p->c_str());
 
   hog::RideEngine engine{settings.settings.profile};
+  // Bluetooth sensors: paired ones (sensors.json) are connected whenever they are heard.
+  hog::cc700::NimbleCentral radio;
+  hog::SensorManager sensors{radio, storage.get(), engine};
+  for (const std::string& e : sensors.load()) ESP_LOGW(TAG, "sensors.json: %s", e.c_str());
+  ESP_LOGI(TAG, "%u sensor(s) paired; heap after Bluetooth: internal %u KB",
+           static_cast<unsigned>(sensors.paired_count()),
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
   LogBuzzer buzzer;
   hog::RouteLibrary routes{*storage};
   ui_lock();
@@ -170,6 +179,7 @@ extern "C" void app_main(void) {
       ESP_LOGW(TAG, "settings.json has errors: not saving the display settings over it");
     }
   });
+  app.set_sensors(&sensors);
   app.show_home();
   ui_unlock();
   vTaskDelay(pdMS_TO_TICKS(100));  // let the first frame reach the panel before the light comes on
@@ -245,6 +255,8 @@ extern "C" void app_main(void) {
         case K::kOther: break;
       }
     }
+
+    sensors.poll(now);
 
     // Holding Power asks "Turn off?"; the app says when the rider confirmed (a ride open is
     // saved first).

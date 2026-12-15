@@ -6,6 +6,7 @@ file(GLOB ui_srcs "${root}/ui/*.cpp" "${root}/ui/fonts/*.cpp" "${root}/ui/fonts/
      "${root}/ui/images/*.c")
 idf_component_register(
   SRCS ${core_srcs} ${ui_srcs} "${root}/hal/input.cpp" "${root}/hal/mem_storage.cpp"
+       "${root}/hal/ble_central.cpp"
   INCLUDE_DIRS "${root}"
   REQUIRES lvgl tinyxml2 json)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wpedantic -Werror)
