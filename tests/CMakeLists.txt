@@ -98,6 +98,8 @@ if(Python3_FOUND)
   # The device first-contact script (chip checks, backup, verify) against a fake esptool.
   add_test(NAME first_contact_script
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/device/test_first_contact.py)
+  add_test(NAME boot_log_script
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/device/test_boot_log.py)
 endif()
 
 if(HOG_BUILD_SIM)
