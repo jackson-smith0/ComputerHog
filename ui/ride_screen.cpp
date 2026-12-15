@@ -91,6 +91,9 @@ void RideScreen::build_pages(const std::vector<PageLayout>& layouts) {
     lv_obj_set_size(page.container, kScreenW, page_h);
     lv_obj_set_style_bg_opa(page.container, LV_OPA_COVER, 0);  // shows through the gaps
     lv_obj_set_clickable(page.container, true);
+    // LVGL passes a gesture up to the first ancestor that does not bubble it, which for a
+    // child object is the screen by default. Stop it here so on_gesture sees it.
+    lv_obj_set_gesture_bubble(page.container, false);
     lv_obj_add_event_cb(page.container, on_gesture, LV_EVENT_GESTURE, this);
     page.view = make_route_view(layout.kind, page.container, kScreenW, route_view_height(page_h, kGap));
     for (const CellRect& rect : compute_cells(layout, kScreenW, page_h, kGap)) {
