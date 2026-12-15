@@ -840,3 +840,62 @@ TEST_CASE("ui: the route picker lists at most 40 routes, always with the one fol
   CHECK(picker->selected() == 40);
   CHECK(picker->option_text(40) == "Test loop");
 }
+
+namespace {
+
+// A finger on the screen for the swipe test: pressed at (x, y) while `down`.
+struct FakeFinger {
+  int32_t x = 0, y = 0;
+  bool down = false;
+};
+
+void read_finger(lv_indev_t* indev, lv_indev_data_t* data) {
+  const auto* f = static_cast<const FakeFinger*>(lv_indev_get_user_data(indev));
+  data->point.x = f->x;
+  data->point.y = f->y;
+  data->state = f->down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+// Drags from x0 to x1 at mid height in 20 px steps, 10 ms apart, then lifts the finger.
+void swipe(lv_indev_t* indev, FakeFinger& f, int32_t x0, int32_t x1) {
+  f.x = x0;
+  f.y = 160;
+  f.down = true;
+  lv_indev_read(indev);
+  const int32_t step = x1 > x0 ? 20 : -20;
+  for (int32_t x = x0; x != x1; x += step) {
+    f.x = x + step;
+    lv_tick_inc(10);
+    lv_indev_read(indev);
+  }
+  f.down = false;
+  lv_tick_inc(10);
+  lv_indev_read(indev);
+}
+
+}  // namespace
+
+TEST_CASE("ui: swiping the screen changes page") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.refresh();
+  lv_refr_now(nullptr);
+
+  FakeFinger finger;
+  lv_indev_t* indev = lv_indev_create();
+  lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
+  lv_indev_set_read_cb(indev, read_finger);
+  lv_indev_set_user_data(indev, &finger);
+  lv_indev_set_mode(indev, LV_INDEV_MODE_EVENT);  // read only when the test says so
+
+  REQUIRE(app.ride_screen().page_index() == 0);
+  swipe(indev, finger, 200, 40);  // right to left: next page
+  CHECK(app.ride_screen().page_index() == 1);
+  swipe(indev, finger, 40, 200);  // left to right: previous page
+  CHECK(app.ride_screen().page_index() == 0);
+  swipe(indev, finger, 40, 200);  // wraps to the last page
+  CHECK(app.ride_screen().page_index() == 3);
+
+  lv_indev_delete(indev);
+}

@@ -106,8 +106,29 @@ class BootLog(unittest.TestCase):
 
     def test_the_port_vanishing_after_the_reset_is_not_an_error(self):
         mod = FakeSerialModule([[]], fail_on={("rts", False)})
-        boot_log.reset("/dev/x", mod, sleep=lambda s: None)  # must not raise
+        boot_log.reset("/dev/x", mod, sleep=lambda s: None, warn=lambda s: None)  # must not raise
         self.assertIn((False, True), mod.lines)
+
+    def test_a_failed_reset_is_reported(self):
+        mod = FakeSerialModule([[]], fail_on={("rts", True)})
+        said = []
+        boot_log.reset("/dev/x", mod, sleep=lambda s: None, warn=said.append)
+        self.assertEqual(len(said), 1)
+        self.assertIn("could not restart", said[0])
+
+    def test_a_vanishing_port_is_not_reported(self):
+        mod = FakeSerialModule([[]], fail_on={("rts", False)})
+        said = []
+        boot_log.reset("/dev/x", mod, sleep=lambda s: None, warn=said.append)
+        self.assertEqual(said, [])
+
+    def test_a_line_cut_by_a_restart_stays_apart_from_the_next(self):
+        E = FakeSerialModule.SerialException
+        mod = FakeSerialModule([[b"done\nhalf a li", E], [b"ESP-ROM:esp32s3\n"]])
+        clock = FakeClock()
+        out = io.StringIO()
+        boot_log.capture("/dev/x", mod, out, 5, clock=clock.now, sleep=clock.sleep)
+        self.assertEqual(out.getvalue(), "done\nhalf a li\nESP-ROM:esp32s3\n")
 
     def test_reset_fails_when_the_port_cannot_be_opened(self):
         mod = FakeSerialModule([FakeSerialModule.SerialException])

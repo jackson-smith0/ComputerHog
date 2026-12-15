@@ -25,7 +25,11 @@ struct HelperFrame {
   int battery_mv = 0;
   float temp_c = 0;     // kBaro
   float pressure_pa = 0;
-  std::int64_t rtc_unix_s = 0;  // kRtc: the helper chip's clock, UTC
+  // kRtc: the helper chip's clock, UTC. rtc_raw holds the six ss mm hh dd MM yy bytes as
+  // sent; rtc_unix_s is only meaningful when rtc_valid (a never-set RTC can read day 0).
+  bool rtc_valid = false;
+  std::int64_t rtc_unix_s = 0;
+  std::uint8_t rtc_raw[6] = {};
 };
 
 HelperFrame decode_helper_frame(std::span<const std::uint8_t> frame);
@@ -79,6 +83,15 @@ class WallClock {
   std::optional<Ref> gps_;
   std::optional<Ref> rtc_;
 };
+
+// An RTC that was never set (a never-activated unit) reads some date in 2000 or so. Times
+// before 2026-01-01 or from 2100 on (a corrupted frame) are not shown; GNSS time replaces
+// the RTC as soon as there is a fix.
+constexpr std::int64_t kEarliestPlausibleUtc = 1'767'225'600;  // 2026-01-01
+constexpr std::int64_t kLatestPlausibleUtc = 4'102'444'800;    // 2100-01-01, excluded
+inline bool rtc_plausible(std::int64_t unix_s) {
+  return unix_s >= kEarliestPlausibleUtc && unix_s < kLatestPlausibleUtc;
+}
 
 // Unix seconds for a UTC calendar date and time (no range checks beyond the obvious).
 std::optional<std::int64_t> unix_from_civil(int year, int month, int day, int hour, int minute,

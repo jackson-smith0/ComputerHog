@@ -103,6 +103,43 @@ TEST_CASE("utc advances between fixes") {
   CHECK(*e.snapshot().utc_s == 1'700'000'002);
 }
 
+TEST_CASE("the clock comes from the RTC until GNSS time arrives") {
+  RideEngine e{UserProfile{}};
+  e.tick(500);
+  CHECK_FALSE(e.snapshot().utc_s.has_value());
+  e.set_clock(1'800'000'000, 1000);
+  e.tick(4000);
+  CHECK(*e.snapshot().utc_s == 1'800'000'003);
+  GnssFix f = fix_at(5000, 0);
+  f.utc_s = 1'800'000'100;  // the RTC was 96 s slow
+  e.on_gnss(f);
+  e.tick(6000);
+  CHECK(*e.snapshot().utc_s == 1'800'000'101);
+  e.set_clock(1'800'000'000, 7000);  // a later RTC reading does not override GNSS
+  e.tick(7000);
+  CHECK(*e.snapshot().utc_s == 1'800'000'102);
+}
+
+TEST_CASE("an invalid fix with a time does not replace the RTC clock") {
+  // Indoors a receiver sends RMC with status V and a date and time it may not trust yet.
+  RideEngine e{UserProfile{}};
+  e.set_clock(1'800'000'000, 0);
+  GnssFix f = fix_at(1000, 0);
+  f.valid = false;
+  f.utc_s = 1'700'000'000;
+  e.on_gnss(f);
+  e.tick(2000);
+  CHECK(*e.snapshot().utc_s == 1'800'000'002);
+}
+
+TEST_CASE("the RTC clock survives reset") {
+  RideEngine e{UserProfile{}};
+  e.set_clock(1'800'000'000, 0);
+  e.reset();
+  e.tick(2000);
+  CHECK(*e.snapshot().utc_s == 1'800'000'002);
+}
+
 TEST_CASE("pause stops distance accumulation") {
   RideEngine e{UserProfile{}};
   e.start(0);

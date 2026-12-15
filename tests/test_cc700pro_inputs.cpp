@@ -41,7 +41,20 @@ TEST_CASE("cc700: rtc frame from c606-oss HARDWARE.md") {
   const auto f = frame(0x00, {0x53, 0xFF, 0x00, 0x3A, 0x0C, 0x91, 0x08, 0x7E});
   const HelperFrame h = decode_helper_frame(f);
   REQUIRE(h.kind == HelperFrame::Kind::kRtc);
+  CHECK(h.rtc_valid);
   CHECK(h.rtc_unix_s == 1789649880);
+  CHECK(h.rtc_raw[0] == 0x00);
+  CHECK(h.rtc_raw[5] == 0x7E);
+}
+
+TEST_CASE("cc700: an all-zero rtc frame is still an rtc frame, marked invalid") {
+  const HelperFrame h = decode_helper_frame(frame(0x00, {0x53, 0xFF, 0, 0, 0, 0, 0, 0}));
+  REQUIRE(h.kind == HelperFrame::Kind::kRtc);  // so the boot log shows it
+  CHECK_FALSE(h.rtc_valid);
+  const HelperFrame m = decode_helper_frame(frame(0x00, {0x53, 0xFF, 0, 0, 0, 0x01, 0x0C, 0x7E}));
+  REQUIRE(m.kind == HelperFrame::Kind::kRtc);  // month byte 12 is month 13
+  CHECK_FALSE(m.rtc_valid);
+  CHECK(m.rtc_raw[4] == 0x0C);
 }
 
 TEST_CASE("cc700: baro frame from c606-oss HARDWARE.md") {
@@ -178,4 +191,13 @@ TEST_CASE("cc700: unix_from_civil") {
   CHECK(*unix_from_civil(2000, 2, 29, 0, 0, 0) == 951782400);
   CHECK_FALSE(unix_from_civil(2026, 13, 1, 0, 0, 0));
   CHECK_FALSE(unix_from_civil(2026, 1, 0, 0, 0, 0));
+}
+
+TEST_CASE("cc700: an RTC that was never set is not trusted") {
+  CHECK_FALSE(hog::cc700::rtc_plausible(*hog::cc700::unix_from_civil(2000, 1, 1, 0, 0, 0)));
+  CHECK_FALSE(hog::cc700::rtc_plausible(*hog::cc700::unix_from_civil(2025, 12, 31, 23, 59, 59)));
+  CHECK(hog::cc700::rtc_plausible(*hog::cc700::unix_from_civil(2026, 1, 1, 0, 0, 0)));
+  CHECK(hog::cc700::rtc_plausible(*hog::cc700::unix_from_civil(2026, 12, 15, 18, 0, 0)));
+  CHECK(hog::cc700::rtc_plausible(*hog::cc700::unix_from_civil(2099, 12, 31, 23, 59, 59)));
+  CHECK_FALSE(hog::cc700::rtc_plausible(*hog::cc700::unix_from_civil(2100, 1, 1, 0, 0, 0)));
 }

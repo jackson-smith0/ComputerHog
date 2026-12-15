@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -29,6 +30,9 @@ class RideEngine {
   void on_speed(const SpeedSample& s);
   void on_cadence(const CadenceSample& s);
   void set_battery_pct(std::optional<int> pct) { battery_pct_ = pct; }
+  // A UTC time from a clock other than GNSS (the unit's RTC), read at `at`. The snapshot's
+  // clock uses it until the first GNSS time arrives, which always wins.
+  void set_clock(std::int64_t utc_s, Millis at) { clock_ref_ = ClockRef{utc_s, at}; }
   // Starts following a route, or stops with nullopt. Kept across reset().
   void set_route(std::optional<Course> c);
   const Navigator* navigator() const { return nav_.get(); }
@@ -79,6 +83,11 @@ class RideEngine {
   std::optional<SpeedSample> last_speed_;
   std::optional<CadenceSample> last_cadence_;
   std::optional<int> battery_pct_;
+  struct ClockRef {
+    std::int64_t utc_s;
+    Millis at;
+  };
+  std::optional<ClockRef> clock_ref_;
 
   LapAccumulator lap_;
   std::vector<LapSummary> laps_;

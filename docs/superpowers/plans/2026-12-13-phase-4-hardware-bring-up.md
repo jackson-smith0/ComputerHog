@@ -54,10 +54,11 @@ Result (2026-12-15, Jackson): ESP32-S3 rev v0.2, 8 MB PSRAM, 16 MB flash, secure
 **Files:** none unless something fails.
 
 - [x] **D7 (Jackson).** Partition table: `first_contact.py` already listed it (`ota_0` at `0x20000`, size `0x7d0000`). D8 starts with `flash_app.py --dry-run` as a final check.
-- [ ] **D8 (Jackson).** Get `computerhog.bin` from the latest green CI run (artifact `computerhog-cc700pro`) or `tools/build_firmware.sh`, then `python3 tools/device/flash_app.py -p <port> --app computerhog.bin`.
-- [ ] **D9 (Jackson).** Record the boot log: `python3 tools/device/boot_log.py -p <port>` restarts the unit and saves `boot-<date>.log`, reopening the USB port when it comes back after the restart (a terminal opened by hand misses the app's first log lines). ROM and early bootloader lines are not kept; the Step 1 checks are app lines. If the log shows `waiting for download`, switch the unit off and on, then run it again with `--no-reset`. Send the log file and a photo of the screen.
+- [x] **D8 (Jackson).** Get `computerhog.bin` from the latest green CI run (artifact `computerhog-cc700pro`) or `tools/build_firmware.sh`, then `python3 tools/device/flash_app.py -p <port> --app computerhog.bin`.
+- [x] **D9 (Jackson).** Record the boot log: `python3 tools/device/boot_log.py -p <port>` restarts the unit and saves `boot-<date>.log`, reopening the USB port when it comes back after the restart (a terminal opened by hand misses the app's first log lines). ROM and early bootloader lines are not kept; the Step 1 checks are app lines. If the log shows `waiting for download`, switch the unit off and on, then run it again with `--no-reset`. Send the log file and a photo of the screen.
 - [ ] **D10 (Jackson).** Restore drill, before going further: `python3 tools/device/flash_app.py -p <port> --restore backups/<folder>` (writes back the saved `ota_0` and `otadata`); confirm the stock firmware starts with its settings; then flash ComputerHog again (D8).
-- [ ] **Step 1:** From the log, check: PSRAM about 8 MB free, `ST7789 240x320 on i80x8`, touch `CST328 at 0x5A`, the helper chip answers the power-on command (no shutdown after a few seconds), eMMC mounted, `NMEA detected at 115200 baud`. Each one that fails becomes its own fix with a host test where possible.
+- [x] **Step 1:** From the log, check: PSRAM about 8 MB free, `ST7789 240x320 on i80x8`, touch `CST328 at 0x5A`, the helper chip answers the power-on command (no shutdown after a few seconds), eMMC mounted, `NMEA detected at 115200 baud`. Each one that fails becomes its own fix with a host test where possible.
+  Result (2026-12-15, boot log from `boot_log.py`): every check passed. 8189 KB PSRAM free, `ST7789 240x320 on i80x8 @ 15 MHz`, `CST328 at 0x5A`, the helper chip answered the power-on command, the eMMC mounted (3650 MB, the vendor folders untouched), `NMEA detected at 115200 baud`. The RIDE page showed correctly (orientation and colours right, battery 71%). The CPU runs at 160 MHz (the IDF default); 240 MHz is a Phase 7 power question. The status bar clock read `--:--` indoors: the RTC never reached the display (fixed in PR 12, which also logs the first RTC frame).
 - [ ] **Step 2:** If the unit boot-loops or stays dark: restore (D10) and compare against c606-oss's `cc700pro` build on the same unit to separate a driver problem from a glue problem.
 
 ### Task 2: Display
@@ -72,10 +73,11 @@ Result (2026-12-15, Jackson): ESP32-S3 rev v0.2, 8 MB PSRAM, 16 MB flash, secure
 
 **Files:** `platform/cc700pro/main/device_inputs.cpp`, `tests/test_cc700pro_inputs.cpp`, `README.md` (key table)
 
-- [ ] **D12 (Jackson).** Press each key once, short and long, and send the log lines `key ...` with which physical key it was (top, left, right).
-- [ ] **Step 1:** If the roles differ from 0 Power, 1 Lap, 2 Start, change `key_for`, its test first.
+- [x] **D12 (Jackson).** Press each key once, short and long, and send the log lines `key ...` with which physical key it was (top, left, right).
+- [x] **Step 1:** If the roles differ from 0 Power, 1 Lap, 2 Start, change `key_for`, its test first.
+  Result (2026-12-15): all six actions match (short and long on Power, Lap and Start); no change.
 - [ ] **Step 2:** The helper chip reports a long press after about 0.5 s, the simulator after 1 s. Decide whether the device should wait for 1 s (count the repeats) so both feel the same; test in `device_inputs`.
-- [ ] **Step 3:** Touch: swipe left and right changes page. If axes are mirrored, set `TOUCH_MIRROR_X/Y` or `TOUCH_SWAP_XY`.
+- [ ] **Step 3:** Touch: swipe left and right changes page. First try: swipes did nothing although the CST328 was found. LVGL sent the gesture to the screen (child objects bubble gestures by default), not to the page; fixed in PR 12 with a UI test. Check again on the device, including direction. If axes are mirrored, set `TOUCH_MIRROR_X/Y` or `TOUCH_SWAP_XY`.
 
 ### Task 4: GNSS
 

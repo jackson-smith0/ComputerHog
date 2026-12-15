@@ -102,6 +102,7 @@ void RideEngine::reset() {
   fresh_engine.last_speed_ = last_speed_;
   fresh_engine.last_cadence_ = last_cadence_;
   fresh_engine.battery_pct_ = battery_pct_;
+  fresh_engine.clock_ref_ = clock_ref_;
   fresh_engine.snap_ = RideSnapshot{};
   // The route stays loaded, but the next ride starts it afresh: progress, finished and the
   // distance ridden belong to the ride that ended.
@@ -198,6 +199,9 @@ void RideEngine::rebuild(Millis now) {
   if (last_utc_fix_) {
     const Millis since = now - last_utc_fix_->t;
     s.utc_s = *last_utc_fix_->utc_s + (since >= 0 ? since / 1000 : 0);
+  } else if (clock_ref_) {
+    const Millis since = now - clock_ref_->at;
+    s.utc_s = clock_ref_->utc_s + (since >= 0 ? since / 1000 : 0);
   }
   s.battery_pct = battery_pct_;
 
