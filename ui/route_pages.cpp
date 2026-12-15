@@ -18,10 +18,12 @@ constexpr double kClimbSegmentM = 100;
 constexpr double kMetersPerMile = 1609.344;
 constexpr double kFeetPerMeter = 3.2808399;
 
+// Not clickable: touches reach the page under it, which watches for swipes.
 lv_obj_t* plain_box(lv_obj_t* parent) {
   lv_obj_t* o = lv_obj_create(parent);
   lv_obj_remove_style_all(o);
   lv_obj_set_scrollable(o, false);
+  lv_obj_set_clickable(o, false);
   return o;
 }
 

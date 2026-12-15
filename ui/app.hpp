@@ -177,6 +177,9 @@ class App {
   std::optional<RideTimer::State> seen_state_;
   std::optional<Millis> alert_until_;
   static constexpr Millis kReceivedTimeoutMs = 10000;
+  // The ride menu and "Turn off?" close by themselves after this long without input.
+  static constexpr Millis kIdleCloseMs = 10000;
+  Millis choice_input_at_ = 0;
   std::optional<Millis> received_since_;
 };
 

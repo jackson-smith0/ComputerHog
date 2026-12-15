@@ -180,7 +180,11 @@ void RideScreen::on_gesture(lv_event_t* e) {
   const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
   if (dir == LV_DIR_LEFT) self->next_page();
   if (dir == LV_DIR_RIGHT) self->prev_page();
-  if (dir == LV_DIR_BOTTOM && self->press_y_ < kPullDownZoneH && self->on_pull_down_) {
+  const bool from_top = self->press_y_ < kPullDownZoneH;
+  // Each press must record its own start: a press that never reached on_pressed must not
+  // reuse an old one.
+  self->press_y_ = kNoPress;
+  if (dir == LV_DIR_BOTTOM && from_top && self->on_pull_down_) {
     // Opening the menu loads another screen; this one stays, so it is safe inside the event.
     self->on_pull_down_();
   }

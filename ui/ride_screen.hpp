@@ -88,7 +88,8 @@ class RideScreen {
   void apply_chip(RideTimer::State state);
   void apply_theme_to_frame();
   std::function<void()> on_pull_down_;
-  int press_y_ = 1000;  // where the last touch started
+  static constexpr int kNoPress = 1000;
+  int press_y_ = kNoPress;  // where the touch started, until its gesture
 
   std::vector<PageLayout> layouts_;  // the rider's pages
   bool auto_map_ = false;            // a default MAP page is shown before them

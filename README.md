@@ -21,7 +21,8 @@ Home, settings and switching off. The device starts on home: tap **Ride** or **S
 **Lap** and choose with **Start**). Settings sets the brightness and theme, opens the route list and turns
 the device off. Holding **Power** anywhere asks before switching off, and saves a ride that is open.
 During a ride, swipe down from the top of the screen for the ride menu: routes, sensors, brightness and
-theme, while the ride keeps recording.
+theme, while the ride keeps recording. Start and Lap still pause and lap (and close the menu), and it
+closes by itself after 10 seconds, as "Turn off?" does.
 
 | Home | Home, dark | Settings | Turn off? | Ride menu |
 |---|---|---|---|---|

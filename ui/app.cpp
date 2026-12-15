@@ -61,6 +61,7 @@ App::App(RideEngine& engine, ThemeMode initial, int utc_offset_min, std::vector<
 
 void App::handle(ButtonEvent e, Millis now) {
   last_now_ = now;
+  choice_input_at_ = now;
   if (e.key == Key::kPower) {
     // Power is only ever power: a hold asks to switch off, a second hold confirms.
     if (e.press == Press::kLong) {
@@ -242,12 +243,24 @@ void App::open_ride_menu() {
       {"Close", ""},
   };
   // The ride keeps going underneath, recording as usual.
-  auto next = std::make_unique<ChoiceScreen>("Ride menu", "The ride keeps recording.", std::move(options), -1, theme_,
-                                             "Tap, or Lap moves    hold Lap closes", initial);
+  auto next = std::make_unique<ChoiceScreen>(
+      "Ride menu", "The ride keeps recording.", std::move(options), -1, theme_,
+      ride_open() ? "Tap to choose    Start and Lap work the ride" : "Tap, or Lap moves    hold Lap closes",
+      initial);
   load_choice(std::move(next), AppMode::kRideMenu);
 }
 
 void App::handle_choice(ButtonEvent e, Millis now) {
+  if (mode_ == AppMode::kRideMenu && ride_open() && e.press == Press::kShort) {
+    // Mid-ride the menu is for touch: a short Start or Lap closes it and pauses or laps as
+    // usual, so a menu opened by accident never costs a lap or a pause.
+    close_choice();
+    handle_ride(e, now);
+    return;
+  }
+  if (mode_ == AppMode::kRideMenu && ride_open() && e.key == Key::kStart) {
+    return;  // a long Start must not end the ride from under the menu
+  }
   if ((mode_ == AppMode::kPowerConfirm || mode_ == AppMode::kRideMenu) && e.key == Key::kLap &&
       e.press == Press::kLong) {
     close_choice();
@@ -332,7 +345,9 @@ void App::choose(int pick, Millis now) {
 }
 
 void App::load_choice(std::unique_ptr<ChoiceScreen> next, AppMode mode) {
+  choice_input_at_ = last_now_;
   next->set_on_tap([this](int pick) {
+    choice_input_at_ = last_now_;
     choose(pick, last_now_);
     refresh();
   });
@@ -455,6 +470,9 @@ void App::turn_off(Millis now) {
       engine_.pause(now);
     }
     save(now);
+    // If the file could not be written, stay on the summary saying so; the ride is closed
+    // and recovered on the next start, and holding Power again switches off.
+    if (recorder_ != nullptr && summary_ride_.empty()) return;
   } else {
     close_choice();
   }
@@ -675,6 +693,10 @@ void App::tick(Millis now) {
   if (alert_until_ && now >= *alert_until_) {
     screen_.hide_state_alert();
     alert_until_.reset();
+  }
+  if ((mode_ == AppMode::kRideMenu || mode_ == AppMode::kPowerConfirm) &&
+      now - choice_input_at_ >= kIdleCloseMs) {
+    close_choice();  // left open by a stray touch or press: back to what was there
   }
   // During a ride a route sent from a phone must not cover the data for long: after 10 s
   // the question closes as "Later" (the route stays in the list).

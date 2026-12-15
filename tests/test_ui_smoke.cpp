@@ -1152,7 +1152,7 @@ TEST_CASE("ui: a swipe down from the top during a ride opens the ride menu") {
   hog::RouteLibrary lib{st};
   hog::RideEngine engine{hog::UserProfile{}};
   hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
-  const hog::Millis t = ride_for(app, engine, 10);
+  hog::Millis t = ride_for(app, engine, 10);
   lv_refr_now(nullptr);
   FakeFinger finger;
   lv_indev_t* indev = make_finger(finger);
@@ -1171,34 +1171,131 @@ TEST_CASE("ui: a swipe down from the top during a ride opens the ride menu") {
   CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);  // the ride goes on
   lv_refr_now(nullptr);
 
+  // Mid-ride the buttons stay on the ride: Lap closes the menu and laps.
+  const int lap = engine.snapshot().lap_number;
   press(app, hog::Key::kLap, hog::Press::kShort, t);
-  press(app, hog::Key::kLap, hog::Press::kShort, t);
-  press(app, hog::Key::kStart, hog::Press::kShort, t);  // Brightness
-  CHECK(app.brightness_pct() == 80);
-  REQUIRE(app.mode() == hog::AppMode::kRideMenu);
-  CHECK(app.choice_screen()->option_detail(2) == "80%");
-  CHECK(app.choice_screen()->selected() == 2);
-  press(app, hog::Key::kLap, hog::Press::kShort, t);
-  press(app, hog::Key::kStart, hog::Press::kShort, t);  // Theme
-  CHECK(app.theme() == hog::ThemeMode::kLight);
-  CHECK(app.choice_screen()->option_detail(3) == "Light");
-
-  // Routes: pick one and the ride page comes back, following it.
-  app.choice_screen();
-  press(app, hog::Key::kLap, hog::Press::kShort, t);
-  press(app, hog::Key::kLap, hog::Press::kShort, t);  // round to Routes
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().lap_number == lap + 1);
+  // A long Start does not end the ride from under the menu.
+  app.open_ride_menu();
+  press(app, hog::Key::kStart, hog::Press::kLong, t);
+  CHECK(app.mode() == hog::AppMode::kRideMenu);
+  // Start closes it and pauses.
   press(app, hog::Key::kStart, hog::Press::kShort, t);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kPaused);
+  press(app, hog::Key::kStart, hog::Press::kShort, t);  // resume
+  t = ride_for(app, engine, 5, t);
+
+  // Routes, by touch: pick one and the ride page comes back, following it.
+  app.open_ride_menu();
+  lv_refr_now(nullptr);
+  tap(indev, finger, 120, 104 + 29);
   REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
   press(app, hog::Key::kStart, hog::Press::kShort, t);
   CHECK(app.mode() == hog::AppMode::kRide);
   CHECK(engine.navigator() != nullptr);
   CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
-
   app.open_ride_menu();
   CHECK(app.choice_screen()->option_detail(0) == "Following ComputerHog test route");
   press(app, hog::Key::kLap, hog::Press::kLong, t);  // closes
   CHECK(app.mode() == hog::AppMode::kRide);
   lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: before a ride the ride menu works with the buttons too") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.open_ride_menu();
+  REQUIRE(app.mode() == hog::AppMode::kRideMenu);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Brightness
+  CHECK(app.brightness_pct() == 80);
+  REQUIRE(app.mode() == hog::AppMode::kRideMenu);
+  CHECK(app.choice_screen()->option_detail(2) == "80%");
+  CHECK(app.choice_screen()->selected() == 2);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Theme
+  CHECK(app.theme() == hog::ThemeMode::kLight);
+  CHECK(app.choice_screen()->option_detail(3) == "Light");
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Close
+  CHECK(app.mode() == hog::AppMode::kRide);
+}
+
+TEST_CASE("ui: a swipe down on a map page after the menu was used does not reopen it") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(nav_route());
+  hog::App app{engine, hog::ThemeMode::kDark};
+  const hog::Millis t = ride_for(app, engine, 5);
+  REQUIRE(app.ride_screen().page_kind() == hog::PageKind::kMap);
+  lv_refr_now(nullptr);
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+  swipe_down(indev, finger, 8, 200);
+  REQUIRE(app.mode() == hog::AppMode::kRideMenu);
+  press(app, hog::Key::kLap, hog::Press::kLong, t);
+  REQUIRE(app.mode() == hog::AppMode::kRide);
+  swipe_down(indev, finger, 150, 290);  // on the map itself
+  CHECK(app.mode() == hog::AppMode::kRide);
+  swipe_down(indev, finger, 100, 290);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: the ride menu and Turn off? close by themselves after 10 s") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  hog::Millis t = ride_for(app, engine, 5);
+  app.open_ride_menu();  // timed from the last tick
+  for (int i = 0; i < 8; ++i) {
+    t += 1000;
+    engine.tick(t);
+    app.tick(t);
+  }
+  CHECK(app.mode() == hog::AppMode::kRideMenu);
+  t = ride_for(app, engine, 2, t);
+  CHECK(app.mode() == hog::AppMode::kRide);
+
+  press(app, hog::Key::kPower, hog::Press::kLong, t);
+  REQUIRE(app.mode() == hog::AppMode::kPowerConfirm);
+  press(app, hog::Key::kLap, hog::Press::kShort, t + 5000);  // input restarts the wait
+  t = ride_for(app, engine, 12, t + 5000);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK_FALSE(app.power_off_requested());
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+}
+
+TEST_CASE("ui: Turn off? over End ride? or Discard? cancels back to the paused ride") {
+  make_display();
+  hog::MemStorage st;
+  hog::Recorder rec{st, test_clock};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), &rec};
+  const hog::Millis t = ride_for(app, engine, 10);
+  press(app, hog::Key::kStart, hog::Press::kLong, t);
+  REQUIRE(app.mode() == hog::AppMode::kEndPrompt);
+  press(app, hog::Key::kPower, hog::Press::kLong, t);
+  REQUIRE(app.mode() == hog::AppMode::kPowerConfirm);
+  press(app, hog::Key::kStart, hog::Press::kShort, t);  // Cancel
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kPaused);
+  CHECK(st.exists(hog::Recorder::kCurrentFit));
+
+  press(app, hog::Key::kStart, hog::Press::kLong, t);
+  press(app, hog::Key::kLap, hog::Press::kShort, t);
+  press(app, hog::Key::kStart, hog::Press::kShort, t);  // Discard
+  REQUIRE(app.mode() == hog::AppMode::kDiscardConfirm);
+  press(app, hog::Key::kPower, hog::Press::kLong, t);
+  press(app, hog::Key::kLap, hog::Press::kLong, t);  // a long Lap cancels too
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kPaused);
+  CHECK(st.list("rides") == std::vector<std::string>{"current.fit"});  // still recording
+  CHECK_FALSE(app.power_off_requested());
 }
 
 TEST_CASE("ui: the battery icon turns into a charging bolt while charging") {
@@ -1305,4 +1402,28 @@ TEST_CASE("ui: auto-pause shows the Auto pause alert, riding on shows Resumed") 
   REQUIRE(engine.snapshot().state == hog::RideTimer::State::kRunning);
   CHECK(screen.state_alert_visible());
   CHECK(screen.state_alert_text() == "RESUMED");
+}
+
+TEST_CASE("ui: if saving fails on the way to switching off, the summary stays up") {
+  make_display();
+  class NoSave : public hog::MemStorage {
+   public:
+    bool write_atomic(std::string_view path, std::span<const std::uint8_t> data) override {
+      if (path.find("current") == std::string_view::npos) return false;
+      return MemStorage::write_atomic(path, data);
+    }
+  } st;
+  hog::Recorder rec{st, test_clock};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), &rec};
+  const hog::Millis t = ride_for(app, engine, 20);
+  press(app, hog::Key::kPower, hog::Press::kLong, t);
+  press(app, hog::Key::kPower, hog::Press::kLong, t);  // Save and turn off
+  REQUIRE(app.mode() == hog::AppMode::kSummary);
+  CHECK(app.summary_title() == "Ride not saved");
+  CHECK_FALSE(app.power_off_requested());
+  press(app, hog::Key::kPower, hog::Press::kLong, t);
+  CHECK(app.choice_screen()->option_text(0) == "Turn off");  // the ride is closed now
+  press(app, hog::Key::kPower, hog::Press::kLong, t);
+  CHECK(app.power_off_requested());
 }
