@@ -7,6 +7,7 @@ add_executable(hog_tests
   test_stats.cpp
   test_elevation.cpp
   test_ble_parsers.cpp
+  test_sensor_manager.cpp
   test_ride_engine.cpp
   test_fields.cpp
   test_gpx.cpp

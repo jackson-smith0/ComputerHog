@@ -60,10 +60,28 @@ Navigation, riding the test route (a turn, off course, a climb, the route list a
 | <img src="docs/screens/MAP-light.png" width="180" alt="Route map 200 m before a right turn"> | <img src="docs/screens/TURN-light.png" width="180" alt="Turn banner floating over the ride page"> | <img src="docs/screens/OFFCOURSE-light.png" width="180" alt="Off course banner with an arrow back to the route"> | <img src="docs/screens/RECEIVED-light.png" width="180" alt="Route received prompt"> |
 | <img src="docs/screens/MAP-dark.png" width="180" alt="Route map, dark theme"> | <img src="docs/screens/TURN-dark.png" width="180" alt="Turn banner, dark theme"> | <img src="docs/screens/OFFCOURSE-dark.png" width="180" alt="Off course banner, dark theme"> | <img src="docs/screens/RECEIVED-dark.png" width="180" alt="Route received prompt, dark theme"> |
 
+Bluetooth sensors (Settings, then **Sensors**, or **Sensors** in the ride menu): the paired sensors with
+their state and battery, and **Add sensor**, which lists the sensors it hears. Tap one to pair it.
+
+| Sensors | Add sensor | Sensors, dark | Add sensor, dark |
+|---|---|---|---|
+| <img src="docs/screens/SENSORS-light.png" width="180" alt="Paired sensors with their state and battery"> | <img src="docs/screens/ADDSENSOR-light.png" width="180" alt="Sensors found while searching"> | <img src="docs/screens/SENSORS-dark.png" width="180" alt="Paired sensors, dark theme"> | <img src="docs/screens/ADDSENSOR-dark.png" width="180" alt="Sensors found while searching, dark theme"> |
+
 | Elevation | Climb | Routes |
 |---|---|---|
 | <img src="docs/screens/ELEVATION-light.png" width="180" alt="Whole route elevation profile"> | <img src="docs/screens/CLIMB-light.png" width="180" alt="Current climb coloured by gradient"> | <img src="docs/screens/ROUTES-light.png" width="180" alt="Route list"> |
 | <img src="docs/screens/ELEVATION-dark.png" width="180" alt="Elevation profile, dark theme"> | <img src="docs/screens/CLIMB-dark.png" width="180" alt="Climb page, dark theme"> | <img src="docs/screens/ROUTES-dark.png" width="180" alt="Route list, dark theme"> |
+
+## Bluetooth sensors
+
+Heart rate straps, power meters and speed or cadence sensors that speak standard Bluetooth LE pair on the
+device itself. Open **Settings**, then **Sensors** (or swipe down during a ride), tap **Add sensor**, wake
+the sensor (put the strap on, spin the crank or the wheel) and tap it when it shows up. Paired sensors are
+kept in `sensors.json` and connect by themselves whenever they are heard, at start and after a dropout
+mid-ride. One heart rate strap and one power meter are used at a time (pairing another replaces it); speed
+and cadence can be two separate sensors. A power meter that also reports cadence gives cadence too. Tap a
+paired sensor to forget it. Heart rate, power, cadence and wheel speed go to the ride pages and into the
+saved FIT file. ANT+ is not supported: the unit's ANT+ radio sits in the closed helper chip.
 
 ## Navigation
 
@@ -131,7 +149,7 @@ the device and serves the page. With your relay
 set up, the ride goes to your real Strava account. Add `&fake_strava=1` to try it against a pretend Strava
 instead. The `sim_bridge` test runs this whole path in CI.
 
-**Still needs the device:** the Bluetooth radio itself (Phases 4 and 5). Everything else in this section,
+**Still needs the device:** the phone link over Bluetooth (sensors already use the radio, Phase 5). Everything else in this section,
 the device side included, is built and tested on a computer.
 
 ## Send routes from your phone
@@ -273,8 +291,10 @@ window, `--nav-check` prints every announcement and alert and fails if a turn wa
 ```
 
 The simulator keeps its files in a data folder, `hog_data` unless `--data-dir` says otherwise:
-`settings.json`, `pages.json` (from the page editor), routes in `routes/` and the recorded rides in
-`rides/`.
+`settings.json`, `pages.json` (from the page editor), `sensors.json`, routes in `routes/` and the recorded
+rides in `rides/`. Three made-up sensors (a strap, a power meter and a speed/cadence sensor) are around to
+pair under Settings, then Sensors; they connect but send no data, as the replay already feeds heart rate
+and power.
 
 To record the whole test ride without a window, with laps every 10 minutes:
 
