@@ -11,9 +11,11 @@
 #include "core/record/recorder.hpp"
 #include "core/replay/replay.hpp"
 #include "hal/buzzer.hpp"
+#include "hal/fake_wireless.hpp"
 #include "nav_fixtures.hpp"
 #include "core/ride/ride_engine.hpp"
 #include "core/util/geo.hpp"
+#include "hal/fake_ble_central.hpp"
 #include "hal/mem_storage.hpp"
 #include "ui/app.hpp"
 #include "ui/field_view.hpp"
@@ -998,19 +1000,26 @@ TEST_CASE("ui: settings change brightness and theme and report them") {
   FakeBacklight light;
   app.set_backlight(&light, 80);
   std::vector<std::pair<hog::ThemeMode, int>> saved;
-  app.set_on_display_changed([&](hog::ThemeMode m, int pct) { saved.emplace_back(m, pct); });
+  app.set_on_settings_changed([&](const hog::DeviceSettings& d) {
+    saved.emplace_back(d.dark_theme ? hog::ThemeMode::kDark : hog::ThemeMode::kLight, d.brightness_pct);
+  });
   app.show_home();
   app.open_settings();
   REQUIRE(app.mode() == hog::AppMode::kSettings);
   const hog::SettingsScreen* s = app.settings_screen();
-  REQUIRE(s->row_count() == 6);
+  REQUIRE(s->row_count() == 9);
   CHECK(s->label(0) == "Brightness");
   CHECK(s->value(0) == "80%");
   CHECK(s->value(1) == "Dark");
-  CHECK(s->value(2) == "None");
-  CHECK(s->label(4) == "USB drive");
-  CHECK(s->value(4) == "Not here");  // no USB drive mode in tests or the simulator
-  CHECK(s->label(5) == "Turn off");
+  CHECK(s->label(2) == "Date and time");
+  CHECK(s->value(2) == "UTC");
+  CHECK(s->value(3) == "None");
+  CHECK(s->label(5) == "Wi-Fi");
+  CHECK(s->value(5) == "Not available");
+  CHECK(s->label(6) == "Updates");
+  CHECK(s->label(7) == "USB drive");
+  CHECK(s->value(7) == "Not here");  // no USB drive mode in tests
+  CHECK(s->label(8) == "Turn off");
   lv_refr_now(nullptr);
 
   press(app, hog::Key::kStart);  // 80 -> 100
@@ -1037,12 +1046,13 @@ TEST_CASE("ui: routes from settings come back to settings") {
   app.show_home();
   app.open_settings();
   press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
   press(app, hog::Key::kLap);  // Routes
   press(app, hog::Key::kStart);
   REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
   press(app, hog::Key::kStart);  // the only route
   CHECK(app.mode() == hog::AppMode::kSettings);
-  CHECK(app.settings_screen()->value(2) == "ComputerHog test route");
+  CHECK(app.settings_screen()->value(3) == "ComputerHog test route");
   CHECK(engine.navigator() != nullptr);
 }
 
@@ -1428,6 +1438,602 @@ TEST_CASE("ui: if saving fails on the way to switching off, the summary stays up
   CHECK(app.choice_screen()->option_text(0) == "Turn off");  // the ride is closed now
   press(app, hog::Key::kPower, hog::Press::kLong, t);
   CHECK(app.power_off_requested());
+}
+
+namespace {
+
+// One second of the app with the fake radio and updater moving one step on.
+void wireless_second(hog::App& app, hog::FakeWifiRadio& radio, hog::FakeUpdater* up, hog::Millis& t) {
+  radio.step();
+  if (up != nullptr) up->step();
+  t += 1000;
+  app.tick(t);
+  lv_refr_now(nullptr);
+}
+
+}  // namespace
+
+TEST_CASE("ui: Wi-Fi lists networks, joins one with a typed password and remembers it") {
+  make_display();
+  hog::MemStorage st;
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, &st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_wireless(&wifi, nullptr);
+  app.show_home();
+  app.open_settings();
+  CHECK(app.settings_screen()->value(5) == "Not set up");
+  CHECK_FALSE(radio.powered);
+  for (int i = 0; i < 5; ++i) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Wi-Fi
+  REQUIRE(app.mode() == hog::AppMode::kWifi);
+  CHECK(radio.powered);
+  CHECK(app.choice_screen()->subtitle() == "Looking for networks...");
+  hog::Millis t = 0;
+  wireless_second(app, radio, nullptr, t);
+  const hog::ChoiceScreen* c = app.choice_screen();
+  REQUIRE(c->option_count() == 5);  // three networks, Scan again, Close
+  CHECK(c->option_text(0) == "Hog Barn");
+  CHECK(c->option_detail(0) == "Strong signal");
+  CHECK(c->option_detail(1) == "Open, good signal");
+  CHECK(c->option_text(3) == "Scan again");
+
+  press(app, hog::Key::kStart);  // Hog Barn: secured and not saved, so the keyboard
+  REQUIRE(app.mode() == hog::AppMode::kPassword);
+  REQUIRE(app.keyboard_screen() != nullptr);
+  lv_refr_now(nullptr);
+  app.type_password("oinkoinc");
+  REQUIRE(app.mode() == hog::AppMode::kWifi);
+  CHECK(app.choice_screen()->subtitle() == "Joining Hog Barn...");
+  wireless_second(app, radio, nullptr, t);
+  CHECK(app.choice_screen()->subtitle() == "Wrong password for Hog Barn");
+  CHECK_FALSE(wifi.is_saved("Hog Barn"));
+
+  press(app, hog::Key::kStart);  // Hog Barn again
+  REQUIRE(app.mode() == hog::AppMode::kPassword);
+  app.type_password("oinkoink");
+  wireless_second(app, radio, nullptr, t);
+  CHECK(app.choice_screen()->subtitle() == "Connected to Hog Barn");
+  CHECK(app.choice_screen()->option_detail(0) == "Connected, strong signal");
+  CHECK(wifi.is_saved("Hog Barn"));
+  const auto file = st.read("wifi.json");
+  REQUIRE(file);
+  const auto saved = hog::parse_wifi_json(std::string(file->begin(), file->end()));
+  REQUIRE(saved.size() == 1);
+  CHECK(saved[0].ssid == "Hog Barn");
+  CHECK(saved[0].password == "oinkoink");
+
+  press(app, hog::Key::kLap, hog::Press::kLong);  // back to settings: still joined
+  CHECK(app.mode() == hog::AppMode::kSettings);
+  CHECK(app.settings_screen()->value(5) == "Hog Barn");
+  CHECK(radio.powered);
+  CHECK(app.settings_screen()->status_bar().wifi_shown());
+  press(app, hog::Key::kLap, hog::Press::kLong);  // home: Wi-Fi off
+  CHECK(app.mode() == hog::AppMode::kHome);
+  CHECK_FALSE(radio.powered);
+  CHECK_FALSE(app.home_screen()->status_bar().wifi_shown());
+}
+
+TEST_CASE("ui: the password page goes back on a long Lap and joins on Start") {
+  make_display();
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, nullptr};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kLight};
+  app.set_wireless(&wifi, nullptr);
+  app.open_wifi();
+  hog::Millis t = 0;
+  wireless_second(app, radio, nullptr, t);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);  // Neighbours 5G
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kPassword);
+  press(app, hog::Key::kLap, hog::Press::kLong);
+  CHECK(app.mode() == hog::AppMode::kWifi);
+  CHECK(app.keyboard_screen() == nullptr);
+  press(app, hog::Key::kStart);  // the highlight starts on the first network again
+  REQUIRE(app.mode() == hog::AppMode::kPassword);
+  press(app, hog::Key::kStart);  // an empty password: joining fails, nothing is saved
+  CHECK(app.mode() == hog::AppMode::kWifi);
+  wireless_second(app, radio, nullptr, t);
+  CHECK(app.choice_screen()->subtitle() == "Wrong password for Hog Barn");
+  CHECK(wifi.saved().empty());
+  // Power still asks to switch off from here, and Cancel goes back to the ride screen under it.
+  press(app, hog::Key::kPower, hog::Press::kLong);
+  CHECK(app.mode() == hog::AppMode::kPowerConfirm);
+}
+
+TEST_CASE("ui: a saved network can be forgotten, and is joined again by itself") {
+  make_display();
+  hog::MemStorage st;
+  const std::string json = hog::write_wifi_json({{"Hog Barn", "oinkoink"}});
+  st.write_atomic("wifi.json", std::vector<std::uint8_t>(json.begin(), json.end()));
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, &st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_wireless(&wifi, nullptr);
+  app.show_home();
+  app.open_settings();
+  CHECK(app.settings_screen()->value(5) == "Hog Barn");
+  app.open_wifi();
+  hog::Millis t = 0;
+  wireless_second(app, radio, nullptr, t);  // the scan finds it and starts joining
+  CHECK(app.choice_screen()->subtitle() == "Joining Hog Barn...");
+  wireless_second(app, radio, nullptr, t);
+  CHECK(app.choice_screen()->subtitle() == "Connected to Hog Barn");
+
+  press(app, hog::Key::kStart);  // Hog Barn
+  REQUIRE(app.mode() == hog::AppMode::kWifiNetwork);
+  const hog::ChoiceScreen* c = app.choice_screen();
+  CHECK(c->subtitle() == "Connected, 192.168.1.42");
+  CHECK(c->option_text(c->selected()) == "Forget");
+  press(app, hog::Key::kStart);
+  CHECK(app.mode() == hog::AppMode::kWifi);
+  CHECK_FALSE(wifi.is_saved("Hog Barn"));
+  CHECK(radio.link().state == hog::WifiLinkState::kIdle);
+  const auto file = st.read("wifi.json");
+  REQUIRE(file);
+  CHECK(hog::parse_wifi_json(std::string(file->begin(), file->end())).empty());
+}
+
+TEST_CASE("ui: Updates checks GitHub, downloads and offers a restart") {
+  make_display();
+  hog::MemStorage st;
+  const std::string json = hog::write_wifi_json({{"Hog Barn", "oinkoink"}});
+  st.write_atomic("wifi.json", std::vector<std::uint8_t>(json.begin(), json.end()));
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, &st};
+  hog::FakeUpdater up;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_wireless(&wifi, &up);
+  app.show_home();
+  app.open_settings();
+  CHECK(app.settings_screen()->value(6) == "v0.4.0");
+  for (int i = 0; i < 6; ++i) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Updates
+  REQUIRE(app.mode() == hog::AppMode::kUpdates);
+  CHECK(app.choice_screen()->subtitle() == "Running v0.4.0, no Wi-Fi");
+  hog::Millis t = 0;
+  wireless_second(app, radio, &up, t);
+  wireless_second(app, radio, &up, t);
+  CHECK(app.choice_screen()->subtitle() == "Running v0.4.0, on Hog Barn");
+
+  press(app, hog::Key::kStart);  // Check for update
+  CHECK(app.choice_screen()->option_text(0) == "Checking...");
+  wireless_second(app, radio, &up, t);
+  CHECK(app.choice_screen()->option_text(0) == "Install v0.5.0");
+  press(app, hog::Key::kStart);
+  wireless_second(app, radio, &up, t);
+  CHECK(app.choice_screen()->option_text(0) == "Downloading 50%");
+  // Leaving mid-download keeps Wi-Fi on until it has finished.
+  press(app, hog::Key::kLap, hog::Press::kLong);
+  CHECK(app.mode() == hog::AppMode::kSettings);
+  CHECK(radio.powered);
+  wireless_second(app, radio, &up, t);
+  CHECK(up.status().stage == hog::UpdateStage::kInstalled);
+  CHECK(radio.powered);  // still in the settings
+  app.open_updates();
+  CHECK(app.choice_screen()->option_text(0) == "Restart now");
+  CHECK(app.choice_screen()->option_detail(0) == "v0.5.0 is installed");
+  press(app, hog::Key::kStart);
+  CHECK(up.restarted);
+}
+
+TEST_CASE("ui: starting a ride stops a GitHub download and turns Wi-Fi off") {
+  make_display();
+  hog::MemStorage st;
+  const std::string json = hog::write_wifi_json({{"Hog Barn", "oinkoink"}});
+  st.write_atomic("wifi.json", std::vector<std::uint8_t>(json.begin(), json.end()));
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, &st};
+  hog::FakeUpdater up;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_wireless(&wifi, &up);
+  app.show_home();
+  app.open_settings();
+  app.open_updates();
+  hog::Millis t = 0;
+  wireless_second(app, radio, &up, t);
+  wireless_second(app, radio, &up, t);
+  press(app, hog::Key::kStart);  // Check for update
+  wireless_second(app, radio, &up, t);
+  press(app, hog::Key::kStart);  // Install v0.5.0
+  wireless_second(app, radio, &up, t);
+  REQUIRE(up.status().stage == hog::UpdateStage::kDownloading);
+  press(app, hog::Key::kLap, hog::Press::kLong);  // Settings
+  press(app, hog::Key::kLap, hog::Press::kLong);  // Home
+  REQUIRE(app.mode() == hog::AppMode::kHome);
+  t += 1000;
+  app.tick(t);
+  CHECK(radio.powered);  // home still lets the download finish
+  if (app.home_screen()->selected() != hog::HomeScreen::kRide) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Ride
+  REQUIRE(app.mode() == hog::AppMode::kRide);
+  t += 1000;
+  app.tick(t);
+  CHECK(up.status().stage == hog::UpdateStage::kFailed);
+  CHECK(up.status().message == "Download stopped for the ride");
+  CHECK_FALSE(radio.powered);
+}
+
+TEST_CASE("ui: Updates without Wi-Fi goes to the Wi-Fi page; listening stops on leaving") {
+  make_display();
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, nullptr};
+  hog::FakeUpdater up;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_wireless(&wifi, &up);
+  app.open_updates();
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Send from computer, with no network joined
+  CHECK(app.mode() == hog::AppMode::kWifi);
+
+  hog::Millis t = 0;
+  wireless_second(app, radio, &up, t);
+  press(app, hog::Key::kLap);  // Cafe Velo is open: joined at once
+  press(app, hog::Key::kStart);
+  wireless_second(app, radio, &up, t);
+  CHECK(app.choice_screen()->subtitle() == "Connected to Cafe Velo");
+  app.open_updates();
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  CHECK(up.status().stage == hog::UpdateStage::kListening);
+  CHECK(app.choice_screen()->option_text(1) == "Waiting for computer");
+  CHECK(app.choice_screen()->option_detail(1) == "push.py --host 192.168.1.42");
+  press(app, hog::Key::kLap, hog::Press::kLong);
+  CHECK(up.status().stage == hog::UpdateStage::kIdle);
+  CHECK_FALSE(radio.powered);
+}
+
+TEST_CASE("ui: Send from computer while a saved network is still joining waits for it") {
+  make_display();
+  hog::MemStorage st;
+  const std::string json = hog::write_wifi_json({{"Hog Barn", "oinkoink"}});
+  st.write_atomic("wifi.json", std::vector<std::uint8_t>(json.begin(), json.end()));
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, &st};
+  hog::FakeUpdater up;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_wireless(&wifi, &up);
+  app.show_home();
+  app.open_settings();
+  app.open_updates();
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // straight away: the scan has not even finished
+  CHECK(app.mode() == hog::AppMode::kUpdates);
+  CHECK(app.choice_screen()->option_detail(1) == "Joining Wi-Fi first...");
+  hog::Millis t = 0;
+  wireless_second(app, radio, &up, t);  // scan done, joining
+  CHECK(up.status().stage == hog::UpdateStage::kIdle);
+  wireless_second(app, radio, &up, t);  // joined: now it listens
+  CHECK(up.status().stage == hog::UpdateStage::kListening);
+  CHECK(app.choice_screen()->option_text(1) == "Waiting for computer");
+}
+
+TEST_CASE("ui: with no saved network in range, Updates sends the rider to the Wi-Fi page") {
+  make_display();
+  hog::MemStorage st;
+  const std::string json = hog::write_wifi_json({{"Far away", "12345678"}});
+  st.write_atomic("wifi.json", std::vector<std::uint8_t>(json.begin(), json.end()));
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, &st};
+  hog::FakeUpdater up;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_wireless(&wifi, &up);
+  app.open_updates();
+  press(app, hog::Key::kStart);  // Check for update, while the scan runs
+  CHECK(app.choice_screen()->option_detail(0) == "Joining Wi-Fi first...");
+  hog::Millis t = 0;
+  wireless_second(app, radio, &up, t);  // the scan finds no saved network
+  CHECK(app.mode() == hog::AppMode::kWifi);
+}
+
+TEST_CASE("ui: the status bar shows Wi-Fi only while joined") {
+  make_display();
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, nullptr};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_wireless(&wifi, nullptr);
+  app.show_home();
+  app.open_settings();
+  CHECK_FALSE(app.settings_screen()->status_bar().wifi_shown());
+  app.open_wifi();
+  hog::Millis t = 0;
+  wireless_second(app, radio, nullptr, t);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Cafe Velo, open
+  wireless_second(app, radio, nullptr, t);
+  CHECK(app.settings_screen()->status_bar().wifi_shown());
+  CHECK(app.ride_screen().status_bar().wifi_shown());
+}
+
+TEST_CASE("ui: sensors pair from settings, connect, and can be forgotten") {
+  make_display();
+  hog::MemStorage st;
+  hog::FakeBleCentral radio;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::SensorManager sensors{radio, &st, engine};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_sensors(&sensors);
+  hog::Millis now = 0;
+  auto run = [&](int seconds) {
+    for (int i = 0; i < seconds * 10; ++i) {
+      now += 100;
+      sensors.poll(now);
+      if (now % 1000 == 0) {
+        engine.tick(now);
+        app.tick(now);
+      }
+    }
+  };
+  app.show_home();
+  app.open_settings();
+  const hog::SettingsScreen* s = app.settings_screen();
+  const int row = static_cast<int>(hog::SettingsItem::kSensors);
+  CHECK(s->value(row) == "None paired");
+  while (app.settings_screen()->selected() != row) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  const hog::ChoiceScreen* c = app.choice_screen();
+  REQUIRE(c->option_count() == 2);
+  CHECK(c->option_text(0) == "Add sensor");
+  CHECK(c->selected() == 0);
+  CHECK(c->subtitle() == "None paired yet.");
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kSensorSearch);
+  CHECK(sensors.searching());
+  CHECK(app.choice_screen()->option_text(0) == "Cancel");
+  run(2);  // the sensors are heard and listed
+  REQUIRE(app.mode() == hog::AppMode::kSensorSearch);
+  c = app.choice_screen();
+  REQUIRE(c->option_count() == 4);
+  CHECK(c->option_text(0) == "HRM-Dual:3F21");
+  CHECK(c->option_detail(0) == "Heart rate, strong signal");
+  CHECK(c->option_detail(1) == "Power, fair signal");
+  CHECK(c->selected() == 3);  // still on Cancel
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kLap);  // round to the strap
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  CHECK_FALSE(sensors.searching());
+  CHECK(app.choice_screen()->option_text(0) == "HRM-Dual:3F21");
+  run(2);
+  c = app.choice_screen();
+  REQUIRE(c != nullptr);
+  CHECK(c->option_detail(0) == "Heart rate, connected, battery 90%");
+  CHECK(c->subtitle() == "1 of 1 connected.");
+  lv_refr_now(nullptr);
+
+  // Forget it: Keep is highlighted first.
+  while (app.choice_screen()->selected() != 0) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kSensorForget);
+  CHECK(app.choice_screen()->selected() == 1);
+  press(app, hog::Key::kStart);  // Keep
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  CHECK(sensors.paired_count() == 1);
+  press(app, hog::Key::kStart);  // the strap again
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Forget
+  CHECK(sensors.paired_count() == 0);
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  press(app, hog::Key::kLap, hog::Press::kLong);  // back to the settings
+  REQUIRE(app.mode() == hog::AppMode::kSettings);
+  CHECK(app.settings_screen()->value(row) == "None paired");
+}
+
+TEST_CASE("ui: the ride menu opens the sensors mid-ride, and the ride buttons still work") {
+  make_display();
+  hog::FakeBleCentral radio;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::SensorManager sensors{radio, nullptr, engine};
+  hog::App app{engine, hog::ThemeMode::kLight};
+  app.set_sensors(&sensors);
+  press(app, hog::Key::kStart);  // start riding
+  app.open_ride_menu();
+  REQUIRE(app.mode() == hog::AppMode::kRideMenu);
+  CHECK(app.choice_screen()->option_detail(static_cast<int>(hog::RideMenuItem::kSensors)) ==
+        "None paired");
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+  lv_refr_now(nullptr);
+  tap(indev, finger, 120, 104 + 58 + 10 + 29);  // the second option, Sensors
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  lv_indev_delete(indev);
+  // A short Start pauses the ride as usual and closes the list.
+  press(app, hog::Key::kStart);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kPaused);
+
+  // Left open, the list closes by itself after 30 s.
+  app.tick(1000);
+  app.open_sensors();
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  app.tick(30000);
+  CHECK(app.mode() == hog::AppMode::kSensors);
+  app.tick(31000);
+  CHECK(app.mode() == hog::AppMode::kRide);
+}
+
+TEST_CASE("time: summer time in New York and Paris") {
+  hog::LocalTime ny;
+  ny.set_zone(hog::find_time_zone("America/New_York"));
+  // 2026: summer time from Sunday 8 March 07:00 UTC to Sunday 1 November 06:00 UTC.
+  CHECK(ny.offset_min(hog::unix_from_utc(2026, 3, 8, 6, 59, 59)) == -300);
+  CHECK(ny.offset_min(hog::unix_from_utc(2026, 3, 8, 7, 0, 0)) == -240);
+  CHECK(ny.offset_min(hog::unix_from_utc(2026, 11, 1, 5, 59, 59)) == -240);
+  CHECK(ny.offset_min(hog::unix_from_utc(2026, 11, 1, 6, 0, 0)) == -300);
+  CHECK(ny.clock(hog::unix_from_utc(2026, 12, 15, 20, 5, 0)) == "15:05");
+  ny.set_24h(false);
+  CHECK(ny.clock(hog::unix_from_utc(2026, 12, 15, 20, 5, 0)) == "3:05 PM");
+  CHECK(ny.clock(hog::unix_from_utc(2026, 12, 15, 5, 0, 0)) == "12:00 AM");
+  CHECK(ny.clock(hog::unix_from_utc(2026, 12, 15, 17, 0, 0)) == "12:00 PM");
+
+  hog::LocalTime paris;
+  paris.set_zone(hog::find_time_zone("Europe/Paris"));
+  // 2026: last Sundays are 29 March and 25 October, at 01:00 UTC.
+  CHECK(paris.offset_min(hog::unix_from_utc(2026, 3, 29, 0, 59, 59)) == 60);
+  CHECK(paris.offset_min(hog::unix_from_utc(2026, 3, 29, 1, 0, 0)) == 120);
+  CHECK(paris.offset_min(hog::unix_from_utc(2026, 10, 25, 1, 0, 0)) == 60);
+  CHECK(hog::LocalTime{-270}.zone_label() == "UTC-4:30");
+  CHECK(hog::LocalTime{60}.zone_label() == "UTC+1");
+  CHECK(hog::find_time_zone("Nowhere") == nullptr);
+}
+
+TEST_CASE("ui: time zone list starts on the zone a fixed offset matches") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_clock(hog::unix_from_utc(2026, 12, 15, 20, 5, 0), 0);
+  engine.tick(0);
+  hog::App app{engine, hog::ThemeMode::kDark, -300};  // what the phone writes for New York in winter
+  app.show_home();
+  app.open_date_time();
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Time zone
+  REQUIRE(app.mode() == hog::AppMode::kTimeZone);
+  CHECK(app.choice_screen()->selected() == 6);  // New York
+}
+
+TEST_CASE("ui: date and time page sets zone, 12/24 hours and automatic time") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_clock(hog::unix_from_utc(2026, 12, 15, 20, 5, 0), 0);
+  engine.tick(0);
+  hog::App app{engine, hog::ThemeMode::kDark};
+  std::vector<hog::DeviceSettings> saved;
+  app.set_on_settings_changed([&](const hog::DeviceSettings& d) { saved.push_back(d); });
+  app.show_home();
+  app.open_settings();
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Date and time
+  REQUIRE(app.mode() == hog::AppMode::kDateTime);
+  const hog::SettingsScreen* dt = app.date_time_screen();
+  REQUIRE(dt->row_count() == 4);
+  CHECK(dt->value(0) == "GPS, no fix yet");
+  CHECK(dt->value(1) == "20:05");
+  CHECK(dt->value(2) == "UTC");
+  CHECK(dt->value(3) == "24-hour");
+  lv_refr_now(nullptr);
+
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Time zone
+  REQUIRE(app.mode() == hog::AppMode::kTimeZone);
+  CHECK(app.choice_screen()->option_text(6) == "New York");
+  CHECK(app.choice_screen()->option_detail(6) == "UTC-5");
+  lv_refr_now(nullptr);
+  CHECK(app.choice_screen()->selected() == 8);  // UTC, as the clock is now
+  for (int i = 0; i < 14; ++i) press(app, hog::Key::kLap);  // round to New York
+  REQUIRE(app.choice_screen()->selected() == 6);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kDateTime);
+  CHECK(app.date_time_screen()->value(2) == "New York");
+  CHECK(app.date_time_screen()->value(1) == "15:05");
+  REQUIRE_FALSE(saved.empty());
+  CHECK(saved.back().time_zone == "America/New_York");
+
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Clock
+  CHECK(app.date_time_screen()->value(3) == "12-hour");
+  CHECK(app.date_time_screen()->value(1) == "3:05 PM");
+  CHECK_FALSE(saved.back().clock_24h);
+
+  press(app, hog::Key::kLap, hog::Press::kLong);  // back to Settings
+  CHECK(app.mode() == hog::AppMode::kSettings);
+  CHECK(app.settings_screen()->value(2) == "New York");
+}
+
+TEST_CASE("ui: setting the time by hand adjusts the unit clock and turns GPS time off") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  const std::int64_t rtc = hog::unix_from_utc(2026, 12, 15, 18, 46, 0);  // 79 min slow
+  engine.set_clock(rtc, 0);
+  engine.tick(0);
+  hog::App app{engine, hog::ThemeMode::kLight};
+  hog::DeviceSettings ds;
+  ds.time_zone = "America/New_York";
+  app.set_time_settings(ds);
+  std::vector<hog::DeviceSettings> saved;
+  app.set_on_settings_changed([&](const hog::DeviceSettings& d) { saved.push_back(d); });
+  app.open_date_time();
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Set by hand
+  REQUIRE(app.mode() == hog::AppMode::kSetTime);
+  const hog::TimeEditScreen* ed = app.time_edit_screen();
+  CHECK(ed->value(hog::TimeEditScreen::kHour) == 13);  // 18:46 UTC is 13:46 in New York
+  CHECK(ed->value(hog::TimeEditScreen::kMinute) == 46);
+  lv_refr_now(nullptr);
+
+  // Lap to Hour, +2; Lap to Minute, +19: 15:05 local.
+  for (int i = 0; i < 3; ++i) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  press(app, hog::Key::kStart);
+  press(app, hog::Key::kLap);
+  for (int i = 0; i < 19; ++i) press(app, hog::Key::kStart);
+  CHECK(ed->value(hog::TimeEditScreen::kHour) == 15);
+  CHECK(ed->value(hog::TimeEditScreen::kMinute) == 5);
+  press(app, hog::Key::kLap);  // Save
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kDateTime);
+  CHECK(engine.snapshot().utc_s == hog::unix_from_utc(2026, 12, 15, 20, 5, 0));
+  REQUIRE_FALSE(saved.empty());
+  CHECK_FALSE(saved.back().time_auto);
+  CHECK(saved.back().clock_adjust_s == 79 * 60);
+  CHECK(app.date_time_screen()->value(0) == "Off");
+
+  // GPS time is ignored while the time is set by hand...
+  hog::GnssFix fix;
+  fix.valid = true;
+  fix.t = 1000;
+  fix.utc_s = hog::unix_from_utc(2026, 12, 15, 20, 10, 0);
+  engine.on_gnss(fix);
+  engine.tick(1000);
+  CHECK(engine.snapshot().utc_s == hog::unix_from_utc(2026, 12, 15, 20, 5, 1));
+  // ...and wins again with automatic time, which also corrects the unit clock from it.
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart, hog::Press::kShort, 1000);  // Automatic time on
+  engine.tick(1000);
+  CHECK(engine.snapshot().utc_s == fix.utc_s);
+  app.tick(1000);
+  CHECK(saved.back().time_auto);
+  CHECK(saved.back().clock_adjust_s == hog::unix_from_utc(2026, 12, 15, 20, 10, 0) - rtc - 1);
+}
+
+TEST_CASE("ui: tapping - and + and Save on the time page") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_clock(hog::unix_from_utc(2027, 1, 31, 10, 0, 0), 0);
+  engine.tick(0);
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.open_date_time();
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kSetTime);
+  lv_refr_now(nullptr);
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+  // Month row (second, y 58 + 40): + makes 31 January into 28 February.
+  tap(indev, finger, 240 - 12 - 20, 58 + 40 + 18);
+  CHECK(app.time_edit_screen()->value(hog::TimeEditScreen::kMonth) == 2);
+  CHECK(app.time_edit_screen()->value(hog::TimeEditScreen::kDay) == 28);
+  tap(indev, finger, 12 + 64 + 20, 58 + 18);  // Day -
+  CHECK(app.time_edit_screen()->value(hog::TimeEditScreen::kDay) == 27);
+  tap(indev, finger, 180, 58 + 5 * 40 + 4 + 20);  // Save
+  CHECK(app.mode() == hog::AppMode::kDateTime);
+  CHECK(engine.snapshot().utc_s == hog::unix_from_utc(2027, 2, 27, 10, 0, 0));
+  lv_indev_delete(indev);
 }
 
 TEST_CASE("ui: USB drive mode from settings, then Done gives the storage back") {

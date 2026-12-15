@@ -46,15 +46,15 @@ std::string distance_text(double m, Units u) {
 
 }  // namespace
 
-std::string format_ride_start(std::int64_t unix_s, int utc_offset_min) {
+std::string format_ride_start(std::int64_t unix_s, const LocalTime& local) {
   static constexpr const char* kDays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
   static constexpr const char* kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                             "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-  const CivilTime c = civil_from_unix(unix_s + static_cast<std::int64_t>(utc_offset_min) * 60);
+  const CivilTime c = civil_from_unix(local.to_local(unix_s));
   char buf[48];
-  std::snprintf(buf, sizeof buf, "%s %d %s %d, %02d:%02d", kDays[c.weekday], c.day,
-                kMonths[c.month - 1], c.year, c.hour, c.minute);
-  return buf;
+  std::snprintf(buf, sizeof buf, "%s %d %s %d, ", kDays[c.weekday], c.day, kMonths[c.month - 1],
+                c.year);
+  return buf + local.clock(unix_s);
 }
 
 SummaryScreen::SummaryScreen(const std::string& title, const std::string& subtitle,

@@ -27,7 +27,8 @@ class SettingsScreen {
   // Passed to the tap handler for the back arrow.
   static constexpr int kBack = -1;
 
-  SettingsScreen(std::vector<SettingsRow> rows, ThemeMode mode, int utc_offset_min);
+  SettingsScreen(std::string title, std::vector<SettingsRow> rows, ThemeMode mode,
+                 const LocalTime* local);
   ~SettingsScreen();
   SettingsScreen(const SettingsScreen&) = delete;
   SettingsScreen& operator=(const SettingsScreen&) = delete;
@@ -35,6 +36,9 @@ class SettingsScreen {
   lv_obj_t* root() const { return root_; }
   void set_theme(ThemeMode mode);
   void update(const RideSnapshot& s);
+  // The Wi-Fi icon in the status bar, shown while joined to a network.
+  StatusBar& status_bar() { return *status_; }
+  const StatusBar& status_bar() const { return *status_; }
   void set_value(int row, const std::string& value);
   void next();
   void select(int row);
@@ -51,7 +55,7 @@ class SettingsScreen {
   static void run_tap(void* self);
 
   ThemeMode mode_;
-  int utc_offset_min_;
+  const LocalTime* local_;
   int selected_ = 0;
   std::vector<SettingsRow> rows_;
   lv_obj_t* root_;

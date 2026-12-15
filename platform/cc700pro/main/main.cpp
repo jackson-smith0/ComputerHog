@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -38,14 +39,19 @@ extern "C" {
 #include "core/map/map_bench.hpp"
 #include "core/map/map_library.hpp"
 #include "core/nav/route_library.hpp"
+#include "core/net/wifi_manager.hpp"
 #include "core/record/recorder.hpp"
 #include "core/ride/ride_engine.hpp"
+#include "core/sensors/sensor_manager.hpp"
 #include "core/settings/settings_file.hpp"
 #include "core/transfer/ride_index.hpp"
 #include "hal/buzzer.hpp"
 #include "hal/mem_storage.hpp"
+#include "platform/cc700pro/main/ble_nimble.hpp"
 #include "platform/cc700pro/main/device_inputs.hpp"
 #include "platform/cc700pro/main/fat_storage.hpp"
+#include "platform/cc700pro/main/ota_updater.hpp"
+#include "platform/cc700pro/main/wifi_esp.hpp"
 #include "ui/app.hpp"
 #include "ui/layout.hpp"
 #include "ui/map_layer.hpp"
@@ -69,7 +75,13 @@ void on_frame(const std::uint8_t* f, std::size_t len, void*) {
   if (h.kind != hog::cc700::HelperFrame::Kind::kOther) xQueueSend(g_frames, &h, 0);
 }
 
-std::optional<std::int64_t> wall_utc() { return g_clock.now(now_ms()); }
+hog::RideEngine* g_engine = nullptr;
+// The clock the screen shows (GNSS or the adjusted unit clock, see RideEngine), as of its last
+// tick; before the engine exists, GNSS or the unit clock as they are.
+std::optional<std::int64_t> wall_utc() {
+  if (g_engine != nullptr && g_engine->snapshot().utc_s) return g_engine->snapshot().utc_s;
+  return g_clock.now(now_ms());
+}
 
 // The buzzer is driven by the helper chip, with a command not found yet (Phase 4 plan, Task 8).
 class LogBuzzer : public hog::Buzzer {
@@ -148,6 +160,14 @@ void run_map_benchmark_if_asked(hog::MapLibrary& maps, const std::string& maps_d
 }  // namespace
 
 extern "C" void app_main(void) {
+  // Before anything else: a just-installed update that keeps resetting goes back to the
+  // previous firmware here.
+  hog::cc700::ota_boot_guard();
+#if HOG_TEST_CRASH
+  ESP_LOGE(TAG, "HOG_TEST_CRASH build: crashing on purpose to test the rollback");
+  vTaskDelay(pdMS_TO_TICKS(500));
+  abort();
+#endif
   ESP_LOGI(TAG, "heap: internal %u KB, psram %u KB",
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
@@ -199,6 +219,13 @@ extern "C" void app_main(void) {
   if (auto p = recorder.recover()) ESP_LOGI(TAG, "recovered an unfinished ride: %s", p->c_str());
 
   hog::RideEngine engine{settings.settings.profile};
+  // Bluetooth sensors: paired ones (sensors.json) are connected whenever they are heard.
+  hog::cc700::NimbleCentral radio;
+  hog::SensorManager sensors{radio, storage.get(), engine};
+  for (const std::string& e : sensors.load()) ESP_LOGW(TAG, "sensors.json: %s", e.c_str());
+  ESP_LOGI(TAG, "%u sensor(s) paired; heap after Bluetooth: internal %u KB",
+           static_cast<unsigned>(sensors.paired_count()),
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
   LogBuzzer buzzer;
   hog::RouteLibrary routes{*storage};
   ui_lock();
@@ -209,15 +236,23 @@ extern "C" void app_main(void) {
                &recorder,
                &buzzer,
                &routes};
-  app.set_on_display_changed([&storage](hog::ThemeMode mode, int brightness_pct) {
+  app.set_time_settings(hog::device_settings_of(settings.settings));
+  g_engine = &engine;  // ride files take their times from the same clock as the screen
+  app.set_on_settings_changed([&storage](const hog::DeviceSettings& d) {
     const std::string original = text_of(*storage, "settings.json");
-    if (const auto text = hog::set_display_in_settings_json(original, mode == hog::ThemeMode::kDark,
-                                                            brightness_pct)) {
+    if (const auto text = hog::set_device_settings_in_json(original, d)) {
       storage->write_atomic("settings.json", std::vector<std::uint8_t>(text->begin(), text->end()));
     } else {
       ESP_LOGW(TAG, "settings.json has errors: not saving the display settings over it");
     }
   });
+  app.set_sensors(&sensors);
+  // Wi-Fi is off until the Wi-Fi or Updates page opens it.
+  hog::cc700::EspWifiRadio wifi_radio;
+  hog::WifiManager wifi{wifi_radio, storage.get()};
+  hog::cc700::OtaUpdater updater;
+  ESP_LOGI(TAG, "firmware %s", updater.running_version().c_str());
+  app.set_wireless(&wifi, &updater);
   if (emmc) {
     // Settings > USB drive: the eMMC becomes a USB disk for copying maps; Done restarts.
     app.set_usb_drive(
@@ -246,6 +281,9 @@ extern "C" void app_main(void) {
   bool queried = false;
   hog::Millis last_power_on = -1000;
   hog::Millis next_tick = now_ms();
+  // A newly installed firmware keeps itself once its screens have run this long.
+  const hog::Millis confirm_at = now_ms() + 5000;
+  bool confirmed = false;
   std::uint32_t last_sentences = 0;
 
   for (;;) {
@@ -307,9 +345,16 @@ extern "C" void app_main(void) {
       }
     }
 
+    sensors.poll(now);
+
     // Holding Power asks "Turn off?"; the app says when the rider confirmed (a ride open is
     // saved first).
     if (app.power_off_requested()) switch_off();
+
+    if (!confirmed && now >= confirm_at) {
+      confirmed = true;
+      hog::cc700::ota_confirm();
+    }
 
     if (now >= next_tick) {
       next_tick += 1000;

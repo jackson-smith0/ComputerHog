@@ -18,8 +18,11 @@ regenerate them on x86-64 Linux, as CI uses. Images made on macOS or an ARM mach
 pixel and fail the check.
 
 Home, settings and switching off. The device starts on home: tap **Ride** or **Settings** (or move with
-**Lap** and choose with **Start**). Settings sets the brightness and theme, opens the route list and turns
-the device off. Holding **Power** anywhere asks before switching off, and saves a ride that is open.
+**Lap** and choose with **Start**). Settings sets the brightness, theme, date and time, opens the route
+list, joins Wi-Fi networks, installs firmware updates over Wi-Fi and turns the device off. Date and time
+picks the time zone (summer time follows by itself), a 12 or 24-hour clock, and whether the time comes
+from GPS. With GPS time off, Set by hand moves the clock with - and + buttons. The unit's own clock can't
+be written, so the device saves how far it is off instead. Holding **Power** anywhere asks before switching off, and saves a ride that is open.
 During a ride, swipe down from the top of the screen for the ride menu: routes, sensors, brightness and
 theme, while the ride keeps recording. Start and Lap still pause and lap (and close the menu), and it
 closes by itself after 10 seconds, as "Turn off?" does.
@@ -27,6 +30,19 @@ closes by itself after 10 seconds, as "Turn off?" does.
 | Home | Home, dark | Settings | Turn off? | Ride menu |
 |---|---|---|---|---|
 | <img src="docs/screens/HOME-light.png" width="150" alt="Home screen with Ride and Settings"> | <img src="docs/screens/HOME-dark.png" width="150" alt="Home screen, dark theme"> | <img src="docs/screens/SETTINGS-dark.png" width="150" alt="Settings list"> | <img src="docs/screens/TURNOFF-dark.png" width="150" alt="Turn off question"> | <img src="docs/screens/MENU-dark.png" width="150" alt="Ride menu opened by a swipe down"> |
+
+| Date and time | Set by hand |
+|---|---|
+| <img src="docs/screens/DATETIME-dark.png" width="150" alt="Date and time settings"> | <img src="docs/screens/SETTIME-dark.png" width="150" alt="Setting the date and time by hand"> |
+
+Wi-Fi and updates ([tools/ota/README.md](tools/ota/README.md)): the radio is on only in Settings, never
+during a ride. Updates come from the latest GitHub release or from a computer on the same network
+(`tools/ota/push.py`), must be signed with your key and newer than the version running, and roll
+back by themselves if the new firmware does not start.
+
+| Wi-Fi | Password | Updates | Wi-Fi, light |
+|---|---|---|---|
+| <img src="docs/screens/WIFI-dark.png" width="150" alt="Wi-Fi networks, one joined"> | <img src="docs/screens/PASSWORD-dark.png" width="150" alt="On-screen keyboard for a Wi-Fi password"> | <img src="docs/screens/UPDATES-dark.png" width="150" alt="Updates offering a newer release"> | <img src="docs/screens/WIFI-light.png" width="150" alt="Wi-Fi networks, light theme"> |
 
 Ride pages (swipe left or right to change page):
 
@@ -49,10 +65,28 @@ Navigation, riding the test route (a turn, off course, a climb, the route list a
 | <img src="docs/screens/MAP-light.png" width="180" alt="Route map 200 m before a right turn"> | <img src="docs/screens/TURN-light.png" width="180" alt="Turn banner floating over the ride page"> | <img src="docs/screens/OFFCOURSE-light.png" width="180" alt="Off course banner with an arrow back to the route"> | <img src="docs/screens/RECEIVED-light.png" width="180" alt="Route received prompt"> |
 | <img src="docs/screens/MAP-dark.png" width="180" alt="Route map, dark theme"> | <img src="docs/screens/TURN-dark.png" width="180" alt="Turn banner, dark theme"> | <img src="docs/screens/OFFCOURSE-dark.png" width="180" alt="Off course banner, dark theme"> | <img src="docs/screens/RECEIVED-dark.png" width="180" alt="Route received prompt, dark theme"> |
 
+Bluetooth sensors (Settings, then **Sensors**, or **Sensors** in the ride menu): the paired sensors with
+their state and battery, and **Add sensor**, which lists the sensors it hears. Tap one to pair it.
+
+| Sensors | Add sensor | Sensors, dark | Add sensor, dark |
+|---|---|---|---|
+| <img src="docs/screens/SENSORS-light.png" width="180" alt="Paired sensors with their state and battery"> | <img src="docs/screens/ADDSENSOR-light.png" width="180" alt="Sensors found while searching"> | <img src="docs/screens/SENSORS-dark.png" width="180" alt="Paired sensors, dark theme"> | <img src="docs/screens/ADDSENSOR-dark.png" width="180" alt="Sensors found while searching, dark theme"> |
+
 | Elevation | Climb | Routes |
 |---|---|---|
 | <img src="docs/screens/ELEVATION-light.png" width="180" alt="Whole route elevation profile"> | <img src="docs/screens/CLIMB-light.png" width="180" alt="Current climb coloured by gradient"> | <img src="docs/screens/ROUTES-light.png" width="180" alt="Route list"> |
 | <img src="docs/screens/ELEVATION-dark.png" width="180" alt="Elevation profile, dark theme"> | <img src="docs/screens/CLIMB-dark.png" width="180" alt="Climb page, dark theme"> | <img src="docs/screens/ROUTES-dark.png" width="180" alt="Route list, dark theme"> |
+
+## Bluetooth sensors
+
+Heart rate straps, power meters and speed or cadence sensors that speak standard Bluetooth LE pair on the
+device itself. Open **Settings**, then **Sensors** (or swipe down during a ride), tap **Add sensor**, wake
+the sensor (put the strap on, spin the crank or the wheel) and tap it when it shows up. Paired sensors are
+kept in `sensors.json` and connect by themselves whenever they are heard, at start and after a dropout
+mid-ride. One heart rate strap and one power meter are used at a time (pairing another replaces it); speed
+and cadence can be two separate sensors. A power meter that also reports cadence gives cadence too. Tap a
+paired sensor to forget it. Heart rate, power, cadence and wheel speed go to the ride pages and into the
+saved FIT file. ANT+ is not supported: the unit's ANT+ radio sits in the closed helper chip.
 
 ## Navigation
 
@@ -125,7 +159,7 @@ the device and serves the page. With your relay
 set up, the ride goes to your real Strava account. Add `&fake_strava=1` to try it against a pretend Strava
 instead. The `sim_bridge` test runs this whole path in CI.
 
-**Still needs the device:** the Bluetooth radio itself (Phases 4 and 5). Everything else in this section,
+**Still needs the device:** the phone link over Bluetooth (sensors already use the radio, Phase 5). Everything else in this section,
 the device side included, is built and tested on a computer.
 
 ## Send routes from your phone
@@ -178,7 +212,11 @@ current settings, and uses the new ones from its next start.
 | `units` | `"metric"` | `"metric"` or `"imperial"` |
 | `theme` | `"light"` | `"light"` or `"dark"`; Settings on the device switches it and saves it |
 | `brightness_pct` | `60` | Screen brightness, 10 to 100; Settings on the device steps it 20, 40, 60, 80, 100 and saves it |
-| `utc_offset_min` | `0` | Local time offset from UTC in minutes, -720 to 840 |
+| `utc_offset_min` | `0` | Local time offset from UTC in minutes, -720 to 840; used when `time_zone` is not set. A fixed offset never changes for summer time, so pick the zone under Settings, Date and time |
+| `time_zone` | not set | Time zone such as `"America/New_York"`, with summer time; Settings on the device picks from 16 zones and saves it |
+| `clock_24h` | `true` | `false` shows a 12-hour clock such as 7:15 PM |
+| `time_auto` | `true` | Take the time from GPS; when the unit's clock is off by more than 30 s it learns the difference |
+| `clock_adjust_s` | `0` | Seconds added to the unit's clock, set by hand or learned from GPS |
 | `ftp_w` | `250` | Functional threshold power in watts, 50 to 600 |
 | `max_hr` | `190` | Maximum heart rate, 100 to 230 |
 | `hr_zones_pct` | `[60, 70, 80, 90]` | Top of heart rate zones 1 to 4, in % of max HR |
@@ -263,8 +301,10 @@ window, `--nav-check` prints every announcement and alert and fails if a turn wa
 ```
 
 The simulator keeps its files in a data folder, `hog_data` unless `--data-dir` says otherwise:
-`settings.json`, `pages.json` (from the page editor), routes in `routes/` and the recorded rides in
-`rides/`.
+`settings.json`, `pages.json` (from the page editor), `sensors.json`, routes in `routes/` and the recorded
+rides in `rides/`. Three made-up sensors (a strap, a power meter and a speed/cadence sensor) are around to
+pair under Settings, then Sensors; they connect but send no data, as the replay already feeds heart rate
+and power.
 
 To record the whole test ride without a window, with laps every 10 minutes:
 

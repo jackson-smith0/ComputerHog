@@ -34,6 +34,11 @@ class RideEngine {
   // A UTC time from a clock other than GNSS (the unit's RTC), read at `at`. The snapshot's
   // clock uses it until the first GNSS time arrives, which always wins.
   void set_clock(std::int64_t utc_s, Millis at) { clock_ref_ = ClockRef{utc_s, at}; }
+  // Seconds added to the unit's clock, set by hand or learnt from GNSS time, so the clock is
+  // right before the first fix. Without a unit clock it is added to GNSS time in manual mode.
+  void set_clock_adjust(std::int64_t s) { clock_adjust_s_ = s; }
+  // Automatic time (the default): GNSS time wins once there is any. Off: the time set by hand.
+  void set_gps_time(bool on) { gps_time_ = on; }
   // Starts following a route, or stops with nullopt. Kept across reset().
   void set_route(std::optional<Course> c);
   const Navigator* navigator() const { return nav_.get(); }
@@ -90,6 +95,8 @@ class RideEngine {
     Millis at;
   };
   std::optional<ClockRef> clock_ref_;
+  std::int64_t clock_adjust_s_ = 0;
+  bool gps_time_ = true;
 
   LapAccumulator lap_;
   std::vector<LapSummary> laps_;

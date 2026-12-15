@@ -1,7 +1,9 @@
 #include "ui/app.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <utility>
 
 namespace hog {
@@ -14,6 +16,23 @@ enum EndOption { kSaveOption, kDiscardOption, kResumeOption };
 enum DiscardOption { kConfirmDiscard, kKeepRide };
 enum ReceivedOption { kNavigate, kLater };
 enum PowerOption { kTurnOffOption, kCancelOption };
+enum ForgetOption { kForgetOption, kKeepOption };
+
+// "strong signal" and so on, from the received signal strength in dBm.
+const char* signal_word(int rssi) {
+  if (rssi >= -65) return "strong signal";
+  if (rssi >= -80) return "fair signal";
+  return "weak signal";
+}
+
+const char* link_word(LinkState s) {
+  switch (s) {
+    case LinkState::kConnected: return "connected";
+    case LinkState::kConnecting: return "connecting";
+    case LinkState::kSearching: return "searching";
+  }
+  return "";
+}
 
 constexpr double kMetersPerMile = 1609.344;
 constexpr double kFeetPerMeter = 3.2808399;
@@ -40,15 +59,15 @@ std::string route_detail(double length_m, float ascent_m, Units u) {
 
 }  // namespace
 
-App::App(RideEngine& engine, ThemeMode initial, int utc_offset_min, std::vector<PageLayout> pages,
+App::App(RideEngine& engine, ThemeMode initial, LocalTime local, std::vector<PageLayout> pages,
          Recorder* recorder, Buzzer* buzzer, RouteLibrary* routes)
     : engine_(engine),
       theme_(initial),
-      utc_offset_min_(utc_offset_min),
+      local_(local),
       recorder_(recorder),
       buzzer_(buzzer),
       routes_(routes),
-      screen_(std::move(pages), engine.profile().units, utc_offset_min) {
+      screen_(std::move(pages), engine.profile().units, &local_) {
   screen_.set_nav_source(&engine_);
   screen_.set_on_pull_down([this] {
     open_ride_menu();
@@ -81,6 +100,12 @@ void App::handle(ButtonEvent e, Millis now) {
     case AppMode::kSettings:
       handle_settings(e, now);
       break;
+    case AppMode::kDateTime:
+      handle_date_time(e, now);
+      break;
+    case AppMode::kSetTime:
+      handle_set_time(e, now);
+      break;
     case AppMode::kRide:
       handle_ride(e, now);
       break;
@@ -88,12 +113,22 @@ void App::handle(ButtonEvent e, Millis now) {
     case AppMode::kDiscardConfirm:
     case AppMode::kPowerConfirm:
     case AppMode::kRideMenu:
+    case AppMode::kSensors:
+    case AppMode::kSensorSearch:
+    case AppMode::kSensorForget:
     case AppMode::kUsbDrive:
       handle_choice(e, now);
       break;
     case AppMode::kRoutePicker:
     case AppMode::kRouteReceived:
+    case AppMode::kTimeZone:
       handle_route_choice(e, now);
+      break;
+    case AppMode::kWifi:
+    case AppMode::kWifiNetwork:
+    case AppMode::kPassword:
+    case AppMode::kUpdates:
+      handle_wireless(e, now);
       break;
     case AppMode::kSummary:
       if (e.press != Press::kShort) break;
@@ -202,11 +237,21 @@ void App::choose_setting(int row, Millis /*now*/) {
     case SettingsItem::kTheme:
       toggle_theme();
       break;
+    case SettingsItem::kDateTime:
+      open_date_time();
+      break;
     case SettingsItem::kRoutes:
       open_route_picker();
       break;
     case SettingsItem::kSensors:
-      break;  // nothing to pair yet
+      open_sensors();
+      break;
+    case SettingsItem::kWifi:
+      open_wifi();
+      break;
+    case SettingsItem::kUpdates:
+      open_updates();
+      break;
     case SettingsItem::kUsbDrive:
       open_usb_drive();
       break;
@@ -227,12 +272,218 @@ void App::step_brightness() {
   }
   brightness_pct_ = next;
   if (backlight_ != nullptr) backlight_->set_pct(brightness_pct_);
-  if (on_display_changed_) on_display_changed_(theme_, brightness_pct_);
+  settings_changed();
 }
 
 void App::toggle_theme() {
   set_theme(theme_ == ThemeMode::kDark ? ThemeMode::kLight : ThemeMode::kDark);
-  if (on_display_changed_) on_display_changed_(theme_, brightness_pct_);
+  settings_changed();
+}
+
+void App::settings_changed() {
+  if (on_settings_changed_) on_settings_changed_(device_settings());
+}
+
+DeviceSettings App::device_settings() const {
+  DeviceSettings d;
+  d.dark_theme = theme_ == ThemeMode::kDark;
+  d.brightness_pct = brightness_pct_;
+  d.time_zone = local_.zone() != nullptr ? local_.zone()->id : "";
+  d.clock_24h = local_.is_24h();
+  d.time_auto = time_auto_;
+  d.clock_adjust_s = clock_adjust_s_;
+  return d;
+}
+
+void App::set_time_settings(const DeviceSettings& d) {
+  local_.set_zone(find_time_zone(d.time_zone));
+  local_.set_24h(d.clock_24h);
+  time_auto_ = d.time_auto;
+  clock_adjust_s_ = d.clock_adjust_s;
+  engine_.set_gps_time(time_auto_);
+  engine_.set_clock_adjust(clock_adjust_s_);
+  refresh();
+}
+
+void App::open_date_time() {
+  std::vector<SettingsRow> rows{
+      {LV_SYMBOL_GPS, "Automatic time", ""},
+      {LV_SYMBOL_EDIT, "Set by hand", ""},
+      {LV_SYMBOL_HOME, "Time zone", ""},
+      {LV_SYMBOL_REFRESH, "Clock", ""},
+  };
+  date_time_ = std::make_unique<SettingsScreen>("Date and time", std::move(rows), theme_, &local_);
+  date_time_->set_on_tap([this](int row) {
+    choose_date_time(row, last_now_);
+    refresh();
+  });
+  base_ = Base::kDateTime;
+  close_choice();
+  refresh();
+}
+
+void App::refresh_date_time_values() {
+  if (!date_time_) return;
+  const RideSnapshot& s = engine_.snapshot();
+  std::string auto_value = time_auto_ ? "GPS" : "Off";
+  if (time_auto_ && !s.gps_utc_s) auto_value = "GPS, no fix yet";
+  date_time_->set_value(static_cast<int>(DateTimeItem::kAuto), auto_value);
+  date_time_->set_value(static_cast<int>(DateTimeItem::kSetTime),
+                        s.utc_s ? local_.clock(*s.utc_s) : "Not set");
+  date_time_->set_value(static_cast<int>(DateTimeItem::kZone), local_.zone_label());
+  date_time_->set_value(static_cast<int>(DateTimeItem::kClock), local_.is_24h() ? "24-hour" : "12-hour");
+}
+
+void App::handle_date_time(ButtonEvent e, Millis now) {
+  if (e.key == Key::kLap && e.press == Press::kLong) {
+    back_to_settings();
+    return;
+  }
+  if (e.press != Press::kShort) return;
+  if (e.key == Key::kLap) date_time_->next();
+  if (e.key == Key::kStart) choose_date_time(date_time_->selected(), now);
+}
+
+void App::choose_date_time(int row, Millis /*now*/) {
+  if (row == SettingsScreen::kBack) {
+    back_to_settings();
+    return;
+  }
+  switch (static_cast<DateTimeItem>(row)) {
+    case DateTimeItem::kAuto:
+      time_auto_ = !time_auto_;
+      engine_.set_gps_time(time_auto_);
+      settings_changed();
+      break;
+    case DateTimeItem::kSetTime:
+      open_set_time();
+      break;
+    case DateTimeItem::kZone:
+      open_time_zones();
+      break;
+    case DateTimeItem::kClock:
+      local_.set_24h(!local_.is_24h());
+      settings_changed();
+      break;
+  }
+  refresh_date_time_values();
+}
+
+void App::back_to_settings() {
+  if (!settings_) {
+    open_settings();
+  } else {
+    base_ = Base::kSettings;
+    close_choice();
+  }
+  date_time_.reset();
+}
+
+void App::open_time_zones() {
+  std::vector<ChoiceOption> options;
+  int initial = 0;
+  const auto zones = time_zones();
+  const std::int64_t at = engine_.snapshot().utc_s.value_or(0);
+  for (std::size_t i = 0; i < zones.size(); ++i) {
+    LocalTime z;
+    z.set_zone(&zones[i]);
+    const int off = z.offset_min(at);
+    char buf[24];
+    if (off % 60 == 0) {
+      std::snprintf(buf, sizeof buf, "UTC%+d", off / 60);
+    } else {
+      std::snprintf(buf, sizeof buf, "UTC%+d:%02d", off / 60, std::abs(off % 60));
+    }
+    options.push_back({zones[i].label, off == 0 ? "UTC" : buf});
+    if (local_.zone() == &zones[i]) initial = static_cast<int>(i);
+  }
+  // With a fixed offset and no zone picked yet, start on a zone that matches it: one without summer
+  // time first, then one whose standard (winter) offset matches, such as New York for -300.
+  if (local_.zone() == nullptr) {
+    const int fixed = local_.offset_min(at);
+    int winter = -1;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+      if (zones[i].std_offset_min != fixed) continue;
+      if (zones[i].dst == DstRule::kNone) {
+        winter = static_cast<int>(i);
+        break;
+      }
+      if (winter < 0) winter = static_cast<int>(i);
+    }
+    if (winter >= 0) initial = winter;
+  }
+  auto next = std::make_unique<ChoiceScreen>("Time zone", "Summer time is automatic", std::move(options),
+                                             -1, theme_, "Tap, or Lap moves    hold Lap closes", initial);
+  load_choice(std::move(next), AppMode::kTimeZone);
+}
+
+void App::open_set_time() {
+  const RideSnapshot& s = engine_.snapshot();
+  // Start from the time shown, or from the date this was written when there is none.
+  const std::int64_t utc = s.utc_s.value_or(1'765'800'000);
+  time_edit_ = std::make_unique<TimeEditScreen>(local_.to_local(utc), local_.is_24h(), theme_);
+  time_edit_->set_on_done([this](bool save) {
+    close_set_time(save);
+    refresh();
+  });
+  lv_screen_load(time_edit_->root());
+  mode_ = AppMode::kSetTime;
+}
+
+void App::handle_set_time(ButtonEvent e, Millis /*now*/) {
+  if (e.key == Key::kLap && e.press == Press::kLong) {
+    close_set_time(false);
+    return;
+  }
+  if (e.press != Press::kShort) return;
+  if (e.key == Key::kLap) time_edit_->next_row();
+  if (e.key == Key::kStart) {
+    if (time_edit_->selected() == TimeEditScreen::kSaveRow) {
+      close_set_time(true);
+    } else {
+      time_edit_->step(time_edit_->selected(), 1);
+    }
+  }
+}
+
+void App::close_set_time(bool save) {
+  if (save) {
+    // The local time chosen, back to UTC with the offset that applies then.
+    const std::int64_t local = time_edit_->local_seconds();
+    std::int64_t utc = local - local_.offset_min(local) * 60LL;
+    utc = local - local_.offset_min(utc) * 60LL;
+    const RideSnapshot& s = engine_.snapshot();
+    // Set by hand means GNSS time no longer replaces it; automatic time can be turned on again.
+    time_auto_ = false;
+    engine_.set_gps_time(false);
+    if (s.unit_utc_s || s.gps_utc_s) {
+      clock_adjust_s_ = utc - (s.unit_utc_s ? *s.unit_utc_s : *s.gps_utc_s);
+    } else {
+      engine_.set_clock(utc, last_now_);  // no clock at all yet: this becomes it
+      clock_adjust_s_ = 0;
+    }
+    engine_.set_clock_adjust(clock_adjust_s_);
+    engine_.tick(last_now_);  // the new time shows at once
+    settings_changed();
+  }
+  base_ = Base::kDateTime;
+  show_base();
+  time_edit_.reset();
+  refresh_date_time_values();
+}
+
+void App::learn_clock_adjust() {
+  // With automatic time, once GNSS time is known the unit's clock is corrected by it, so the
+  // next start shows the right time before the first fix. Saved only when it moves by more
+  // than half a minute, so settings.json is not rewritten every second.
+  if (!time_auto_) return;
+  const RideSnapshot& s = engine_.snapshot();
+  if (!s.gps_utc_s || !s.unit_utc_s) return;
+  const std::int64_t want = *s.gps_utc_s - *s.unit_utc_s;
+  if (std::llabs(want - clock_adjust_s_) <= 30 || std::llabs(want) > kMaxClockAdjustS) return;
+  clock_adjust_s_ = want;
+  engine_.set_clock_adjust(clock_adjust_s_);
+  settings_changed();
 }
 
 void App::open_ride_menu() {
@@ -241,7 +492,7 @@ void App::open_ride_menu() {
   base_ = Base::kRide;
   std::vector<ChoiceOption> options{
       {"Routes", active_route_name_.empty() ? "None" : "Following " + active_route_name_},
-      {"Sensors", "Coming soon"},
+      {"Sensors", sensors_value(false)},
       {"Brightness", std::to_string(brightness_pct_) + "%"},
       {"Theme", theme_ == ThemeMode::kDark ? "Dark" : "Light"},
       {"Close", ""},
@@ -255,15 +506,25 @@ void App::open_ride_menu() {
 }
 
 void App::handle_choice(ButtonEvent e, Millis now) {
-  if (mode_ == AppMode::kRideMenu && ride_open() && e.press == Press::kShort) {
+  const bool touch_menu = mode_ == AppMode::kRideMenu || sensor_mode();
+  if (touch_menu && ride_open() && e.press == Press::kShort) {
     // Mid-ride the menu is for touch: a short Start or Lap closes it and pauses or laps as
     // usual, so a menu opened by accident never costs a lap or a pause.
     close_choice();
     handle_ride(e, now);
     return;
   }
-  if (mode_ == AppMode::kRideMenu && ride_open() && e.key == Key::kStart) {
+  if (touch_menu && ride_open() && e.key == Key::kStart) {
     return;  // a long Start must not end the ride from under the menu
+  }
+  if (sensor_mode() && e.key == Key::kLap && e.press == Press::kLong) {
+    // Back one step: from the search or "Forget?" to the sensor list, from there out.
+    if (mode_ == AppMode::kSensors) {
+      close_choice();
+    } else {
+      open_sensors();
+    }
+    return;
   }
   if ((mode_ == AppMode::kPowerConfirm || mode_ == AppMode::kRideMenu) && e.key == Key::kLap &&
       e.press == Press::kLong) {
@@ -314,7 +575,8 @@ void App::choose(int pick, Millis now) {
           open_route_picker();
           break;
         case RideMenuItem::kSensors:
-          break;  // nothing to pair yet
+          open_sensors();
+          break;
         case RideMenuItem::kBrightness:
           step_brightness();
           open_ride_menu();  // shows the new value
@@ -328,6 +590,20 @@ void App::choose(int pick, Millis now) {
           break;
       }
       break;
+    case AppMode::kSensors:
+    case AppMode::kSensorSearch:
+    case AppMode::kSensorForget:
+      choose_sensor(pick);
+      break;
+    case AppMode::kTimeZone: {
+      const auto zones = time_zones();
+      if (pick >= 0 && pick < static_cast<int>(zones.size())) {
+        local_.set_zone(&zones[static_cast<std::size_t>(pick)]);
+        settings_changed();
+      }
+      close_choice();
+      break;
+    }
     case AppMode::kRoutePicker: {
       if (picker_has_stop_ && pick == 0) {
         stop_navigation();
@@ -348,12 +624,22 @@ void App::choose(int pick, Millis now) {
       close_choice();
       break;
     }
+    case AppMode::kWifi:
+      choose_wifi(pick);
+      break;
+    case AppMode::kWifiNetwork:
+      choose_wifi_network(pick);
+      break;
+    case AppMode::kUpdates:
+      choose_update(pick);
+      break;
     default:
       break;
   }
 }
 
 void App::load_choice(std::unique_ptr<ChoiceScreen> next, AppMode mode) {
+  if (sensors_ != nullptr && mode != AppMode::kSensorSearch) sensors_->stop_search();
   choice_input_at_ = last_now_;
   next->set_on_tap([this](int pick) {
     choice_input_at_ = last_now_;
@@ -366,6 +652,7 @@ void App::load_choice(std::unique_ptr<ChoiceScreen> next, AppMode mode) {
 }
 
 void App::show_base() {
+  if (sensors_ != nullptr) sensors_->stop_search();
   switch (base_) {
     case Base::kRide:
       lv_screen_load(screen_.root());
@@ -373,7 +660,7 @@ void App::show_base() {
       break;
     case Base::kHome:
       if (!home_) {
-        home_ = std::make_unique<HomeScreen>(theme_, utc_offset_min_);
+        home_ = std::make_unique<HomeScreen>(theme_, &local_);
         home_->set_on_tap([this](int option) {
           choose_home(option, last_now_);
           refresh();
@@ -384,6 +671,9 @@ void App::show_base() {
       break;
     case Base::kSettings:
       settings_->set_value(static_cast<int>(SettingsItem::kRoutes), route_value());
+      settings_->set_value(static_cast<int>(SettingsItem::kWifi), wifi_value());
+      settings_->set_value(static_cast<int>(SettingsItem::kSensors), sensors_value(true));
+      settings_->set_value(static_cast<int>(SettingsItem::kDateTime), local_.zone_label());
       lv_screen_load(settings_->root());
       mode_ = AppMode::kSettings;
       break;
@@ -391,8 +681,14 @@ void App::show_base() {
       lv_screen_load(summary_->root());
       mode_ = AppMode::kSummary;
       break;
+    case Base::kDateTime:
+      refresh_date_time_values();
+      lv_screen_load(date_time_->root());
+      mode_ = AppMode::kDateTime;
+      break;
   }
   choice_.reset();
+  keyboard_.reset();
 }
 
 void App::close_choice() {
@@ -414,20 +710,25 @@ void App::go_home() {
   base_ = Base::kHome;
   close_choice();
   // Deleted after home is on screen: LVGL must not be left without a screen.
+  date_time_.reset();
   settings_.reset();
   summary_.reset();
+  wireless_upkeep();
 }
 
 void App::open_settings() {
   std::vector<SettingsRow> rows{
       {LV_SYMBOL_EYE_OPEN, "Brightness", std::to_string(brightness_pct_) + "%"},
       {LV_SYMBOL_TINT, "Theme", theme_ == ThemeMode::kDark ? "Dark" : "Light"},
+      {LV_SYMBOL_BELL, "Date and time", local_.zone_label()},
       {LV_SYMBOL_GPS, "Routes", route_value()},
-      {LV_SYMBOL_BLUETOOTH, "Sensors", "Coming soon"},
+      {LV_SYMBOL_BLUETOOTH, "Sensors", sensors_value(true)},
+      {LV_SYMBOL_WIFI, "Wi-Fi", wifi_value()},
+      {LV_SYMBOL_DOWNLOAD, "Updates", updater_ != nullptr ? updater_->running_version() : "Not available"},
       {LV_SYMBOL_USB, "USB drive", usb_enter_ ? "Copy maps" : "Not here"},
       {LV_SYMBOL_POWER, "Turn off", ""},
   };
-  settings_ = std::make_unique<SettingsScreen>(std::move(rows), theme_, utc_offset_min_);
+  settings_ = std::make_unique<SettingsScreen>("Settings", std::move(rows), theme_, &local_);
   settings_->set_on_tap([this](int row) {
     choose_setting(row, last_now_);
     refresh();
@@ -546,7 +847,7 @@ void App::save(Millis now) {
   }
   const RideSnapshot& s = engine_.snapshot();
   std::string subtitle;
-  if (s.utc_s) subtitle = format_ride_start(*s.utc_s - s.elapsed_ms / 1000, utc_offset_min_);
+  if (s.utc_s) subtitle = format_ride_start(*s.utc_s - s.elapsed_ms / 1000, local_);
   summary_ = std::make_unique<SummaryScreen>(title, subtitle, s, engine_.laps(),
                                              engine_.profile().units, theme_);
   // Only a saved ride can go to Strava; without a recorder there is nothing to say.
@@ -689,6 +990,135 @@ void App::handle_route_choice(ButtonEvent e, Millis now) {
   choose(choice_->selected(), now);
 }
 
+bool App::sensor_mode() const {
+  return mode_ == AppMode::kSensors || mode_ == AppMode::kSensorSearch ||
+         mode_ == AppMode::kSensorForget;
+}
+
+std::string App::sensors_value(bool short_form) const {
+  if (sensors_ == nullptr || sensors_->paired_count() == 0) return "None paired";
+  const std::size_t on = sensors_->connected_count();
+  const std::size_t all = sensors_->paired_count();
+  if (short_form) return std::to_string(on) + "/" + std::to_string(all) + " connected";
+  return std::to_string(on) + " of " + std::to_string(all) + " connected";
+}
+
+void App::open_sensors() {
+  if (sensors_ == nullptr) return;
+  const int keep = mode_ == AppMode::kSensors && choice_ ? choice_->selected() : -1;
+  std::vector<ChoiceOption> options;
+  for (const SensorStatus& st : sensors_->status()) {
+    std::string detail = std::string(sensor_kind_name(st.sensor.kind)) + ", " + link_word(st.state);
+    if (st.battery_pct && st.state == LinkState::kConnected) {
+      detail += ", battery " + std::to_string(*st.battery_pct) + "%";
+    }
+    options.push_back({st.sensor.name, detail});
+  }
+  const int add = static_cast<int>(options.size());
+  const bool full = sensors_->paired_count() >= SensorManager::kMaxPaired;
+  options.push_back({"Add sensor", full ? "Forget one first" : "Heart rate, power, speed"});
+  options.push_back({"Close", ""});
+  const std::string subtitle =
+      sensors_->paired_count() == 0 ? "None paired yet." : sensors_value(false) + ".";
+  auto next = std::make_unique<ChoiceScreen>("Sensors", subtitle, std::move(options), -1, theme_,
+                                             "Tap, or Lap moves    hold Lap closes",
+                                             keep >= 0 ? keep : add);
+  sensors_seen_ = sensors_->revision();
+  load_choice(std::move(next), AppMode::kSensors);
+}
+
+void App::open_sensor_search() {
+  if (sensors_ == nullptr) return;
+  // Keep the highlight on the same sensor (or Cancel) as the list grows.
+  std::optional<BleAddress> keep;
+  bool keep_cancel = mode_ != AppMode::kSensorSearch;
+  if (mode_ == AppMode::kSensorSearch && choice_) {
+    const int sel = choice_->selected();
+    if (sel >= 0 && sel < static_cast<int>(search_shown_.size())) {
+      keep = search_shown_[static_cast<std::size_t>(sel)];
+    } else {
+      keep_cancel = true;
+    }
+  }
+  sensors_->start_search();
+  search_shown_.clear();
+  std::vector<ChoiceOption> options;
+  int initial = -1;
+  for (const FoundSensor& f : sensors_->found()) {
+    if (keep && f.address == *keep) initial = static_cast<int>(options.size());
+    search_shown_.push_back(f.address);
+    options.push_back({f.name, std::string(sensor_kind_name(f.kind)) + ", " +
+                                   (sensors_->can_pair(f.kind) ? signal_word(f.rssi) : "forget one first")});
+  }
+  options.push_back({"Cancel", ""});
+  if (initial < 0 || keep_cancel) initial = static_cast<int>(options.size()) - 1;
+  const std::string subtitle =
+      search_shown_.empty() ? "Searching. Wake your sensor." : "Tap your sensor to pair it.";
+  auto next = std::make_unique<ChoiceScreen>("Add sensor", subtitle, std::move(options), -1, theme_,
+                                             "Tap, or Lap moves    hold Lap goes back", initial);
+  sensors_seen_ = sensors_->revision();
+  load_choice(std::move(next), AppMode::kSensorSearch);
+}
+
+void App::open_sensor_forget(int index) {
+  const std::vector<SensorStatus> list = sensors_->status();
+  if (index < 0 || index >= static_cast<int>(list.size())) return;
+  forget_index_ = index;
+  const PairedSensor& s = list[static_cast<std::size_t>(index)].sensor;
+  auto next = std::make_unique<ChoiceScreen>(
+      "Forget sensor?", s.name, std::vector<ChoiceOption>{{"Forget", ""}, {"Keep", ""}},
+      kForgetOption, theme_, ChoiceScreen::kDefaultHint, kKeepOption);
+  sensors_seen_ = sensors_->revision();
+  load_choice(std::move(next), AppMode::kSensorForget);
+}
+
+void App::choose_sensor(int pick) {
+  if (sensors_ == nullptr) return;
+  if (mode_ == AppMode::kSensors) {
+    const int paired = static_cast<int>(sensors_->paired_count());
+    if (pick < paired) {
+      open_sensor_forget(pick);
+    } else if (pick == paired) {
+      if (paired < static_cast<int>(SensorManager::kMaxPaired)) open_sensor_search();
+    } else {
+      close_choice();
+    }
+    return;
+  }
+  if (mode_ == AppMode::kSensorSearch) {
+    if (pick >= 0 && pick < static_cast<int>(search_shown_.size())) {
+      // Two speed/cadence sensors are paired already: the list says so, the tap does nothing.
+      if (!sensors_->pair(search_shown_[static_cast<std::size_t>(pick)])) return;
+    }
+    open_sensors();  // stops the search
+    return;
+  }
+  if (mode_ == AppMode::kSensorForget) {
+    const int index = forget_index_;
+    forget_index_ = -1;
+    if (pick == kForgetOption && index >= 0) {
+      sensors_->forget(static_cast<std::size_t>(index));
+      open_sensors();
+    } else {
+      open_sensors();
+      if (choice_) choice_->select(index);  // back on the sensor kept
+    }
+  }
+}
+
+void App::follow_sensors() {
+  if (sensors_ == nullptr || sensors_->revision() == sensors_seen_) return;
+  sensors_seen_ = sensors_->revision();
+  // Drawing the list again is not input: the idle time keeps running.
+  const Millis input_at = choice_input_at_;
+  if (mode_ == AppMode::kSensors) open_sensors();
+  if (mode_ == AppMode::kSensorSearch) open_sensor_search();
+  choice_input_at_ = input_at;
+  if (mode_ == AppMode::kSettings) {
+    settings_->set_value(static_cast<int>(SettingsItem::kSensors), sensors_value(true));
+  }
+}
+
 void App::rides_synced(const std::vector<std::string>& names, Millis now) {
   const std::size_t n = names.size();
   if (n == 0) return;
@@ -713,6 +1143,7 @@ void App::tick(Millis now) {
     banner_until_.reset();
   }
   watch_state(now);  // auto-pause and auto-resume happen in the engine's tick
+  learn_clock_adjust();
   if (alert_until_ && now >= *alert_until_) {
     screen_.hide_state_alert();
     alert_until_.reset();
@@ -721,6 +1152,10 @@ void App::tick(Millis now) {
       now - choice_input_at_ >= kIdleCloseMs) {
     close_choice();  // left open by a stray touch or press: back to what was there
   }
+  if (sensor_mode() && ride_open() && now - choice_input_at_ >= kSensorIdleCloseMs) {
+    close_choice();  // the ride's data must not stay covered
+  }
+  follow_sensors();
   // During a ride a route sent from a phone must not cover the data for long: after 10 s
   // the question closes as "Later" (the route stays in the list).
   if (mode_ == AppMode::kRouteReceived && engine_.snapshot().state != RideTimer::State::kIdle) {
@@ -729,6 +1164,21 @@ void App::tick(Millis now) {
   } else {
     received_since_.reset();
   }
+  if (wifi_ != nullptr && wifi_->is_open()) wifi_->poll();
+  if (mode_ == AppMode::kUpdates && pending_update_ != PendingUpdate::kNone && wifi_ != nullptr) {
+    const WifiLink l = wifi_->link();
+    const PendingUpdate what = pending_update_;
+    if (l.state == WifiLinkState::kConnected) {
+      pending_update_ = PendingUpdate::kNone;
+      if (what == PendingUpdate::kCheck) updater_->check();
+      if (what == PendingUpdate::kListen) updater_->listen(true);
+    } else if (l.state != WifiLinkState::kConnecting && !wifi_->scanning()) {
+      pending_update_ = PendingUpdate::kNone;  // no saved network joined: choose one
+      open_wifi();
+    }
+  }
+  if (mode_ == AppMode::kWifi || mode_ == AppMode::kUpdates) show_wireless_page(false);
+  wireless_upkeep();
   const int beeps = prompter_.update(engine_.snapshot(), now);
   if (beeps > 0 && buzzer_ != nullptr) buzzer_->beep(beeps);
   screen_.show_nav(prompter_.prompt(), engine_.profile().units);
@@ -738,9 +1188,331 @@ void App::tick(Millis now) {
 void App::refresh() {
   screen_.set_route_loaded(engine_.navigator() != nullptr);
   const RideSnapshot& s = engine_.snapshot();
+  const bool joined = wifi_ != nullptr && wifi_->is_open() && wifi_->link().state == WifiLinkState::kConnected;
+  screen_.status_bar().set_wifi(joined);
+  if (home_) home_->status_bar().set_wifi(joined);
+  if (settings_) settings_->status_bar().set_wifi(joined);
   if (mode_ == AppMode::kRide) screen_.update(s);
   if (mode_ == AppMode::kHome) home_->update(s, ride_detail());
   if (mode_ == AppMode::kSettings) settings_->update(s);
+  if (mode_ == AppMode::kDateTime) {
+    date_time_->update(s);
+    refresh_date_time_values();
+  }
+}
+
+
+// Wi-Fi and updates ---------------------------------------------------------------------------
+
+namespace {
+
+std::string signal_words(int rssi) {
+  if (rssi >= -60) return "strong signal";
+  if (rssi >= -72) return "good signal";
+  return "weak signal";
+}
+
+bool same_options(const std::vector<ChoiceOption>& a, const std::vector<ChoiceOption>& b) {
+  if (a.size() != b.size()) return false;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    if (a[i].text != b[i].text || a[i].detail != b[i].detail) return false;
+  }
+  return true;
+}
+
+constexpr std::size_t kMaxWifiRows = 10;
+constexpr const char* kListHint = "Tap, or Lap moves    hold Lap closes";
+enum UpdateRow { kGithubRow, kComputerRow, kCloseUpdatesRow };
+
+}  // namespace
+
+bool App::on_wireless_page() const {
+  return mode_ == AppMode::kWifi || mode_ == AppMode::kWifiNetwork || mode_ == AppMode::kPassword ||
+         mode_ == AppMode::kUpdates;
+}
+
+void App::wireless_upkeep() {
+  // A ride wins over a download still running from Settings: stop it so Wi-Fi goes off.
+  if (updater_ != nullptr && base_ == Base::kRide && updater_->status().stage == UpdateStage::kDownloading) {
+    updater_->cancel();
+  }
+  const bool busy = updater_ != nullptr && updater_->busy();
+  if (updater_ != nullptr && mode_ != AppMode::kUpdates &&
+      updater_->status().stage == UpdateStage::kListening) {
+    updater_->listen(false);
+  }
+  // Once on, Wi-Fi stays on in the settings (so a network joined on the Wi-Fi page is still
+  // joined on Updates) and goes off on leaving them.
+  const bool in_settings = on_wireless_page() || mode_ == AppMode::kSettings || mode_ == AppMode::kDateTime ||
+                           mode_ == AppMode::kTimeZone || mode_ == AppMode::kSetTime ||
+                           (base_ != Base::kRide && (mode_ == AppMode::kSensors || mode_ == AppMode::kSensorSearch ||
+                                                     mode_ == AppMode::kSensorForget));
+  if (pending_update_ != PendingUpdate::kNone && mode_ != AppMode::kUpdates) pending_update_ = PendingUpdate::kNone;
+  if (wifi_ != nullptr && wifi_->is_open() && !in_settings && !busy) {
+    if (updater_ != nullptr) updater_->listen(false);  // nothing can reach it without Wi-Fi
+    wifi_->close();
+  }
+}
+
+std::string App::wifi_value() const {
+  if (wifi_ == nullptr) return "Not available";
+  const WifiLink l = wifi_->link();
+  if (l.state == WifiLinkState::kConnected) return l.ssid;
+  if (!wifi_->saved().empty()) return wifi_->saved().front().ssid;
+  return "Not set up";
+}
+
+void App::open_wifi() {
+  if (wifi_ == nullptr) return;
+  if (settings_) base_ = Base::kSettings;
+  wifi_->open();
+  mode_ = AppMode::kWifi;
+  show_wireless_page(true);
+}
+
+void App::open_updates() {
+  if (updater_ == nullptr) return;
+  if (settings_) base_ = Base::kSettings;
+  // Joins a saved network on the way, for the check or the computer.
+  if (wifi_ != nullptr) wifi_->open();
+  mode_ = AppMode::kUpdates;
+  show_wireless_page(true);
+}
+
+std::vector<ChoiceOption> App::wifi_options(std::string& subtitle) const {
+  const WifiLink l = wifi_->link();
+  const bool joined = l.state == WifiLinkState::kConnected;
+  if (!wifi_->failed_ssid().empty()) {
+    const std::string& name = wifi_->failed_ssid();
+    switch (wifi_->failure()) {
+      case WifiFailure::kWrongPassword: subtitle = "Wrong password for " + name; break;
+      case WifiFailure::kNotFound: subtitle = name + " is out of range"; break;
+      default: subtitle = "Couldn't join " + name; break;
+    }
+  } else if (joined) {
+    subtitle = "Connected to " + l.ssid;
+  } else if (l.state == WifiLinkState::kConnecting) {
+    subtitle = "Joining " + l.ssid + "...";
+  } else if (wifi_->scanning()) {
+    subtitle = "Looking for networks...";
+  } else if (wifi_->networks().empty()) {
+    subtitle = "No networks found";
+  } else {
+    subtitle = "Tap a network to join it";
+  }
+  std::vector<ChoiceOption> options;
+  for (const WifiAp& ap : wifi_->networks()) {
+    if (options.size() == kMaxWifiRows) break;
+    std::string detail;
+    if (joined && ap.ssid == l.ssid) {
+      detail = "Connected";
+    } else if (l.state == WifiLinkState::kConnecting && ap.ssid == l.ssid) {
+      detail = "Joining";
+    } else if (wifi_->is_saved(ap.ssid)) {
+      detail = "Saved";
+    } else if (!ap.secured) {
+      detail = "Open";
+    }
+    detail = detail.empty() ? signal_words(ap.rssi) : detail + ", " + signal_words(ap.rssi);
+    detail[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(detail[0])));
+    options.push_back({ap.ssid, detail});
+  }
+  options.push_back({wifi_->scanning() ? "Scanning..." : "Scan again", ""});
+  options.push_back({"Close", ""});
+  return options;
+}
+
+std::vector<ChoiceOption> App::update_options(std::string& subtitle) const {
+  const UpdateStatus st = updater_->status();
+  const WifiLink l = wifi_ != nullptr ? wifi_->link() : WifiLink{};
+  subtitle = "Running " + updater_->running_version();
+  if (l.state == WifiLinkState::kConnected) {
+    subtitle += ", on " + l.ssid;
+  } else if (l.state == WifiLinkState::kConnecting) {
+    subtitle += ", joining Wi-Fi";
+  } else {
+    subtitle += ", no Wi-Fi";
+  }
+  const std::string pct = std::to_string(st.percent) + "%";
+  ChoiceOption github{"Check for update", "Latest release on GitHub"};
+  ChoiceOption computer{"Send from computer", "With tools/ota/push.py"};
+  switch (st.stage) {
+    case UpdateStage::kChecking: github = {"Checking...", "Latest release on GitHub"}; break;
+    case UpdateStage::kUpToDate: github.detail = "Up to date"; break;
+    case UpdateStage::kAvailable: github = {"Install " + st.version, "Newer release on GitHub"}; break;
+    case UpdateStage::kDownloading: github = {"Downloading " + pct, st.version}; break;
+    case UpdateStage::kListening: computer = {"Waiting for computer", "push.py --host " + st.address}; break;
+    case UpdateStage::kReceiving: computer = {"Receiving " + pct, "From the computer"}; break;
+    case UpdateStage::kInstalled: github = {"Restart now", st.version + " is installed"}; break;
+    case UpdateStage::kFailed: github.detail = st.message; break;
+    case UpdateStage::kIdle:
+      if (!st.message.empty()) github.detail = st.message;
+      break;
+  }
+  if (pending_update_ == PendingUpdate::kCheck) github.detail = "Joining Wi-Fi first...";
+  if (pending_update_ == PendingUpdate::kListen) computer.detail = "Joining Wi-Fi first...";
+  return {github, computer, {"Close", ""}};
+}
+
+void App::show_wireless_page(bool force) {
+  const bool updates = mode_ == AppMode::kUpdates;
+  std::string subtitle;
+  std::vector<ChoiceOption> options = updates ? update_options(subtitle) : wifi_options(subtitle);
+  if (!force && choice_ && subtitle == shown_subtitle_ && same_options(options, shown_options_)) return;
+  int selected = 0;
+  if (choice_ && !force) selected = std::min(choice_->selected(), static_cast<int>(options.size()) - 1);
+  if (!updates) {
+    wifi_rows_.clear();
+    for (std::size_t i = 0; i + 2 < options.size(); ++i) wifi_rows_.push_back(options[i].text);
+  }
+  shown_subtitle_ = subtitle;
+  shown_options_ = options;
+  auto next = std::make_unique<ChoiceScreen>(updates ? "Updates" : "Wi-Fi", subtitle, std::move(options), -1,
+                                             theme_, kListHint, selected);
+  load_choice(std::move(next), updates ? AppMode::kUpdates : AppMode::kWifi);
+  keyboard_.reset();  // after the new screen is up
+}
+
+void App::handle_wireless(ButtonEvent e, Millis now) {
+  if (e.key == Key::kLap && e.press == Press::kLong) {
+    if (mode_ == AppMode::kWifiNetwork || mode_ == AppMode::kPassword) {
+      open_wifi();
+    } else {
+      close_choice();
+      wireless_upkeep();
+    }
+    return;
+  }
+  if (e.press != Press::kShort) return;
+  if (mode_ == AppMode::kPassword) {
+    if (e.key == Key::kStart) close_password(true, keyboard_->text());
+    return;
+  }
+  if (e.key == Key::kLap) {
+    choice_->next();
+    return;
+  }
+  choose(choice_->selected(), now);
+}
+
+void App::choose_wifi(int pick) {
+  const int rows = static_cast<int>(wifi_rows_.size());
+  if (pick < rows) {
+    const std::string ssid = wifi_rows_[static_cast<std::size_t>(pick)];
+    const WifiLink l = wifi_->link();
+    if ((l.state == WifiLinkState::kConnected && l.ssid == ssid) || wifi_->is_saved(ssid)) {
+      open_wifi_network(ssid);
+      return;
+    }
+    const auto& nets = wifi_->networks();
+    const auto ap = std::find_if(nets.begin(), nets.end(), [&](const WifiAp& a) { return a.ssid == ssid; });
+    if (ap != nets.end() && !ap->secured) {
+      wifi_->join(ssid, "");
+      show_wireless_page(true);
+    } else {
+      open_password(ssid);
+    }
+    return;
+  }
+  if (pick == rows) {
+    wifi_->rescan();
+    show_wireless_page(false);
+    return;
+  }
+  close_choice();
+  wireless_upkeep();
+}
+
+void App::open_wifi_network(const std::string& ssid) {
+  wifi_target_ = ssid;
+  const WifiLink l = wifi_->link();
+  const bool joined = l.state == WifiLinkState::kConnected && l.ssid == ssid;
+  std::vector<ChoiceOption> options;
+  if (!joined) options.push_back({"Join", ""});
+  if (wifi_->is_saved(ssid)) options.push_back({"New password", ""});
+  const int forget = static_cast<int>(options.size());
+  options.push_back({"Forget", ""});
+  options.push_back({"Close", ""});
+  auto next = std::make_unique<ChoiceScreen>(ssid, joined ? "Connected, " + l.ip : "Saved network",
+                                             std::move(options), forget, theme_, kListHint,
+                                             static_cast<int>(joined ? 1 : 0));
+  load_choice(std::move(next), AppMode::kWifiNetwork);
+}
+
+void App::choose_wifi_network(int pick) {
+  const std::string what = choice_->option_text(pick);
+  if (what == "Join") wifi_->join_saved(wifi_target_);
+  if (what == "Forget") wifi_->forget(wifi_target_);
+  if (what == "New password") {
+    open_password(wifi_target_);
+    return;
+  }
+  open_wifi();
+}
+
+void App::open_password(const std::string& ssid) {
+  wifi_target_ = ssid;
+  keyboard_ = std::make_unique<KeyboardScreen>(ssid, "", theme_);
+  keyboard_->set_on_done([this](bool join, const std::string& password) {
+    close_password(join, password);
+    refresh();
+  });
+  lv_screen_load(keyboard_->root());
+  choice_.reset();
+  mode_ = AppMode::kPassword;
+}
+
+void App::close_password(bool join, const std::string& password) {
+  if (join) wifi_->join(wifi_target_, password);
+  open_wifi();
+}
+
+void App::type_password(const std::string& text) {
+  if (!keyboard_) return;
+  keyboard_->set_text(text);
+  close_password(true, keyboard_->text());
+}
+
+void App::choose_update(int pick) {
+  const UpdateStatus st = updater_->status();
+  const bool online = wifi_ != nullptr && wifi_->link().state == WifiLinkState::kConnected;
+  if (pick == kCloseUpdatesRow) {
+    close_choice();
+    wireless_upkeep();
+    return;
+  }
+  if (updater_->busy()) return;  // the row shows the progress
+  if (st.stage == UpdateStage::kInstalled) {
+    updater_->restart();
+    return;
+  }
+  // Opening Updates joins a saved network by itself, which takes a few seconds: a choice made
+  // meanwhile waits for it. With no saved network in range, the Wi-Fi page opens instead.
+  const WifiLink link = wifi_ != nullptr ? wifi_->link() : WifiLink{};
+  const bool joining = wifi_ != nullptr && (link.state == WifiLinkState::kConnecting ||
+                                            (wifi_->scanning() && !wifi_->saved().empty()));
+  if (pick == kGithubRow) {
+    if (st.stage == UpdateStage::kAvailable && online) {
+      updater_->install();
+    } else if (online) {
+      updater_->check();
+    } else if (joining) {
+      pending_update_ = PendingUpdate::kCheck;
+    } else {
+      open_wifi();  // nothing to reach GitHub with yet
+      return;
+    }
+  } else if (st.stage == UpdateStage::kListening) {
+    updater_->listen(false);
+  } else if (online) {
+    updater_->listen(true);
+  } else if (joining) {
+    pending_update_ = PendingUpdate::kListen;
+  } else {
+    open_wifi();
+    return;
+  }
+  show_wireless_page(false);
 }
 
 }  // namespace hog

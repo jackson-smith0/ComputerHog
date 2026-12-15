@@ -25,7 +25,7 @@ namespace hog {
 // Holds raw `this` in LVGL callbacks, so it is neither copyable nor movable.
 class RideScreen {
  public:
-  RideScreen(std::vector<PageLayout> pages, Units units, int utc_offset_min);
+  RideScreen(std::vector<PageLayout> pages, Units units, const LocalTime* local);
   ~RideScreen();
   RideScreen(const RideScreen&) = delete;
   RideScreen& operator=(const RideScreen&) = delete;
@@ -38,6 +38,9 @@ class RideScreen {
   int page_count() const { return static_cast<int>(pages_.size()); }
   PageKind page_kind() const;
   void update(const RideSnapshot& s);
+  // The Wi-Fi icon in the status bar, shown while joined to a network.
+  StatusBar& status_bar() { return *status_; }
+  const StatusBar& status_bar() const { return *status_; }
   // Where route pages find the route being followed (the engine's navigator, read each time
   // they draw, so a route swapped in the engine never leaves a stale pointer here).
   void set_nav_source(const RideEngine* engine) { engine_ = engine; }
@@ -94,7 +97,7 @@ class RideScreen {
   std::vector<PageLayout> layouts_;  // the rider's pages
   bool auto_map_ = false;            // a default MAP page is shown before them
   Units units_;
-  int utc_offset_min_;
+  const LocalTime* local_;
   ThemeMode mode_ = ThemeMode::kDark;
   int page_ = 0;
 

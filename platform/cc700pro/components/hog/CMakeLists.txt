@@ -9,6 +9,7 @@ file(GLOB ui_srcs "${root}/ui/*.cpp" "${root}/ui/fonts/*.cpp" "${root}/ui/fonts/
 set(mapfile_src "${root}/core/map/mapsforge/mapfile.c")
 idf_component_register(
   SRCS ${core_srcs} ${ui_srcs} ${mapfile_src} "${root}/hal/input.cpp" "${root}/hal/mem_storage.cpp"
+       "${root}/hal/ble_central.cpp"
   INCLUDE_DIRS "${root}"
   REQUIRES lvgl tinyxml2 json log esp_common heap)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wpedantic -Werror)

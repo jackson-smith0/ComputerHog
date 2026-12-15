@@ -53,6 +53,22 @@ set(EXTRA_COMPONENT_DIRS
   "${CMAKE_BINARY_DIR}/components/tinyusb"
   "${esp_usb_fw_SOURCE_DIR}/device/esp_tinyusb")
 
+# The version the firmware reports (Settings > Updates) and compares with GitHub releases:
+# HOG_VERSION when set (the release workflow sets the tag), otherwise git describe.
+if(DEFINED ENV{HOG_VERSION} AND NOT "$ENV{HOG_VERSION}" STREQUAL "")
+  set(PROJECT_VER "$ENV{HOG_VERSION}")
+else()
+  execute_process(
+    COMMAND git -c safe.directory=* describe --tags --always --dirty
+    WORKING_DIRECTORY "${HOG_ROOT}"
+    OUTPUT_VARIABLE PROJECT_VER
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET)
+  if(NOT PROJECT_VER)
+    set(PROJECT_VER "0.0.0-dev")
+  endif()
+endif()
+
 # Every component comes from ESP-IDF or from git above, so the component manager is off: it
 # would otherwise look up esp_tinyusb's tinyusb dependency in the registry instead of using the
 # pinned copy.

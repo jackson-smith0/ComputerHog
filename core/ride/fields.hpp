@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/util/local_time.hpp"
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -37,7 +39,8 @@ struct FormattedField {
   std::optional<int> zone;  // 0-based
 };
 
-FormattedField format_field(FieldId id, const RideSnapshot& s, Units units, int utc_offset_min = 0);
+FormattedField format_field(FieldId id, const RideSnapshot& s, Units units,
+                            const LocalTime& local = LocalTime{});
 
 // M:SS below one hour, H:MM:SS from one hour, hours unbounded.
 std::string format_duration(Millis ms);

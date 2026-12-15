@@ -20,11 +20,15 @@
 #include "core/map/map_library.hpp"
 #include "core/nav/prompter.hpp"
 #include "core/nav/route_library.hpp"
+#include "core/net/wifi_manager.hpp"
 #include "core/record/recorder.hpp"
 #include "core/replay/replay.hpp"
+#include "core/sensors/sensor_manager.hpp"
+#include "hal/fake_ble_central.hpp"
 #include "core/ride/ride_engine.hpp"
 #include "core/settings/settings_file.hpp"
 #include "hal/buzzer.hpp"
+#include "hal/fake_wireless.hpp"
 #include "hal/input.hpp"
 #include "hal/mem_storage.hpp"
 #include "platform/host/dir_storage.hpp"
@@ -333,6 +337,10 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     hog::RideEngine engine{hog::UserProfile{}};
     hog::Replay replay{track};
     hog::App app{engine, m, 0, hog::default_pages(), &recorder};
+    hog::FakeWifiRadio wifi_radio;
+    hog::WifiManager wifi{wifi_radio, &storage};
+    hog::FakeUpdater updater;
+    app.set_wireless(&wifi, &updater);
     simulate_usb_drive(app, "maps");
     app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
     auto shot = [&](const char* name) {
@@ -369,11 +377,69 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     app.show_home();
     if (!shot("HOME")) return 1;
     app.open_settings();
+    // Wi-Fi: the networks found, typing the password for one, then joined; and Updates
+    // offering a newer release.
+    app.open_wifi();
+    wifi_radio.step();
+    app.tick(t);
+    app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // Hog Barn
+    app.keyboard_screen()->set_text("oinkoink");
+    if (!shot("PASSWORD")) return 1;
+    app.type_password("oinkoink");
+    wifi_radio.step();
+    app.tick(t);
+    if (!shot("WIFI")) return 1;
+    app.open_updates();
+    updater.set_status({hog::UpdateStage::kAvailable, "v0.5.0", 0, "", ""});
+    app.tick(t);
+    if (!shot("UPDATES")) return 1;
+    // Settings, joined to Wi-Fi: its icon is in the status bar.
+    app.open_settings();
+    app.tick(t);
     if (!shot("SETTINGS")) return 1;
+    // The date and time page and the page that sets the clock by hand, in New York time.
+    hog::DeviceSettings ds = app.device_settings();
+    ds.time_zone = "America/New_York";
+    ds.clock_24h = false;
+    app.set_time_settings(ds);
+    app.open_date_time();
+    if (!shot("DATETIME")) return 1;
+    app.handle({hog::Key::kLap, hog::Press::kShort}, t);
+    app.handle({hog::Key::kStart, hog::Press::kShort}, t);
+    if (!shot("SETTIME")) return 1;
+    app.open_settings();
     app.handle({hog::Key::kPower, hog::Press::kLong}, t);
     if (!shot("TURNOFF")) return 1;
+    app.handle({hog::Key::kLap, hog::Press::kLong}, t);  // Cancel
+
+    // Settings > Sensors: searching finds the three made-up sensors, the strap and the power
+    // meter are paired and connect, the speed sensor is paired but away.
+    hog::FakeBleCentral radio;
+    hog::SensorManager sensors{radio, nullptr, engine};
+    app.set_sensors(&sensors);
+    hog::Millis bt = t;
+    auto settle = [&](int polls) {
+      for (int i = 0; i < polls; ++i) {
+        bt += 200;
+        sensors.poll(bt);
+      }
+      app.tick(bt);
+    };
+    app.open_sensors();
+    app.open_sensor_search();
+    settle(3);
+    app.handle({hog::Key::kLap, hog::Press::kShort}, bt);  // from Cancel round to the strap
+    if (!shot("ADDSENSOR")) return 1;
+    for (std::size_t d = 0; d < 3; ++d) sensors.pair(radio.devices()[d].address);
+    radio.set_in_range(2, false);
+    settle(20);
+    app.open_sensors();
+    app.handle({hog::Key::kLap, hog::Press::kShort}, bt);  // from Add sensor round to the strap
+    app.handle({hog::Key::kLap, hog::Press::kShort}, bt);
+    if (!shot("SENSORS")) return 1;
+    app.set_sensors(nullptr);
   }
-  std::printf("wrote 18 flow screenshots to %s\n", o.out.c_str());
+  std::printf("wrote 26 flow screenshots to %s\n", o.out.c_str());
   return 0;
 }
 
@@ -655,20 +721,39 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   app.set_backlight(nullptr, settings.brightness_pct);
   simulate_usb_drive(app, o.maps_dir.empty() ? (std::filesystem::path(o.data_dir) / hog::MapLibrary::kDir).string()
                                              : o.maps_dir);
-  // Keep the theme and brightness the rider chooses in Settings.
-  app.set_on_display_changed([&](hog::ThemeMode mode, int brightness_pct) {
-    std::printf("theme %s, brightness %d%%\n", theme_name(mode), brightness_pct);
+  // Three made-up sensors are around to pair (Settings > Sensors), kept in sensors.json. The
+  // replay still feeds heart rate and power: the fake sensors only connect.
+  hog::FakeBleCentral radio;
+  hog::SensorManager sensors{radio, &storage, engine};
+  for (const std::string& e : sensors.load()) {
+    std::fprintf(stderr, "%s/sensors.json: %s\n", o.data_dir.c_str(), e.c_str());
+  }
+  app.set_sensors(&sensors);
+  app.set_time_settings(hog::device_settings_of(settings));
+  // Keep what the rider changes in Settings.
+  app.set_on_settings_changed([&](const hog::DeviceSettings& d) {
+    std::printf("theme %s, brightness %d%%, zone %s, %s, time %s, adjust %lld s\n",
+                d.dark_theme ? "dark" : "light", d.brightness_pct,
+                d.time_zone.empty() ? "(utc_offset_min)" : d.time_zone.c_str(),
+                d.clock_24h ? "24h" : "12h", d.time_auto ? "auto" : "manual",
+                static_cast<long long>(d.clock_adjust_s));
     std::fflush(stdout);
     const auto bytes = storage.read("settings.json");
     const std::string original = bytes ? std::string(bytes->begin(), bytes->end()) : std::string();
-    if (const auto text =
-            hog::set_display_in_settings_json(original, mode == hog::ThemeMode::kDark, brightness_pct)) {
+    if (const auto text = hog::set_device_settings_in_json(original, d)) {
       storage.write_atomic("settings.json", std::vector<std::uint8_t>(text->begin(), text->end()));
     } else {
       std::fprintf(stderr, "%s/settings.json: not saving the display over a file that has errors\n",
                    o.data_dir.c_str());
     }
   });
+  // Pretend Wi-Fi and updates: networks to join (the password for "Hog Barn" is oinkoink) and a
+  // newer release to install.
+  hog::FakeWifiRadio wifi_radio;
+  hog::WifiManager wifi{wifi_radio, &storage};
+  hog::FakeUpdater updater;
+  updater.running = "v0.4.0-sim";
+  app.set_wireless(&wifi, &updater);
   app.show_home();
   hog::ButtonDecoder buttons;
   std::unique_ptr<hog::PhoneBridge> bridge;
@@ -700,9 +785,12 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
       app.rides_synced(r.synced, sim);
     }
 
+    sensors.poll(sim);
     while (next_tick <= sim) {
       replay.advance_to(next_tick, engine);
       engine.tick(next_tick);
+      wifi_radio.step();
+      updater.step();
       app.tick(next_tick);
       next_tick += 1000;
     }

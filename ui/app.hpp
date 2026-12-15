@@ -10,16 +10,21 @@
 #include "core/nav/route_library.hpp"
 #include "core/record/recorder.hpp"
 #include "core/ride/ride_engine.hpp"
+#include "core/net/wifi_manager.hpp"
+#include "core/sensors/sensor_manager.hpp"
 #include "core/settings/settings_file.hpp"
 #include "hal/backlight.hpp"
 #include "hal/buzzer.hpp"
 #include "hal/input.hpp"
+#include "hal/updater.hpp"
 #include "ui/choice_screen.hpp"
 #include "ui/home_screen.hpp"
+#include "ui/keyboard_screen.hpp"
 #include "ui/layout.hpp"
 #include "ui/ride_screen.hpp"
 #include "ui/settings_screen.hpp"
 #include "ui/summary_screen.hpp"
+#include "ui/time_edit_screen.hpp"
 #include "ui/theme.hpp"
 
 namespace hog {
@@ -35,6 +40,16 @@ enum class AppMode {
   kRouteReceived,
   kPowerConfirm,
   kRideMenu,
+  kSensors,
+  kSensorSearch,
+  kSensorForget,
+  kDateTime,
+  kTimeZone,
+  kSetTime,
+  kWifi,         // the networks in range
+  kWifiNetwork,  // join or forget one
+  kPassword,     // typing its password
+  kUpdates,
   kUsbDrive
 };
 
@@ -42,14 +57,17 @@ enum class AppMode {
 enum class RideMenuItem { kRoutes, kSensors, kBrightness, kTheme, kClose };
 
 // Rows of the settings list, in order.
-enum class SettingsItem { kBrightness, kTheme, kRoutes, kSensors, kUsbDrive, kTurnOff };
+enum class SettingsItem { kBrightness, kTheme, kDateTime, kRoutes, kSensors, kWifi, kUpdates, kUsbDrive, kTurnOff };
+
+// Rows of the date and time page, in order.
+enum class DateTimeItem { kAuto, kSetTime, kZone, kClock };
 
 // Glue between buttons, the ride engine, the recorder and the screens.
 class App {
  public:
   // `recorder`, `buzzer` and `routes` may be null (no recording, sound or route list, for
   // tests and screenshots).
-  App(RideEngine& engine, ThemeMode initial, int utc_offset_min = 0,
+  App(RideEngine& engine, ThemeMode initial, LocalTime local = LocalTime{},
       std::vector<PageLayout> pages = default_pages(), Recorder* recorder = nullptr,
       Buzzer* buzzer = nullptr, RouteLibrary* routes = nullptr);
   App(const App&) = delete;
@@ -65,13 +83,42 @@ class App {
   // The menu a swipe down from the top of a ride page opens: routes, sensors, brightness and
   // theme without leaving the ride.
   void open_ride_menu();
+  // The Bluetooth sensors (may be null: the Sensors entries then do nothing).
+  void set_sensors(SensorManager* sensors) { sensors_ = sensors; }
+  // The paired sensors with their state, and "Add sensor", over the current screen. Opened
+  // from the settings or the ride menu; closing goes back to the screen under it.
+  void open_sensors();
+  // Searches for sensors and lists them as they are heard; tapping one pairs it.
+  void open_sensor_search();
   // The backlight (may be null) and its level, one of kBrightnessSteps, set at once.
   void set_backlight(Backlight* backlight, int brightness_pct);
   int brightness_pct() const { return brightness_pct_; }
-  // Called after the rider changes the theme or brightness, to keep it in settings.json.
-  void set_on_display_changed(std::function<void(ThemeMode, int)> f) {
-    on_display_changed_ = std::move(f);
+  // The time zone, 12/24 hours, automatic time and clock adjustment from settings.json (the
+  // theme and brightness come from the constructor and set_backlight). Also sets the engine.
+  void set_time_settings(const DeviceSettings& d);
+  // What the device itself changes, as it stands now.
+  DeviceSettings device_settings() const;
+  // Called after the rider changes a setting on the device (or the clock adjustment is learnt
+  // from GNSS time), to keep it in settings.json.
+  void set_on_settings_changed(std::function<void(const DeviceSettings&)> f) {
+    on_settings_changed_ = std::move(f);
   }
+  // Wi-Fi and firmware updates, for the Wi-Fi and Updates settings. Either may be null (the
+  // rows then say "Not available").
+  void set_wireless(WifiManager* wifi, Updater* updater) {
+    wifi_ = wifi;
+    updater_ = updater;
+  }
+  // Opens the Wi-Fi networks page or the Updates page (from settings, or directly for tests).
+  void open_wifi();
+  void open_updates();
+  KeyboardScreen* keyboard_screen() { return keyboard_.get(); }
+  // Types into the password page and presses its tick key, as a rider would (for tests).
+  void type_password(const std::string& text);
+  // Opens the date and time page (from Settings, or directly for tests and screenshots).
+  void open_date_time();
+  const LocalTime& local_time() const { return local_; }
+  const TimeEditScreen* time_edit_screen() const { return time_edit_.get(); }
   // USB drive mode (Settings > USB drive), for copying maps: `enter` hands the storage to a
   // computer over USB and returns false if it could not; `leave` takes it back (the unit
   // restarts). Without them the row says the mode is not available here.
@@ -92,6 +139,7 @@ class App {
   RideScreen& ride_screen() { return screen_; }
   const HomeScreen* home_screen() const { return home_.get(); }
   const SettingsScreen* settings_screen() const { return settings_.get(); }
+  const SettingsScreen* date_time_screen() const { return date_time_.get(); }
   ThemeMode theme() const { return theme_; }
   AppMode mode() const { return mode_; }
   std::string summary_title() const { return summary_ ? summary_->title() : std::string(); }
@@ -119,7 +167,7 @@ class App {
 
  private:
   // The screen under a question or list, shown again when it closes.
-  enum class Base { kRide, kHome, kSettings, kSummary };
+  enum class Base { kRide, kHome, kSettings, kSummary, kDateTime };
 
   void handle_ride(ButtonEvent e, Millis now);
   void handle_home(ButtonEvent e, Millis now);
@@ -139,6 +187,16 @@ class App {
   bool ride_open() const;
   void set_theme(ThemeMode mode);
   void step_brightness();
+  void handle_date_time(ButtonEvent e, Millis now);
+  void choose_date_time(int row, Millis now);
+  void handle_set_time(ButtonEvent e, Millis now);
+  void open_time_zones();
+  void open_set_time();
+  void close_set_time(bool save);
+  void back_to_settings();
+  void learn_clock_adjust();
+  void refresh_date_time_values();
+  void settings_changed();
   void toggle_theme();
   std::string ride_detail() const;
   std::string route_value() const;
@@ -150,18 +208,45 @@ class App {
   // Shows the big pause or resume alert when the ride state changes on the ride screen.
   void watch_state(Millis now);
   void open_route_picker();
+  bool sensor_mode() const;
+  void open_sensor_forget(int index);
+  void choose_sensor(int pick);
+  // "2 of 3 connected", "None paired", for the settings and the ride menu.
+  std::string sensors_value(bool short_form) const;
+  // Draws the sensor screen again when what it shows changed (once a second, from tick()).
+  void follow_sensors();
   void open_route_received(const std::string& path);
   void handle_route_choice(ButtonEvent e, Millis now);
   void stop_navigation();
   bool follow(const std::string& path);
+  void handle_wireless(ButtonEvent e, Millis now);
+  void choose_wifi(int pick);
+  void choose_wifi_network(int pick);
+  void choose_update(int pick);
+  void open_wifi_network(const std::string& ssid);
+  void open_password(const std::string& ssid);
+  void close_password(bool join, const std::string& password);
+  // Draws the Wi-Fi or Updates page again when what it shows has changed.
+  void show_wireless_page(bool force);
+  std::vector<ChoiceOption> wifi_options(std::string& subtitle) const;
+  std::vector<ChoiceOption> update_options(std::string& subtitle) const;
+  std::string wifi_value() const;
+  // Wi-Fi is on only from opening the Wi-Fi or Updates page until leaving the settings, or
+  // while an update is being written.
+  void wireless_upkeep();
+  bool on_wireless_page() const;
 
   RideEngine& engine_;
   ThemeMode theme_;
-  int utc_offset_min_;
+  LocalTime local_;
   Recorder* recorder_;
   Buzzer* buzzer_;
   Prompter prompter_;
   RouteLibrary* routes_;
+  SensorManager* sensors_ = nullptr;
+  std::uint32_t sensors_seen_ = 0;  // SensorManager::revision() when the screen was drawn
+  std::vector<BleAddress> search_shown_;  // the found sensors listed, in order
+  int forget_index_ = -1;
   std::vector<RouteEntry> picker_entries_;
   bool picker_has_stop_ = false;
   std::string received_path_;
@@ -172,11 +257,25 @@ class App {
   std::unique_ptr<HomeScreen> home_;
   std::unique_ptr<SettingsScreen> settings_;
   bool home_enabled_ = false;
+  WifiManager* wifi_ = nullptr;
+  Updater* updater_ = nullptr;
+  std::unique_ptr<KeyboardScreen> keyboard_;
+  std::string wifi_target_;              // the network on the join/forget page or the keyboard
+  std::vector<std::string> wifi_rows_;   // the network on each row of the Wi-Fi page
+  std::string shown_subtitle_;           // what the Wi-Fi or Updates page shows now
+  std::vector<ChoiceOption> shown_options_;
+  // A choice on Updates made while Wi-Fi was still joining, done once it has joined.
+  enum class PendingUpdate { kNone, kCheck, kListen };
+  PendingUpdate pending_update_ = PendingUpdate::kNone;
   Base base_ = Base::kRide;
   AppMode mode_ = AppMode::kRide;
   Backlight* backlight_ = nullptr;
   int brightness_pct_ = kDefaultBrightnessPct;
-  std::function<void(ThemeMode, int)> on_display_changed_;
+  std::function<void(const DeviceSettings&)> on_settings_changed_;
+  std::unique_ptr<SettingsScreen> date_time_;
+  std::unique_ptr<TimeEditScreen> time_edit_;
+  bool time_auto_ = true;
+  std::int64_t clock_adjust_s_ = 0;
   std::function<bool()> usb_enter_;
   std::function<void()> usb_leave_;
   bool power_off_requested_ = false;
@@ -190,6 +289,8 @@ class App {
   static constexpr Millis kReceivedTimeoutMs = 10000;
   // The ride menu and "Turn off?" close by themselves after this long without input.
   static constexpr Millis kIdleCloseMs = 10000;
+  // Mid-ride the sensor screens close by themselves after this long without input.
+  static constexpr Millis kSensorIdleCloseMs = 30000;
   Millis choice_input_at_ = 0;
   std::optional<Millis> received_since_;
 };

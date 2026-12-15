@@ -104,6 +104,8 @@ void RideEngine::reset() {
   fresh_engine.battery_pct_ = battery_pct_;
   fresh_engine.charging_ = charging_;
   fresh_engine.clock_ref_ = clock_ref_;
+  fresh_engine.clock_adjust_s_ = clock_adjust_s_;
+  fresh_engine.gps_time_ = gps_time_;
   fresh_engine.snap_ = RideSnapshot{};
   // The route stays loaded, but the next ride starts it afresh: progress, finished and the
   // distance ridden belong to the ride that ended.
@@ -199,10 +201,18 @@ void RideEngine::rebuild(Millis now) {
   s.gps_fix = fresh(last_fix_, now);
   if (last_utc_fix_) {
     const Millis since = now - last_utc_fix_->t;
-    s.utc_s = *last_utc_fix_->utc_s + (since >= 0 ? since / 1000 : 0);
-  } else if (clock_ref_) {
+    s.gps_utc_s = *last_utc_fix_->utc_s + (since >= 0 ? since / 1000 : 0);
+  }
+  if (clock_ref_) {
     const Millis since = now - clock_ref_->at;
-    s.utc_s = clock_ref_->utc_s + (since >= 0 ? since / 1000 : 0);
+    s.unit_utc_s = clock_ref_->utc_s + (since >= 0 ? since / 1000 : 0);
+  }
+  if (gps_time_ && s.gps_utc_s) {
+    s.utc_s = s.gps_utc_s;
+  } else if (s.unit_utc_s) {
+    s.utc_s = *s.unit_utc_s + clock_adjust_s_;
+  } else if (s.gps_utc_s) {
+    s.utc_s = *s.gps_utc_s + clock_adjust_s_;
   }
   s.battery_pct = battery_pct_;
   s.charging = charging_;

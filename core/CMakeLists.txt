@@ -1,10 +1,12 @@
 add_library(hog_core STATIC
   util/geo.cpp
+  util/local_time.cpp
   ride/ride_timer.cpp
   ride/distance.cpp
   ride/stats.cpp
   ride/elevation.cpp
   sensors/ble_parsers.cpp
+  sensors/sensor_manager.cpp
   ride/lap.cpp
   ride/ride_engine.cpp
   ride/fields.cpp
@@ -33,6 +35,10 @@ add_library(hog_core STATIC
   nav/navigator.cpp
   nav/prompter.cpp
   replay/replay.cpp
+  update/version.cpp
+  update/release_info.cpp
+  update/boot_guard.cpp
+  net/wifi_manager.cpp
   map/map_feature.cpp
   map/map_style.cpp
   map/map_source.cpp
@@ -44,7 +50,10 @@ add_library(hog_core STATIC
   map/map_bench.cpp
   map/map_library.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp
-  ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp)
+  ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp
+  ${PROJECT_SOURCE_DIR}/hal/fake_wireless.cpp
+  ${PROJECT_SOURCE_DIR}/hal/ble_central.cpp
+  ${PROJECT_SOURCE_DIR}/hal/fake_ble_central.cpp)
 target_include_directories(hog_core PUBLIC ${PROJECT_SOURCE_DIR})
 hog_set_warnings(hog_core)
 target_link_libraries(hog_core PRIVATE tinyxml2::tinyxml2 cjson)

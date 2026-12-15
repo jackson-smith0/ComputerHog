@@ -48,6 +48,6 @@ class SummaryScreen {
 };
 
 // "Tue 14 Nov 2023, 22:13" in local time.
-std::string format_ride_start(std::int64_t unix_s, int utc_offset_min);
+std::string format_ride_start(std::int64_t unix_s, const LocalTime& local);
 
 }  // namespace hog

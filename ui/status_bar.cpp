@@ -17,14 +17,9 @@ const char* battery_icon_for(std::optional<int> pct, bool charging) {
   return LV_SYMBOL_BATTERY_EMPTY;
 }
 
-std::string clock_text(const RideSnapshot& s, int utc_offset_min) {
+std::string clock_text(const RideSnapshot& s, const LocalTime& local) {
   if (!s.utc_s) return "--:--";
-  const long long day_s = 86400;
-  long long t = (*s.utc_s + static_cast<long long>(utc_offset_min) * 60) % day_s;
-  if (t < 0) t += day_s;
-  char buf[24];
-  std::snprintf(buf, sizeof buf, "%02lld:%02lld", t / 3600, (t / 60) % 60);
-  return buf;
+  return local.clock(*s.utc_s);
 }
 
 }  // namespace
@@ -53,15 +48,18 @@ StatusBar::StatusBar(lv_obj_t* parent) {
   lv_obj_set_style_pad_column(right, 6, 0);
   lv_obj_align(right, LV_ALIGN_RIGHT_MID, -8, 0);
 
+  wifi_ = lv_label_create(right);
   gps_ = lv_label_create(right);
   ble_ = lv_label_create(right);
   battery_icon_ = lv_label_create(right);
   battery_pct_ = lv_label_create(right);
-  for (lv_obj_t* l : {gps_, ble_, battery_icon_}) {
+  for (lv_obj_t* l : {wifi_, gps_, ble_, battery_icon_}) {
     lv_obj_set_style_text_font(l, &lv_font_montserrat_14, 0);
   }
   lv_obj_set_style_text_font(battery_pct_, &hog_text_14, 0);
   lv_obj_set_style_pad_left(battery_pct_, 0, 0);
+  lv_label_set_text(wifi_, LV_SYMBOL_WIFI);
+  lv_obj_set_hidden(wifi_, true);
   lv_label_set_text(gps_, LV_SYMBOL_GPS);
   lv_label_set_text(ble_, LV_SYMBOL_BLUETOOTH);
   lv_label_set_text(battery_icon_, "");
@@ -69,8 +67,8 @@ StatusBar::StatusBar(lv_obj_t* parent) {
   lv_label_set_text(clock_, "");
 }
 
-void StatusBar::set(const RideSnapshot& s, int utc_offset_min, const Palette& p) {
-  const std::string clock = clock_text(s, utc_offset_min);
+void StatusBar::set(const RideSnapshot& s, const LocalTime& local, const Palette& p) {
+  const std::string clock = clock_text(s, local);
   if (clock != last_clock_) {
     lv_label_set_text(clock_, clock.c_str());
     last_clock_ = clock;
@@ -90,11 +88,18 @@ void StatusBar::set(const RideSnapshot& s, int utc_offset_min, const Palette& p)
       s.hr_connected || s.power_connected || s.speed_connected || s.cadence_connected;
   lv_obj_set_style_bg_color(bar_, p.bg, 0);
   lv_obj_set_style_text_color(clock_, p.text, 0);
+  lv_obj_set_style_text_color(wifi_, p.accent, 0);
   lv_obj_set_style_text_color(gps_, s.gps_fix ? p.accent : p.text_muted, 0);
   lv_obj_set_style_text_color(ble_, any_sensor ? p.accent : p.text_muted, 0);
   const bool low = s.battery_pct && *s.battery_pct < 15 && !s.charging;
   lv_obj_set_style_text_color(battery_icon_, s.charging ? p.accent : low ? p.alert : p.text, 0);
   lv_obj_set_style_text_color(battery_pct_, low ? p.alert : p.text, 0);
+}
+
+void StatusBar::set_wifi(bool joined) {
+  if (joined == wifi_shown_) return;
+  wifi_shown_ = joined;
+  lv_obj_set_hidden(wifi_, !joined);
 }
 
 }  // namespace hog
