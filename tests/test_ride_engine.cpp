@@ -263,3 +263,19 @@ TEST_CASE("charging passes through and survives reset") {
   e.tick(2000);
   CHECK(e.snapshot().charging);
 }
+
+TEST_CASE("standing still with a wandering fix: no distance, auto-pause, no average speed") {
+  // Indoors after Start: the fix wanders a few metres a second, Doppler near 0.
+  RideEngine e{UserProfile{}};
+  e.start(0);
+  const double wander[] = {0, 3.5, -2.0, 4.0, 1.0, -3.0, 2.5, -1.5, 3.0, 0.5};
+  for (int i = 0; i < 10; ++i) {
+    GnssFix f = fix_at(i * 1000, wander[i]);
+    f.speed_mps = 0.2f;
+    e.on_gnss(f);
+    e.tick(i * 1000);
+  }
+  CHECK(e.snapshot().distance_m == doctest::Approx(0.0));
+  CHECK(e.snapshot().state == RideTimer::State::kAutoPaused);
+  CHECK((!e.snapshot().avg_speed_mps || *e.snapshot().avg_speed_mps == doctest::Approx(0.0f)));
+}
