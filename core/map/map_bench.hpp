@@ -9,7 +9,8 @@
 
 // Times street map drawing on a fixed set of Massachusetts views (Boston streets, the harbour
 // coast, parks), the way the map page draws them, so the device can report how long a redraw
-// takes with a real map. Each view is drawn twice: the first read is cold, the second warm.
+// takes with a real map. Each view is drawn twice: cold (nothing cached, read from the file)
+// and warm (the tiles already decoded in memory, as while riding through them).
 namespace hog {
 
 struct MapBenchView {

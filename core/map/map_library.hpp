@@ -37,6 +37,7 @@ class MapLibrary final : public MapSource {
   void close_files();
 
   void ways_in(const GeoBox& box, double m_per_px, MapWayVisitor& v) override;
+  void drop_cache() override;
 
  private:
   struct Map {

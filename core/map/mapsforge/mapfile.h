@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * From c606-oss (https://github.com/HighwayStar/c606-oss), main/mapfile.h at commit
- * ec9f1ee6ef88bda847091ef94180399831e63f87. Changed: subtile_mask added.
+ * ec9f1ee6ef88bda847091ef94180399831e63f87. Changed: subtile_mask and subtile_done added.
  * See core/map/mapsforge/README.md. */
 #pragma once
 #include <stdint.h>
@@ -66,6 +66,8 @@ typedef struct {
      * in the way records' sub-tile bitmap order (0x8000 = top left, row by row). Ways in
      * none of them are skipped before their coordinates are decoded. 0 = all. */
     uint16_t subtile_mask;
+    /* ComputerHog: sub-tiles already read; ways in any of them are skipped too (0 = none). */
+    uint16_t subtile_done;
     /* statistics for the last mapfile_read_tile() */
     uint32_t ways, skipped, filtered;
 } mapfile_t;

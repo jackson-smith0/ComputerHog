@@ -82,6 +82,10 @@ MapsforgeSource* MapLibrary::source_for(int map) {
   return lru->src.get();
 }
 
+void MapLibrary::drop_cache() {
+  for (Slot& s : slots_) s.src->drop_cache();
+}
+
 void MapLibrary::ways_in(const GeoBox& box, double m_per_px, MapWayVisitor& v) {
   ++uses_;
   for (std::size_t i = 0; i < maps_.size(); ++i) {

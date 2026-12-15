@@ -14,7 +14,7 @@ ComputerHog's own code in `core/map/` and `ui/`; `core/map/mapsforge_source.cpp`
 |---|---|
 | `mapfile.c` | debug files: the 32-byte way signature is read before the way's size (where the Mapsforge spec and Java reader have it), not skipped inside the way record. Found with the upstream `with_data` test file. Only debug files are affected; Geoid's and official maps have no debug info. |
 | `mapfile.c` | corrupt files: a zoom interval whose zooms are out of order or above 25 is rejected at open (a max zoom of 255 looped forever in `mapfile_read_base_tile`, whose loop now uses an `int`), and a way block whose point count needs more bytes than the record has left is rejected (a flipped byte gave 137 million points). Found by fuzzing in the PR 18 review. |
-| `mapfile.c`, `mapfile.h` | speed: `mapfile_t::subtile_mask` names the 4 x 4 sub-tiles of the base tile that are on screen, and ways the file marks as only in other sub-tiles are skipped right after their sub-tile bitmap, before anything else in them is decoded. A street view reads a few of the 16. |
+| `mapfile.c`, `mapfile.h` | speed: `mapfile_t::subtile_mask` names the 4 x 4 sub-tiles of the base tile that are on screen, and ways the file marks as only in other sub-tiles are skipped right after their sub-tile bitmap, before anything else in them is decoded. A street view reads a few of the 16. `subtile_done` skips ways in sub-tiles already read, so a cached tile can be filled in piece by piece without reading a way twice. |
 | `host/esp_err.h`, `host/esp_log.h` | ComputerHog's own: host stand-ins for the two ESP-IDF headers the reader includes |
 
 The reader keeps one shared 8 KB read buffer for all open maps, so maps must be read from one

@@ -47,6 +47,7 @@ add_library(hog_core STATIC
   map/map_renderer.cpp
   map/mapsforge_source.cpp
   map/map_reuse.cpp
+  map/map_memory.cpp
   map/map_bench.cpp
   map/map_library.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp

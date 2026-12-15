@@ -37,6 +37,7 @@ void run_map_bench(MapSource& src, std::span<const MapBenchView> views,
   for (const MapBenchView& v : views) {
     const MapCamera cam(v.center, v.heading_deg, cy / v.span_m, kViewW / 2.0 + kMargin, cy + kMargin);
     MapBenchResult r{&v, 0, 0, {}};
+    src.drop_cache();  // cold: read from the file
     std::uint64_t t0 = now_us();
     renderer.render(src, cam, canvas, true);
     r.cold_us = static_cast<std::uint32_t>(now_us() - t0);

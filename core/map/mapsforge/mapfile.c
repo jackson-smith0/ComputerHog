@@ -450,7 +450,8 @@ static esp_err_t parse_way(mapfile_t *mf, uint8_t *rec, size_t len, int32_t olat
 
     w.subtile_bitmap = pb_u16(&b);
     /* ComputerHog: ways only in sub-tiles off screen are skipped here, before any decoding */
-    if (mf->subtile_mask && !b.err && !(w.subtile_bitmap & mf->subtile_mask)) {
+    if (!b.err && ((mf->subtile_mask && !(w.subtile_bitmap & mf->subtile_mask)) ||
+                   (w.subtile_bitmap & mf->subtile_done))) {
         mf->filtered++;
         return ESP_OK;
     }

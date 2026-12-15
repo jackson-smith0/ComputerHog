@@ -38,6 +38,7 @@ extern "C" {
 
 #include "core/map/map_bench.hpp"
 #include "core/map/map_library.hpp"
+#include "core/map/map_memory.hpp"
 #include "core/nav/route_library.hpp"
 #include "core/net/wifi_manager.hpp"
 #include "core/record/recorder.hpp"
@@ -190,6 +191,9 @@ extern "C" void app_main(void) {
   if (emmc) {
     storage = std::make_unique<hog::FatStorage>(kDataDir);
     // Street maps: Mapsforge .map files in computerhog/maps, drawn under the route.
+    // Decoded map tiles live in PSRAM, keeping internal RAM for Wi-Fi and Bluetooth.
+    hog::set_map_memory({[](std::size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); },
+                         [](void* p) { heap_caps_free(p); }});
     const std::string maps_dir = std::string(kDataDir) + "/" + hog::MapLibrary::kDir;
     const std::size_t n = maps.open_dir(maps_dir);
     ESP_LOGI(TAG, "%u street map(s) in %s", static_cast<unsigned>(n), maps_dir.c_str());

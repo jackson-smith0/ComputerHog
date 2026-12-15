@@ -52,6 +52,8 @@ class MapSource {
   // Calls `v` for every way that may touch `box` (extra ones are fine). `m_per_px` lets a source
   // pick a coarser level of detail when zoomed out.
   virtual void ways_in(const GeoBox& box, double m_per_px, MapWayVisitor& v) = 0;
+  // Forgets anything kept in memory from earlier reads (for timing a cold read).
+  virtual void drop_cache() {}
 
  protected:
   ~MapSource() = default;
