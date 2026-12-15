@@ -25,7 +25,8 @@ list and turns the device off. Date and time picks the time zone (summer time fo
 
 A short press of **Power** puts the display to sleep (backlight off, touch ignored). Any button wakes
 it, and that press does nothing else, so a ride can't be paused, lapped or ended on a dark screen.
-With no ride running, the display also sleeps after a minute without a touch or press. Holding
+With no ride running, the display also sleeps after a minute without a touch or press. During a
+ride, a turn or off-course cue lights a sleeping display for 15 seconds. Holding
 **Power** anywhere asks before switching off, even on a dark screen, and saves a ride that is open.
 During a ride, swipe down from the top of the screen for the ride menu: routes, sensors, brightness and
 theme, while the ride keeps recording. Start and Lap still pause and lap (and close the menu), and it

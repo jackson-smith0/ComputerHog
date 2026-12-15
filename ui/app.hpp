@@ -108,6 +108,8 @@ class App {
   void sleep_display();
   void wake_display();
   static constexpr Millis kSleepAfterMs = 60000;
+  // How long a turn or off-course cue lights a sleeping display.
+  static constexpr Millis kCueWakeMs = 15000;
 
   // A long Power press asks to switch off, from any screen; holding it again on that question
   // confirms. Everything else goes to the screen showing.
@@ -232,6 +234,7 @@ class App {
   std::int64_t clock_adjust_s_ = 0;
   bool power_off_requested_ = false;
   bool asleep_ = false;
+  std::optional<Millis> cue_wake_until_;
   std::optional<Millis> last_input_;  // the last button press (touches are counted by LVGL)
   Millis last_now_ = 0;  // for taps, which come without a time
   std::unique_ptr<ChoiceScreen> choice_;

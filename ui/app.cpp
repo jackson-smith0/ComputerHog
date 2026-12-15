@@ -81,14 +81,14 @@ void App::handle(ButtonEvent e, Millis now) {
   last_now_ = now;
   choice_input_at_ = now;
   last_input_ = now;
+  cue_wake_until_.reset();  // a press keeps a display a cue woke lit
   if (asleep_) {
     // A press on a dark screen only wakes it, so a ride can't be paused, lapped or ended by
     // accident. A Power hold still goes on to ask about turning off.
     wake_display();
-    if (!(e.key == Key::kPower && e.press == Press::kLong)) {
-      refresh();
-      return;
-    }
+    if (e.key == Key::kPower && e.press == Press::kLong) open_power_confirm();  // never off at once
+    refresh();
+    return;
   }
   if (e.key == Key::kPower) {
     // Power is only ever power: a press puts the display to sleep, a hold asks to switch off
@@ -728,7 +728,9 @@ namespace {
 // press anything.
 void enable_touch(bool on) {
   for (lv_indev_t* i = lv_indev_get_next(nullptr); i != nullptr; i = lv_indev_get_next(i)) {
-    if (lv_indev_get_type(i) == LV_INDEV_TYPE_POINTER) lv_indev_enable(i, on);
+    if (lv_indev_get_type(i) != LV_INDEV_TYPE_POINTER) continue;
+    if (!on) lv_indev_reset(i, nullptr);  // a finger on the glass mustn't click on waking
+    lv_indev_enable(i, on);
   }
 }
 
@@ -736,6 +738,9 @@ void enable_touch(bool on) {
 
 void App::sleep_display() {
   if (asleep_) return;
+  // "Turn off?" and the ride menu close first, so nothing is left waiting for an answer the
+  // rider can't see.
+  if (mode_ == AppMode::kPowerConfirm || mode_ == AppMode::kRideMenu) close_choice();
   asleep_ = true;
   if (backlight_ != nullptr) backlight_->set_pct(0);
   enable_touch(false);
@@ -1157,6 +1162,16 @@ void App::tick(Millis now) {
   }
   const int beeps = prompter_.update(engine_.snapshot(), now);
   if (beeps > 0 && buzzer_ != nullptr) buzzer_->beep(beeps);
+  // A turn or off-course cue lights a sleeping display for a while, then it goes dark again
+  // unless the rider pressed something.
+  if (beeps > 0 && asleep_) {
+    wake_display();
+    cue_wake_until_ = now + kCueWakeMs;
+  }
+  if (cue_wake_until_ && now >= *cue_wake_until_) {
+    cue_wake_until_.reset();
+    sleep_display();
+  }
   screen_.show_nav(prompter_.prompt(), engine_.profile().units);
   refresh();
 }

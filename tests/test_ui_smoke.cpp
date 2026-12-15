@@ -1788,3 +1788,43 @@ TEST_CASE("ui: display sleeps after a minute without input when no ride is runni
   CHECK(app.mode() == hog::AppMode::kSettings);
   lv_indev_delete(indev);
 }
+
+TEST_CASE("ui: Power tap with Turn off? open, then a hold, asks again and does not turn off") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 1000);  // ride running
+  app.handle({hog::Key::kPower, hog::Press::kLong}, 2000);
+  REQUIRE(app.mode() == hog::AppMode::kPowerConfirm);
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 3000);  // sleep: the question closes
+  CHECK(app.asleep());
+  CHECK(app.mode() == hog::AppMode::kRide);
+  app.handle({hog::Key::kPower, hog::Press::kLong}, 4000);  // wakes and asks again
+  CHECK_FALSE(app.asleep());
+  CHECK(app.mode() == hog::AppMode::kPowerConfirm);
+  CHECK_FALSE(app.power_off_requested());
+  app.handle({hog::Key::kPower, hog::Press::kLong}, 5000);  // the answer, on a lit screen
+  CHECK(app.power_off_requested());
+}
+
+TEST_CASE("ui: a turn cue lights a sleeping display for a while") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(nav_route());
+  hog::App app{engine, hog::ThemeMode::kDark};
+  hog::Replay r = nav_replay();
+  nav_ride(app, engine, r, 0, 0);  // starts the ride
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 500);
+  REQUIRE(app.asleep());
+  int woke_at = -1;
+  for (int s = 1; s <= 560 && woke_at < 0; ++s) {
+    nav_ride(app, engine, r, s, s);
+    if (!app.asleep()) woke_at = s;
+  }
+  REQUIRE(woke_at > 0);  // the first turn cue
+  CHECK(woke_at > 500);   // about 200 m before the first right
+  nav_ride(app, engine, r, woke_at + 1, woke_at + 14);
+  CHECK_FALSE(app.asleep());
+  nav_ride(app, engine, r, woke_at + 15, woke_at + 15);
+  CHECK(app.asleep());  // dark again, as the rider left it
+}
