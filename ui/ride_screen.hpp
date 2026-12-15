@@ -53,6 +53,13 @@ class RideScreen {
   void hide_banner();
   bool banner_visible() const;
   std::string banner_text() const;
+  // A large alert when the ride pauses (yellow, pause bars) or resumes (green, play
+  // triangle). The small chip in the status bar stays as the lasting sign.
+  enum class StateAlert { kPaused, kAutoPaused, kResumed };
+  void show_state_alert(StateAlert kind);
+  void hide_state_alert();
+  bool state_alert_visible() const;
+  std::string state_alert_text() const;
   // The floating navigation banner, shown over whichever page is up.
   void show_nav(const NavPrompt& p, Units units);
   bool nav_visible() const;
@@ -70,6 +77,7 @@ class RideScreen {
   void build_pages(const std::vector<PageLayout>& layouts);
 
   static void on_gesture(lv_event_t* e);
+  static void draw_alert_icon(lv_event_t* e);
   void show_page(int index);
   void apply_chip(RideTimer::State state);
   void apply_theme_to_frame();
@@ -93,6 +101,11 @@ class RideScreen {
   lv_obj_t* banner_;
   lv_obj_t* banner_title_;
   lv_obj_t* banner_value_;
+  lv_obj_t* alert_;
+  lv_obj_t* alert_icon_;
+  lv_obj_t* alert_label_;
+  StateAlert alert_kind_ = StateAlert::kPaused;
+  lv_color_t alert_ink_{};
   std::optional<RideTimer::State> chip_state_;
   RideSnapshot last_;
   const RideEngine* engine_ = nullptr;

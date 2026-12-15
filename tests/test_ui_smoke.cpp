@@ -13,6 +13,7 @@
 #include "hal/buzzer.hpp"
 #include "nav_fixtures.hpp"
 #include "core/ride/ride_engine.hpp"
+#include "core/util/geo.hpp"
 #include "hal/mem_storage.hpp"
 #include "ui/app.hpp"
 #include "ui/field_view.hpp"
@@ -143,8 +144,8 @@ TEST_CASE("the state chip sits in the status bar and replaces the page dots") {
   hog::App app{engine, hog::ThemeMode::kLight};  // Idle: PRESS START
   lv_obj_t* root = app.ride_screen().root();
   lv_obj_update_layout(root);
-  lv_obj_t* chip = lv_obj_get_child(root, -2);  // the lap banner is the last child
-  lv_obj_t* dots = lv_obj_get_child(root, -3);
+  lv_obj_t* chip = lv_obj_get_child(root, -3);  // then the lap banner and the pause alert
+  lv_obj_t* dots = lv_obj_get_child(root, -4);
   CHECK(std::string(lv_label_get_text(chip)) == "PRESS START");
   CHECK_FALSE(lv_obj_is_hidden(chip));
   CHECK(lv_obj_get_y(chip) >= 0);
@@ -920,4 +921,89 @@ TEST_CASE("ui: the battery icon turns into a charging bolt while charging") {
   bar.set(s, 0, p);
   CHECK(std::string(bar.battery_symbol()) == LV_SYMBOL_BATTERY_EMPTY);
   lv_obj_delete(scr);
+}
+
+TEST_CASE("ui: pausing shows a big Paused alert, resuming a big Resumed one, each for 2 s") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.refresh();
+  hog::RideScreen& screen = app.ride_screen();
+
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // start: no alert
+  CHECK_FALSE(screen.state_alert_visible());
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 10000);  // pause
+  REQUIRE(screen.state_alert_visible());
+  CHECK(screen.state_alert_text() == "PAUSED");
+  lv_refr_now(nullptr);  // draws the pause bars
+  engine.tick(11000);
+  app.tick(11000);
+  CHECK(screen.state_alert_visible());
+  engine.tick(12000);
+  app.tick(12000);
+  CHECK_FALSE(screen.state_alert_visible());
+
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 20000);  // resume
+  REQUIRE(screen.state_alert_visible());
+  CHECK(screen.state_alert_text() == "RESUMED");
+  lv_refr_now(nullptr);  // draws the play triangle
+  engine.tick(22000);
+  app.tick(22000);
+  CHECK_FALSE(screen.state_alert_visible());
+
+  // Ending the ride pauses it for the Save/Discard question: no alert on the way there, and
+  // Resume from the question shows the green one on the ride screen.
+  app.handle({hog::Key::kStart, hog::Press::kLong}, 30000);
+  REQUIRE(app.mode() == hog::AppMode::kEndPrompt);
+  CHECK_FALSE(screen.state_alert_visible());
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 31000);  // Discard
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 31000);  // Resume
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 31000);
+  REQUIRE(app.mode() == hog::AppMode::kRide);
+  CHECK(screen.state_alert_visible());
+  CHECK(screen.state_alert_text() == "RESUMED");
+}
+
+TEST_CASE("ui: auto-pause shows the Auto pause alert, riding on shows Resumed") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kLight};
+  app.refresh();
+  const hog::RideScreen& screen = app.ride_screen();
+  const hog::LatLon origin{45.0, 7.0};
+  double north = 0;
+  auto second = [&](hog::Millis t, float speed) {
+    hog::GnssFix f{};
+    f.t = t;
+    f.valid = true;
+    north += speed;
+    f.pos = hog::offset_north_m(origin, north);
+    f.speed_mps = speed;
+    f.hdop = 0.9f;
+    f.sats = 12;
+    engine.on_gnss(f);
+    engine.tick(t);
+    app.tick(t);
+  };
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
+  hog::Millis t = 1000;
+  for (; t <= 10000; t += 1000) second(t, 8.0f);
+  CHECK_FALSE(screen.state_alert_visible());
+
+  // Stopped: auto-pause after 3 s shows the alert, which goes 2 s later.
+  bool shown = false;
+  for (; engine.snapshot().state != hog::RideTimer::State::kAutoPaused && t <= 20000; t += 1000) {
+    second(t, 0.0f);
+  }
+  REQUIRE(engine.snapshot().state == hog::RideTimer::State::kAutoPaused);
+  shown = screen.state_alert_visible() && screen.state_alert_text() == "AUTO PAUSE";
+  CHECK(shown);
+  second(t += 1000, 0.0f);
+  second(t += 1000, 0.0f);
+  CHECK_FALSE(screen.state_alert_visible());
+
+  second(t += 1000, 8.0f);  // riding again
+  REQUIRE(engine.snapshot().state == hog::RideTimer::State::kRunning);
+  CHECK(screen.state_alert_visible());
+  CHECK(screen.state_alert_text() == "RESUMED");
 }

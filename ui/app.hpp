@@ -72,6 +72,8 @@ class App {
   void save(Millis now);
   void discard(Millis now);
   void back_to_ride();
+  // Shows the big pause or resume alert when the ride state changes on the ride screen.
+  void watch_state(Millis now);
   void open_route_picker();
   void open_route_received(const std::string& path);
   void handle_route_choice(ButtonEvent e, Millis now);
@@ -97,6 +99,8 @@ class App {
   std::unique_ptr<SummaryScreen> summary_;
   std::string summary_ride_;  // the file name (no folder) of the ride on the summary, if saved
   std::optional<Millis> banner_until_;
+  std::optional<RideTimer::State> seen_state_;
+  std::optional<Millis> alert_until_;
   static constexpr Millis kReceivedTimeoutMs = 10000;
   std::optional<Millis> received_since_;
 };
