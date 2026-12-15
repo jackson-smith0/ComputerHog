@@ -40,20 +40,22 @@
 
 These need only the unit, a USB-C data cable and a computer. Nothing is written to the device.
 
-- [ ] **D1.** Unbox and charge. Do not install the Geoid app, pair the unit or accept any firmware update: a newer vendor build could lock the chip or change the partition layout.
-- [ ] **D2.** On the computer: `git pull`, then `pip install -r tools/device/requirements.txt` (Python 3.10 or newer).
-- [ ] **D3.** Switch the unit on and plug it in. Find its port: Linux `/dev/ttyACM0`, macOS `ls /dev/cu.usbmodem*`, Windows Device Manager (COM port). Close anything else that has the port open.
-- [ ] **D4.** Run `python3 tools/device/first_contact.py -p <port>`. It takes a few minutes. If esptool cannot connect: another cable or port, or hold all three buttons for a few seconds and run it again at once.
-- [ ] **D5.** If it ends with `STOP: this unit is locked, return it`, stop here and return the unit. If it stops for another reason, send `report.txt` from the new `backups/` folder.
-- [ ] **D6.** When it ends with `Done: every check passed`, copy the whole `backups/<date>-<MAC>/` folder to two places (for example a cloud drive and a USB stick), and send `report.txt` in the thread. The unit restarts into the stock firmware.
+- [x] **D1.** Unbox and charge. Do not install the Geoid app, pair the unit or accept any firmware update: a newer vendor build could lock the chip or change the partition layout.
+- [x] **D2.** On the computer: `git pull`, then `pip install -r tools/device/requirements.txt` (Python 3.10 or newer).
+- [x] **D3.** Switch the unit on and plug it in. Find its port: Linux `/dev/ttyACM0`, macOS `ls /dev/cu.usbmodem*`, Windows Device Manager (COM port). Close anything else that has the port open.
+- [x] **D4.** Run `python3 tools/device/first_contact.py -p <port>`. It takes a few minutes. If esptool cannot connect: another cable or port, or hold all three buttons for a few seconds and run it again at once.
+- [x] **D5.** If it ends with `STOP: this unit is locked, return it`, stop here and return the unit. If it stops for another reason, send `report.txt` from the new `backups/` folder.
+- [x] **D6.** When it ends with `Done: every check passed`, copy the whole `backups/<date>-<MAC>/` folder to two places (for example a cloud drive and a USB stick), and send `report.txt` in the thread. The unit restarts into the stock firmware.
+
+Result (2026-12-15, Jackson): ESP32-S3 rev v0.2, 8 MB PSRAM, 16 MB flash, secure boot and flash encryption off, all 16 MB backed up and verified per partition, vendor firmware boots from `ota_0`, `ota_1` empty. On macOS the port (`/dev/cu.usbmodem1101`) only appears once the unit is on and macOS has allowed the accessory; Homebrew Python needs a virtual environment (`python3 -m venv .venv`).
 
 ### Task 1: First boot
 
 **Files:** none unless something fails.
 
-- [ ] **D7 (Jackson).** `python3 tools/device/flash_app.py -p <port> --dry-run`; send the printed partition table. Expected: `ota_0` at `0x20000`, size `0x7d0000`.
+- [x] **D7 (Jackson).** Partition table: `first_contact.py` already listed it (`ota_0` at `0x20000`, size `0x7d0000`). D8 starts with `flash_app.py --dry-run` as a final check.
 - [ ] **D8 (Jackson).** Get `computerhog.bin` from the latest green CI run (artifact `computerhog-cc700pro`) or `tools/build_firmware.sh`, then `python3 tools/device/flash_app.py -p <port> --app computerhog.bin`.
-- [ ] **D9 (Jackson).** Open the log: `python3 -m serial.tools.miniterm <port> 115200` (or `idf.py -p <port> monitor`). Send the first 200 lines and a photo of the screen.
+- [ ] **D9 (Jackson).** Record the boot log: `python3 tools/device/boot_log.py -p <port>` restarts the unit and saves `boot-<date>.log` (a terminal opened after the restart misses the first second, because the USB port drops off while the chip restarts). Send the first 200 lines and a photo of the screen.
 - [ ] **D10 (Jackson).** Restore drill, before going further: `python3 tools/device/flash_app.py -p <port> --restore backups/<folder>` (writes back the saved `ota_0` and `otadata`); confirm the stock firmware starts with its settings; then flash ComputerHog again (D8).
 - [ ] **Step 1:** From the log, check: PSRAM about 8 MB free, `ST7789 240x320 on i80x8`, touch `CST328 at 0x5A`, the helper chip answers the power-on command (no shutdown after a few seconds), eMMC mounted, `NMEA detected at 115200 baud`. Each one that fails becomes its own fix with a host test where possible.
 - [ ] **Step 2:** If the unit boot-loops or stays dark: restore (D10) and compare against c606-oss's `cc700pro` build on the same unit to separate a driver problem from a glue problem.
