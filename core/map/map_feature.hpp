@@ -24,6 +24,8 @@ enum class MapFeature : std::uint8_t {
   kRiver,
   kStream,
   // areas (filled when the way is closed)
+  kSea,   // natural=sea: sea polygons of official Mapsforge maps, drawn first
+  kLand,  // natural=nosea: land on top of the sea
   kWater,
   kPark,
   kWood,
