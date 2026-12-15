@@ -10,6 +10,7 @@
 #include "core/nav/route_library.hpp"
 #include "core/record/recorder.hpp"
 #include "core/ride/ride_engine.hpp"
+#include "core/sensors/sensor_manager.hpp"
 #include "core/settings/settings_file.hpp"
 #include "hal/backlight.hpp"
 #include "hal/buzzer.hpp"
@@ -36,6 +37,9 @@ enum class AppMode {
   kRouteReceived,
   kPowerConfirm,
   kRideMenu,
+  kSensors,
+  kSensorSearch,
+  kSensorForget,
   kDateTime,
   kTimeZone,
   kSetTime
@@ -71,6 +75,13 @@ class App {
   // The menu a swipe down from the top of a ride page opens: routes, sensors, brightness and
   // theme without leaving the ride.
   void open_ride_menu();
+  // The Bluetooth sensors (may be null: the Sensors entries then do nothing).
+  void set_sensors(SensorManager* sensors) { sensors_ = sensors; }
+  // The paired sensors with their state, and "Add sensor", over the current screen. Opened
+  // from the settings or the ride menu; closing goes back to the screen under it.
+  void open_sensors();
+  // Searches for sensors and lists them as they are heard; tapping one pairs it.
+  void open_sensor_search();
   // The backlight (may be null) and its level, one of kBrightnessSteps, set at once.
   void set_backlight(Backlight* backlight, int brightness_pct);
   int brightness_pct() const { return brightness_pct_; }
@@ -169,6 +180,13 @@ class App {
   // Shows the big pause or resume alert when the ride state changes on the ride screen.
   void watch_state(Millis now);
   void open_route_picker();
+  bool sensor_mode() const;
+  void open_sensor_forget(int index);
+  void choose_sensor(int pick);
+  // "2 of 3 connected", "None paired", for the settings and the ride menu.
+  std::string sensors_value(bool short_form) const;
+  // Draws the sensor screen again when what it shows changed (once a second, from tick()).
+  void follow_sensors();
   void open_route_received(const std::string& path);
   void handle_route_choice(ButtonEvent e, Millis now);
   void stop_navigation();
@@ -181,6 +199,10 @@ class App {
   Buzzer* buzzer_;
   Prompter prompter_;
   RouteLibrary* routes_;
+  SensorManager* sensors_ = nullptr;
+  std::uint32_t sensors_seen_ = 0;  // SensorManager::revision() when the screen was drawn
+  std::vector<BleAddress> search_shown_;  // the found sensors listed, in order
+  int forget_index_ = -1;
   std::vector<RouteEntry> picker_entries_;
   bool picker_has_stop_ = false;
   std::string received_path_;
@@ -211,6 +233,8 @@ class App {
   static constexpr Millis kReceivedTimeoutMs = 10000;
   // The ride menu and "Turn off?" close by themselves after this long without input.
   static constexpr Millis kIdleCloseMs = 10000;
+  // Mid-ride the sensor screens close by themselves after this long without input.
+  static constexpr Millis kSensorIdleCloseMs = 30000;
   Millis choice_input_at_ = 0;
   std::optional<Millis> received_since_;
 };

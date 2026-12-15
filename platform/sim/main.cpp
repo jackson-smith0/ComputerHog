@@ -21,6 +21,8 @@
 #include "core/nav/route_library.hpp"
 #include "core/record/recorder.hpp"
 #include "core/replay/replay.hpp"
+#include "core/sensors/sensor_manager.hpp"
+#include "hal/fake_ble_central.hpp"
 #include "core/ride/ride_engine.hpp"
 #include "core/settings/settings_file.hpp"
 #include "hal/buzzer.hpp"
@@ -364,6 +366,34 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     app.open_settings();
     app.handle({hog::Key::kPower, hog::Press::kLong}, t);
     if (!shot("TURNOFF")) return 1;
+    app.handle({hog::Key::kLap, hog::Press::kLong}, t);  // Cancel
+
+    // Settings > Sensors: searching finds the three made-up sensors, the strap and the power
+    // meter are paired and connect, the speed sensor is paired but away.
+    hog::FakeBleCentral radio;
+    hog::SensorManager sensors{radio, nullptr, engine};
+    app.set_sensors(&sensors);
+    hog::Millis bt = t;
+    auto settle = [&](int polls) {
+      for (int i = 0; i < polls; ++i) {
+        bt += 200;
+        sensors.poll(bt);
+      }
+      app.tick(bt);
+    };
+    app.open_sensors();
+    app.open_sensor_search();
+    settle(3);
+    app.handle({hog::Key::kLap, hog::Press::kShort}, bt);  // from Cancel round to the strap
+    if (!shot("ADDSENSOR")) return 1;
+    for (std::size_t d = 0; d < 3; ++d) sensors.pair(radio.devices()[d].address);
+    radio.set_in_range(2, false);
+    settle(20);
+    app.open_sensors();
+    app.handle({hog::Key::kLap, hog::Press::kShort}, bt);  // from Add sensor round to the strap
+    app.handle({hog::Key::kLap, hog::Press::kShort}, bt);
+    if (!shot("SENSORS")) return 1;
+    app.set_sensors(nullptr);
   }
   std::printf("wrote 22 flow screenshots to %s\n", o.out.c_str());
   return 0;
@@ -645,6 +675,14 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   hog::App app{engine, theme, settings.utc_offset_min, rider_pages(o), &recorder, &buzzer, &routes};
   app.set_active_route_name(route_name);
   app.set_backlight(nullptr, settings.brightness_pct);
+  // Three made-up sensors are around to pair (Settings > Sensors), kept in sensors.json. The
+  // replay still feeds heart rate and power: the fake sensors only connect.
+  hog::FakeBleCentral radio;
+  hog::SensorManager sensors{radio, &storage, engine};
+  for (const std::string& e : sensors.load()) {
+    std::fprintf(stderr, "%s/sensors.json: %s\n", o.data_dir.c_str(), e.c_str());
+  }
+  app.set_sensors(&sensors);
   app.set_time_settings(hog::device_settings_of(settings));
   // Keep what the rider changes in Settings.
   app.set_on_settings_changed([&](const hog::DeviceSettings& d) {
@@ -694,6 +732,7 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
       app.rides_synced(r.synced, sim);
     }
 
+    sensors.poll(sim);
     while (next_tick <= sim) {
       replay.advance_to(next_tick, engine);
       engine.tick(next_tick);
