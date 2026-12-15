@@ -21,7 +21,12 @@ Home, settings and switching off. The device starts on home: tap **Ride** or **S
 **Lap** and choose with **Start**). Settings sets the brightness, theme, date and time, opens the route
 list and turns the device off. Date and time picks the time zone (summer time follows by itself), a 12 or
 24-hour clock, and whether the time comes from GPS. With GPS time off, Set by hand moves the clock with
-- and + buttons. The unit's own clock can't be written, so the device saves how far it is off instead. Holding **Power** anywhere asks before switching off, and saves a ride that is open.
+- and + buttons. The unit's own clock can't be written, so the device saves how far it is off instead.
+
+A short press of **Power** puts the display to sleep (backlight off, touch ignored). Any button wakes
+it, and that press does nothing else, so a ride can't be paused, lapped or ended on a dark screen.
+With no ride running, the display also sleeps after a minute without a touch or press. Holding
+**Power** anywhere asks before switching off, even on a dark screen, and saves a ride that is open.
 During a ride, swipe down from the top of the screen for the ride menu: routes, sensors, brightness and
 theme, while the ride keeps recording. Start and Lap still pause and lap (and close the menu), and it
 closes by itself after 10 seconds, as "Turn off?" does.
@@ -281,7 +286,7 @@ Keys stand in for the three buttons:
 
 | Key | Button | Short press | Long press (hold 1 s) |
 |---|---|---|---|
-| `1` | Power | Nothing | Turn off? (hold again to confirm) |
+| `1` | Power | Display sleep; any key wakes it | Turn off? (hold again to confirm) |
 | `2` | Lap | Lap during a ride, previous page otherwise; next option in lists | Next page during a ride, home otherwise |
 | `3` | Start | Start, pause or resume | End the ride: Save, Discard or Resume |
 
