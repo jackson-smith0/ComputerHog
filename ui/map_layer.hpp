@@ -18,6 +18,11 @@ namespace hog {
 void set_map_source(MapSource* src);
 MapSource* map_source();
 
+// Called after every street redraw with its statistics and how long it took, so the device can
+// log draw times. Null (the default) logs nothing.
+using MapRenderLog = void (*)(const MapRenderStats& stats, std::uint32_t us);
+void set_map_render_log(MapRenderLog log);
+
 class MapLayer {
  public:
   // A w x h layer inside `parent`, which must clip its children.

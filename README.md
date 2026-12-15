@@ -78,6 +78,11 @@ shows each route's distance and climbing; "Stop navigation" ends the current one
 - **New fields** for any page: distance to the next turn (TURN), distance left on the route (TO GO),
   climbing left on the route (ASC LEFT), arrival time at your moving average speed (ARRIVE), distance to the
   top of the climb (CLIMB LEFT) and climbing left on it (CLIMB GAIN). They show "--" with no route.
+- **Street maps.** With a Mapsforge `.map` file in `computerhog/maps/` the map page draws the streets,
+  paths, parks and water under the route. Free maps of each US state and country are at
+  [download.mapsforge.org](https://download.mapsforge.org/maps/v5/) (Massachusetts is about 200 MB). To
+  copy one on, open **Settings**, then **USB drive**: the unit shows up on your computer as a disk. Put the
+  file in `computerhog/maps`, eject the disk, and choose **Done**; the unit restarts with the new map.
 
 ## Sync rides to Strava
 

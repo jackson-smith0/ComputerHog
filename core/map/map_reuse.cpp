@@ -20,4 +20,12 @@ MapReuse map_reuse(const std::optional<MapFrame>& drawn, const MapFrame& now, do
   return {false, dx, dy};
 }
 
+float steady_heading(std::optional<float> shown, float course_deg, float hold_deg) {
+  if (!shown) return course_deg;
+  float d = std::fmod(course_deg - *shown, 360.0f);
+  if (d > 180) d -= 360;
+  if (d < -180) d += 360;
+  return std::fabs(d) > hold_deg ? course_deg : *shown;
+}
+
 }  // namespace hog

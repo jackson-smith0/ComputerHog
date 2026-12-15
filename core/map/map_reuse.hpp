@@ -26,4 +26,10 @@ struct MapReuse {
 MapReuse map_reuse(const std::optional<MapFrame>& drawn, const MapFrame& now, double cx, double cy,
                    float max_shift_px, float max_turn_deg);
 
+// The heading the map page turns to. GNSS course wobbles by a few degrees every second, which
+// would redraw the streets on every fix and twist them against the route line between redraws.
+// The shown heading stays put until the course moves more than `hold_deg` from it, then jumps
+// to the course; the route line and the streets both use it.
+float steady_heading(std::optional<float> shown, float course_deg, float hold_deg);
+
 }  // namespace hog

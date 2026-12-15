@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "core/map/map_reuse.hpp"
 #include "core/nav/climbs.hpp"
 #include "core/nav/route_geometry.hpp"
 #include "core/ride/fields.hpp"
@@ -226,7 +227,10 @@ void MapView::update(const RideSnapshot& s, const Navigator* nav, const Palette&
   lv_obj_set_style_bg_color(map_, p.bg, 0);
   lv_obj_set_style_bg_opa(map_, LV_OPA_COVER, 0);
   const double ahead = choose_map_span(s.turn_distance_m, s.speed_mps);
-  const float heading = s.heading_deg.value_or(0);
+  // Heading up, held steady against GNSS course wobble so the streets are not redrawn on every
+  // fix (core/map/map_reuse.hpp).
+  const float heading = steady_heading(view_heading_, s.heading_deg.value_or(0), kHeadingHoldDeg);
+  view_heading_ = heading;
   const MapGeometry g = map_geometry(nav->course(), *s.rider_pos, heading, s.route_along_m, ahead, w_, mh);
   // Streets under the route, with the same projection as map_geometry().
   const double rider_y = 3.0 * mh / 4.0;

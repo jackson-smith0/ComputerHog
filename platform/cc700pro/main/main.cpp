@@ -3,10 +3,13 @@
 // ComputerHog's ride engine, recorder and screens on them, the way platform/sim/main.cpp runs
 // them on SDL.
 
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
+
+#include <sys/stat.h>
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -28,9 +31,11 @@ extern "C" {
 #include "nrf_link.h"
 #include "sdcard.h"
 #include "touch.h"
+#include "usb_msc.h"
 #include "ui_port.h"
 }
 
+#include "core/map/map_bench.hpp"
 #include "core/map/map_library.hpp"
 #include "core/nav/route_library.hpp"
 #include "core/record/recorder.hpp"
@@ -111,6 +116,35 @@ void switch_off() {
   for (;;) vTaskDelay(portMAX_DELAY);
 }
 
+// Every street redraw on the map page, with how long it took (the PR 21 timing check).
+void log_map_render(const hog::MapRenderStats& st, std::uint32_t us) {
+  ESP_LOGI("map", "redraw %lu ms: %lu ways, %lu drawn, %lu points", static_cast<unsigned long>(us / 1000),
+           static_cast<unsigned long>(st.ways), static_cast<unsigned long>(st.drawn),
+           static_cast<unsigned long>(st.points));
+}
+
+// With a file named "benchmark" in computerhog/maps, times the street map on fixed
+// Massachusetts views at boot and logs the results (core/map/map_bench.hpp).
+void run_map_benchmark_if_asked(hog::MapLibrary& maps, const std::string& maps_dir) {
+  struct stat st{};
+  if (maps.size() == 0 || stat((maps_dir + "/benchmark").c_str(), &st) != 0) return;
+  ESP_LOGI("map", "benchmark: %u map(s), first %s", static_cast<unsigned>(maps.size()), maps.name(0).c_str());
+  std::uint32_t worst = 0;
+  hog::run_map_bench(
+      maps, hog::map_bench_views(), [] { return static_cast<std::uint64_t>(esp_timer_get_time()); },
+      [&worst](const hog::MapBenchResult& r) {
+        worst = std::max({worst, r.cold_us, r.warm_us});
+        ESP_LOGI("map", "benchmark %-24s cold %4lu ms, warm %4lu ms: %lu ways, %lu drawn, %lu points",
+                 r.view->name, static_cast<unsigned long>(r.cold_us / 1000),
+                 static_cast<unsigned long>(r.warm_us / 1000), static_cast<unsigned long>(r.stats.ways),
+                 static_cast<unsigned long>(r.stats.drawn), static_cast<unsigned long>(r.stats.points));
+      });
+  ESP_LOGI("map", "benchmark done: worst %lu ms; free PSRAM %u KB, internal %u KB",
+           static_cast<unsigned long>(worst / 1000),
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+}
+
 }  // namespace
 
 extern "C" void app_main(void) {
@@ -118,6 +152,9 @@ extern "C" void app_main(void) {
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 
+  // After a crash in USB drive mode the USB port may still be routed to TinyUSB: give it back
+  // to the USB serial console (c606-oss does the same at boot).
+  usb_phy_route_to_serial_jtag();
   ESP_ERROR_CHECK(backlight_init());
   ESP_ERROR_CHECK(lcd_init());
   touch_init();  // optional: logs and carries on without touch
@@ -129,13 +166,16 @@ extern "C" void app_main(void) {
 
   std::unique_ptr<hog::Storage> storage;
   static hog::MapLibrary maps;
-  if (sdcard_mount() == ESP_OK) {
+  const bool emmc = sdcard_mount() == ESP_OK;
+  if (emmc) {
     storage = std::make_unique<hog::FatStorage>(kDataDir);
     // Street maps: Mapsforge .map files in computerhog/maps, drawn under the route.
     const std::string maps_dir = std::string(kDataDir) + "/" + hog::MapLibrary::kDir;
     const std::size_t n = maps.open_dir(maps_dir);
     ESP_LOGI(TAG, "%u street map(s) in %s", static_cast<unsigned>(n), maps_dir.c_str());
     if (n > 0) hog::set_map_source(&maps);
+    hog::set_map_render_log(&log_map_render);
+    run_map_benchmark_if_asked(maps, maps_dir);
   } else {
     ESP_LOGW(TAG, "no eMMC: rides are kept in memory only");
     storage = std::make_unique<hog::MemStorage>();
@@ -178,6 +218,19 @@ extern "C" void app_main(void) {
       ESP_LOGW(TAG, "settings.json has errors: not saving the display settings over it");
     }
   });
+  if (emmc) {
+    // Settings > USB drive: the eMMC becomes a USB disk for copying maps; Done restarts.
+    app.set_usb_drive(
+        [] {
+          maps.close_files();  // nothing may stay open on the FAT that the computer takes over
+          const esp_err_t err = usb_msc_enter();
+          if (err == ESP_OK) return true;
+          ESP_LOGW(TAG, "USB drive mode failed: %s", esp_err_to_name(err));
+          if (sdcard_mount() != ESP_OK) ESP_LOGE(TAG, "eMMC not mounted again after the failed USB drive mode");
+          return false;
+        },
+        [] { usb_msc_leave_and_restart(); });
+  }
   app.show_home();
   ui_unlock();
   vTaskDelay(pdMS_TO_TICKS(100));  // let the first frame reach the panel before the light comes on

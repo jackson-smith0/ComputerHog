@@ -1003,12 +1003,14 @@ TEST_CASE("ui: settings change brightness and theme and report them") {
   app.open_settings();
   REQUIRE(app.mode() == hog::AppMode::kSettings);
   const hog::SettingsScreen* s = app.settings_screen();
-  REQUIRE(s->row_count() == 5);
+  REQUIRE(s->row_count() == 6);
   CHECK(s->label(0) == "Brightness");
   CHECK(s->value(0) == "80%");
   CHECK(s->value(1) == "Dark");
   CHECK(s->value(2) == "None");
-  CHECK(s->label(4) == "Turn off");
+  CHECK(s->label(4) == "USB drive");
+  CHECK(s->value(4) == "Not here");  // no USB drive mode in tests or the simulator
+  CHECK(s->label(5) == "Turn off");
   lv_refr_now(nullptr);
 
   press(app, hog::Key::kStart);  // 80 -> 100
@@ -1426,4 +1428,30 @@ TEST_CASE("ui: if saving fails on the way to switching off, the summary stays up
   CHECK(app.choice_screen()->option_text(0) == "Turn off");  // the ride is closed now
   press(app, hog::Key::kPower, hog::Press::kLong, t);
   CHECK(app.power_off_requested());
+}
+
+TEST_CASE("ui: USB drive mode from settings, then Done gives the storage back") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  int entered = 0, left = 0;
+  bool ok = false;
+  app.set_usb_drive([&] { ++entered; return ok; }, [&] { ++left; });
+  app.show_home();
+  app.open_settings();
+  const int row = static_cast<int>(hog::SettingsItem::kUsbDrive);
+  CHECK(app.settings_screen()->value(row) == "Copy maps");
+  for (int i = 0; i < row; ++i) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // the USB storage could not start
+  CHECK(entered == 1);
+  CHECK(app.mode() == hog::AppMode::kSettings);
+  CHECK(app.settings_screen()->value(row) == "Failed");
+  ok = true;
+  press(app, hog::Key::kStart);
+  CHECK(entered == 2);
+  REQUIRE(app.mode() == hog::AppMode::kUsbDrive);
+  REQUIRE(app.choice_screen() != nullptr);
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kStart);  // Done
+  CHECK(left == 1);
 }

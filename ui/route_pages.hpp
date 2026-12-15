@@ -87,6 +87,9 @@ class MapView : public RouteView {
   lv_obj_t* strip_word_;
   lv_obj_t* map_;
   std::unique_ptr<MapLayer> streets_;
+  // The heading the map is turned to, held within kHeadingHoldDeg of the course.
+  static constexpr float kHeadingHoldDeg = 8;
+  std::optional<float> view_heading_;
   lv_obj_t* credit_;  // OpenStreetMap credit, shown with the streets
   lv_obj_t* ridden_;
   lv_obj_t* ahead_;

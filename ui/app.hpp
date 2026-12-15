@@ -34,14 +34,15 @@ enum class AppMode {
   kRoutePicker,
   kRouteReceived,
   kPowerConfirm,
-  kRideMenu
+  kRideMenu,
+  kUsbDrive
 };
 
 // Options of the ride menu, in order.
 enum class RideMenuItem { kRoutes, kSensors, kBrightness, kTheme, kClose };
 
 // Rows of the settings list, in order.
-enum class SettingsItem { kBrightness, kTheme, kRoutes, kSensors, kTurnOff };
+enum class SettingsItem { kBrightness, kTheme, kRoutes, kSensors, kUsbDrive, kTurnOff };
 
 // Glue between buttons, the ride engine, the recorder and the screens.
 class App {
@@ -70,6 +71,13 @@ class App {
   // Called after the rider changes the theme or brightness, to keep it in settings.json.
   void set_on_display_changed(std::function<void(ThemeMode, int)> f) {
     on_display_changed_ = std::move(f);
+  }
+  // USB drive mode (Settings > USB drive), for copying maps: `enter` hands the storage to a
+  // computer over USB and returns false if it could not; `leave` takes it back (the unit
+  // restarts). Without them the row says the mode is not available here.
+  void set_usb_drive(std::function<bool()> enter, std::function<void()> leave) {
+    usb_enter_ = std::move(enter);
+    usb_leave_ = std::move(leave);
   }
   // True once the rider confirmed switching off (a ride open was saved first).
   bool power_off_requested() const { return power_off_requested_; }
@@ -126,6 +134,7 @@ class App {
   void after_ride();
   void go_home();
   void open_power_confirm();
+  void open_usb_drive();
   void turn_off(Millis now);
   bool ride_open() const;
   void set_theme(ThemeMode mode);
@@ -168,6 +177,8 @@ class App {
   Backlight* backlight_ = nullptr;
   int brightness_pct_ = kDefaultBrightnessPct;
   std::function<void(ThemeMode, int)> on_display_changed_;
+  std::function<bool()> usb_enter_;
+  std::function<void()> usb_leave_;
   bool power_off_requested_ = false;
   Millis last_now_ = 0;  // for taps, which come without a time
   std::unique_ptr<ChoiceScreen> choice_;

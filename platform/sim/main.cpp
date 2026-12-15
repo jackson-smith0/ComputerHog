@@ -229,6 +229,18 @@ std::vector<hog::PageLayout> rider_pages(const Options& o) {
   return load_pages((std::filesystem::path(o.data_dir) / "pages.json").string());
 }
 
+// The simulator acts out Settings > USB drive: the unit's storage is just a folder here, so
+// entering only prints where maps go and Done comes back.
+void simulate_usb_drive(hog::App& app, const std::string& maps_dir) {
+  app.set_usb_drive(
+      [maps_dir] {
+        std::printf("USB drive: on the unit the eMMC shows up on the computer; here, copy maps to %s\n",
+                    maps_dir.c_str());
+        return true;
+      },
+      [] { std::printf("USB drive: done (the unit restarts)\n"); });
+}
+
 // Rides the whole replay, pressing Lap every 10 minutes, then saves it.
 int run_record(const Options& o, std::vector<hog::TrackPoint> track) {
   lv_init();
@@ -321,6 +333,7 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     hog::RideEngine engine{hog::UserProfile{}};
     hog::Replay replay{track};
     hog::App app{engine, m, 0, hog::default_pages(), &recorder};
+    simulate_usb_drive(app, "maps");
     app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
     auto shot = [&](const char* name) {
       display.render();
@@ -640,6 +653,8 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   hog::App app{engine, theme, settings.utc_offset_min, rider_pages(o), &recorder, &buzzer, &routes};
   app.set_active_route_name(route_name);
   app.set_backlight(nullptr, settings.brightness_pct);
+  simulate_usb_drive(app, o.maps_dir.empty() ? (std::filesystem::path(o.data_dir) / hog::MapLibrary::kDir).string()
+                                             : o.maps_dir);
   // Keep the theme and brightness the rider chooses in Settings.
   app.set_on_display_changed([&](hog::ThemeMode mode, int brightness_pct) {
     std::printf("theme %s, brightness %d%%\n", theme_name(mode), brightness_pct);

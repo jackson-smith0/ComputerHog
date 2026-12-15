@@ -8,6 +8,7 @@
 #include "core/map/map_camera.hpp"
 #include "core/map/map_feature.hpp"
 #include "core/map/map_renderer.hpp"
+#include "core/map/map_bench.hpp"
 #include "core/map/map_reuse.hpp"
 #include "core/map/map_style.hpp"
 #include "core/map/raster.hpp"
@@ -331,4 +332,35 @@ TEST_CASE("map: the last image moves with the rider until it must be drawn again
   CHECK_FALSE(map_reuse(MapFrame{mapfix::at(0, 0), 359, 0.5, true}, MapFrame{mapfix::at(0, 0), 1, 0.5, true}, 120, 100, 12, 3).redraw);
   CHECK(map_reuse(a, MapFrame{mapfix::at(0, 0), 0, 0.6, true}, 120, 100, 12, 3).redraw);   // zoom
   CHECK(map_reuse(a, MapFrame{mapfix::at(0, 0), 0, 0.5, false}, 120, 100, 12, 3).redraw);  // theme
+}
+
+TEST_CASE("map: the map heading holds through GNSS course wobble") {
+  CHECK(steady_heading(std::nullopt, 42, 8) == 42);
+  CHECK(steady_heading(40.0f, 47, 8) == 40);    // wobble: keep the shown heading
+  CHECK(steady_heading(40.0f, 33, 8) == 40);
+  CHECK(steady_heading(40.0f, 49, 8) == 49);    // a real turn: follow it
+  CHECK(steady_heading(356.0f, 3, 8) == 356);   // across north
+  CHECK(steady_heading(356.0f, 6, 8) == 6);
+  // A 1 Hz course wobbling +-5 degrees around 90 never moves the map.
+  float shown = 90;
+  int changes = 0;
+  for (int i = 0; i < 60; ++i) {
+    const float next = steady_heading(shown, 90 + ((i % 2) ? 5.0f : -5.0f) * (i % 3 == 0 ? 0.5f : 1.0f), 8);
+    changes += next != shown;
+    shown = next;
+  }
+  CHECK(changes == 0);
+}
+
+TEST_CASE("map: the device benchmark draws every view") {
+  // The test town sits in Boston, so the Boston views have streets in them.
+  MemoryMapSource src;
+  mapfix::build_town(src);
+  std::vector<MapBenchResult> got;
+  std::uint64_t t = 0;
+  run_map_bench(src, map_bench_views(), [&t] { return t += 1000; },
+                [&got](const MapBenchResult& r) { got.push_back(r); });
+  REQUIRE(got.size() == map_bench_views().size());
+  CHECK(got[0].cold_us == 1000);
+  CHECK(got[0].stats.drawn > 0);  // Boston core 300 m
 }

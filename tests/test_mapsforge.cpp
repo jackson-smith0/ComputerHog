@@ -308,6 +308,35 @@ TEST_CASE("mapsforge: a folder of maps") {
   bool main_st = false;
   for (const Got& w : c.ways) main_st = main_st || w.name == "Main St";
   CHECK(main_st);
+  CHECK(lib.open_files() <= MapLibrary::kMaxOpen);
   CHECK(lib.open_dir("/no/such/folder") == 0);
   CHECK(lib.size() == 0);
+}
+
+TEST_CASE("mapsforge: a folder of many maps keeps only a few files open") {
+  // The eMMC mount allows 8 open files for everything, so maps must not hold one each.
+  MapLibrary lib;
+  REQUIRE(lib.open_dir(std::string(HOG_FIXTURE_DIR) + "/maps") >= 6);
+  CHECK(lib.open_files() == 0);  // listing a folder leaves nothing open
+  auto main_st_at = [&lib](LatLon p) {
+    Collect c;
+    lib.ways_in(around(p, 0.004), 2.6, c);
+    bool found = false;
+    for (const Got& w : c.ways) found = found || w.name == "Main St";
+    return found;
+  };
+  int nav_ways = 0;
+  for (int round = 0; round < 3; ++round) {
+    // Visit every map in turn, then the town again: the least recently used one is closed.
+    for (std::size_t i = 0; i < lib.size(); ++i) {
+      const GeoBox& b = lib.bounds(i);
+      Collect c;
+      lib.ways_in(b, 20, c);
+      CHECK(lib.open_files() <= MapLibrary::kMaxOpen);
+      if (lib.name(i) == "nav_area.map") nav_ways += static_cast<int>(c.ways.size());
+    }
+    CHECK(main_st_at(mapfix::at(0, 200)));
+    CHECK(lib.open_files() <= MapLibrary::kMaxOpen);
+  }
+  CHECK(nav_ways > 0);
 }
