@@ -2,7 +2,9 @@
  * From c606-oss (https://github.com/HighwayStar/c606-oss), main/mapfile.c at commit
  * ec9f1ee6ef88bda847091ef94180399831e63f87. Changed: in debug files the way signature is read
  * before the way's size, as the Mapsforge reader does, not inside the way record; corrupt zoom
- * intervals and point counts are rejected instead of looping for a very long time. See core/map/mapsforge/README.md. */
+ * intervals and point counts are rejected instead of looping for a very long time; ways in
+ * sub-tiles the caller does not want (mapfile_t::subtile_mask) are skipped early.
+ * See core/map/mapsforge/README.md. */
 /* Mapsforge binary map reader, see mapfile.h. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -447,6 +449,11 @@ static esp_err_t parse_way(mapfile_t *mf, uint8_t *rec, size_t len, int32_t olat
     mapfile_way_t w = { 0 };
 
     w.subtile_bitmap = pb_u16(&b);
+    /* ComputerHog: ways only in sub-tiles off screen are skipped here, before any decoding */
+    if (mf->subtile_mask && !b.err && !(w.subtile_bitmap & mf->subtile_mask)) {
+        mf->filtered++;
+        return ESP_OK;
+    }
     uint8_t special = pb_u8(&b);
     w.layer = (int8_t)(special >> 4) - 5;
     w.tag_count = special & 0x0F;

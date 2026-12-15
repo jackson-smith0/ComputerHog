@@ -364,3 +364,18 @@ TEST_CASE("map: the device benchmark draws every view") {
   CHECK(got[0].cold_us == 1000);
   CHECK(got[0].stats.drawn > 0);  // Boston core 300 m
 }
+
+TEST_CASE("map: the float projection of map file points matches the exact one") {
+  for (float heading : {0.0f, 37.0f, 200.0f}) {
+    const MapCamera cam({42.3555123, -71.0605987}, heading, 0.75, 136, 188);
+    for (int dy = -3000; dy <= 3000; dy += 750) {
+      for (int dx = -3000; dx <= 3000; dx += 750) {
+        const std::int32_t lat = 42355512 + dy, lon = -71060599 + dx;
+        const MapPoint a = cam.project({lat / 1e6, lon / 1e6});
+        const MapPoint b = cam.project_e6(lat, lon);
+        CHECK(std::abs(a.x - b.x) < 0.05f);
+        CHECK(std::abs(a.y - b.y) < 0.05f);
+      }
+    }
+  }
+}

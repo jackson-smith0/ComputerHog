@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace hog {
 
@@ -10,6 +11,24 @@ MapCamera::MapCamera(LatLon center, float heading_deg, double px_per_m, double c
   const double a = heading_deg * 3.14159265358979 / 180.0;
   sin_h_ = std::sin(a);
   cos_h_ = std::cos(a);
+  // project() is linear in latitude and longitude (LocalFrame), so in microdegrees it is
+  // screen = origin + dlon * (xlon, ylon) + dlat * (xlat, ylat).
+  const XY one_lat = frame_.to_xy({center.lat_deg + 1e-6, center.lon_deg});
+  const XY one_lon = frame_.to_xy({center.lat_deg, center.lon_deg + 1e-6});
+  auto screen = [&](XY q) {
+    return std::pair{(q.x * cos_h_ - q.y * sin_h_) * scale_, -(q.x * sin_h_ + q.y * cos_h_) * scale_};
+  };
+  const auto [xlat, ylat] = screen(one_lat);
+  const auto [xlon, ylon] = screen(one_lon);
+  xlat_ = static_cast<float>(xlat);
+  ylat_ = static_cast<float>(ylat);
+  xlon_ = static_cast<float>(xlon);
+  ylon_ = static_cast<float>(ylon);
+  lat0_ = static_cast<std::int32_t>(std::lround(center.lat_deg * 1e6));
+  lon0_ = static_cast<std::int32_t>(std::lround(center.lon_deg * 1e6));
+  const MapPoint o = project({lat0_ / 1e6, lon0_ / 1e6});
+  ox_ = o.x;
+  oy_ = o.y;
 }
 
 MapPoint MapCamera::project(LatLon p) const {

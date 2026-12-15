@@ -37,7 +37,7 @@ class MapsforgeSource final : public MapSource {
 
   // Statistics of the last ways_in().
   struct Stats {
-    std::uint32_t tiles = 0, ways = 0, duplicates = 0, errors = 0;
+    std::uint32_t tiles = 0, ways = 0, duplicates = 0, errors = 0, outside = 0;
   };
   const Stats& stats() const { return stats_; }
 
@@ -53,8 +53,15 @@ class MapsforgeSource final : public MapSource {
   std::vector<MapFeature> tag_feature_;
   std::vector<std::uint8_t> tag_bike_;
   // Blocks of the way being collected.
-  std::vector<LatLon> pts_;
+  std::vector<LatLon> pts_;          // the all-sea square
+  std::vector<std::int32_t> e6_;     // latitude, longitude pairs in microdegrees
   std::vector<std::uint32_t> rings_;
+  // The way being collected: its bounds in microdegrees.
+  std::int32_t lat_lo_ = 0, lat_hi_ = 0, lon_lo_ = 0, lon_hi_ = 0;
+  // The view being read, in microdegrees, and its scale: ways outside it, or too small to draw
+  // at that scale, are dropped before any work is done on them.
+  std::int32_t q_lat_lo_ = 0, q_lat_hi_ = 0, q_lon_lo_ = 0, q_lon_hi_ = 0;
+  double m_per_px_ = 0;
   // Ways that are not clipped at tile edges are stored in every base tile they touch: a hash
   // of each way handed over, so the copies in neighbouring tiles are dropped (open addressing,
   // 0 = empty).

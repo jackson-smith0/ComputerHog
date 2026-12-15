@@ -21,7 +21,12 @@ void MemoryMapSource::add(MapFeature f, std::string name, std::vector<LatLon> pt
 void MemoryMapSource::ways_in(const GeoBox& box, double /*m_per_px*/, MapWayVisitor& v) {
   for (const Stored& s : ways_) {
     if (!s.box.intersects(box)) continue;
-    v.way(MapWay{s.feature, s.name, s.pts, s.rings});
+    MapWay w;
+    w.feature = s.feature;
+    w.name = s.name;
+    w.pts = s.pts;
+    w.rings = s.rings;
+    v.way(w);
   }
 }
 

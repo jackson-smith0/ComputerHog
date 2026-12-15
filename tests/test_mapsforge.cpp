@@ -35,14 +35,13 @@ class Collect final : public MapWayVisitor {
   // Tiles the writer marks as all sea come as a kSea square; counted apart.
   int sea = 0;
   void way(const MapWay& w) override {
-    if (w.feature == MapFeature::kSea && w.name.empty() && w.pts.size() == 5) {
+    if (w.feature == MapFeature::kSea && w.name.empty() && w.size() == 5) {
       ++sea;
       return;
     }
-    ways.push_back({w.feature,
-                    std::string(w.name),
-                    {w.pts.begin(), w.pts.end()},
-                    {w.rings.begin(), w.rings.end()}});
+    std::vector<LatLon> pts;
+    for (std::size_t i = 0; i < w.size(); ++i) pts.push_back(w.point(i));
+    ways.push_back({w.feature, std::string(w.name), std::move(pts), {w.rings.begin(), w.rings.end()}});
   }
 };
 

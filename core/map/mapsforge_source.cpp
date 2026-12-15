@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <string_view>
+
+#include "core/map/map_style.hpp"
 
 namespace hog {
 namespace {
@@ -85,8 +88,13 @@ MapFeature MapsforgeSource::feature_of(const std::uint16_t* tags, int ntags) con
   return road != MapFeature::kNone ? road : other;
 }
 
+// Ways that are not drawn at this scale are skipped by the reader before their points are read.
 bool MapsforgeSource::filter(const std::uint16_t* tags, int ntags, void* ctx) {
-  return static_cast<MapsforgeSource*>(ctx)->feature_of(tags, ntags) != MapFeature::kNone;
+  const auto* self = static_cast<const MapsforgeSource*>(ctx);
+  const MapFeature f = self->feature_of(tags, ntags);
+  if (f == MapFeature::kNone) return false;
+  const double max_mpp = feature_style(f, true).max_m_per_px;
+  return max_mpp <= 0 || self->m_per_px_ <= max_mpp;
 }
 
 bool MapsforgeSource::seen_before(std::uint64_t h) {
@@ -113,17 +121,32 @@ bool MapsforgeSource::seen_before(std::uint64_t h) {
 void MapsforgeSource::on_way(const mapfile_way_t* w, void* ctx) {
   auto* self = static_cast<MapsforgeSource*>(ctx);
   if (w->block == 0) {
-    self->pts_.clear();
+    self->e6_.clear();
     self->rings_.clear();
+    self->lat_lo_ = self->lon_lo_ = INT32_MAX;
+    self->lat_hi_ = self->lon_hi_ = INT32_MIN;
   }
-  for (std::uint16_t i = 0; i < w->n_points; ++i)
-    self->pts_.push_back({e6(w->lat[i]), e6(w->lon[i])});
+  // Integers only: no doubles per point (software floating point on the device).
+  for (std::uint16_t i = 0; i < w->n_points; ++i) {
+    const std::int32_t lat = w->lat[i], lon = w->lon[i];
+    self->e6_.push_back(lat);
+    self->e6_.push_back(lon);
+    self->lat_lo_ = std::min(self->lat_lo_, lat);
+    self->lat_hi_ = std::max(self->lat_hi_, lat);
+    self->lon_lo_ = std::min(self->lon_lo_, lon);
+    self->lon_hi_ = std::max(self->lon_hi_, lon);
+  }
   self->rings_.push_back(w->n_points);
   if (w->block + 1 < w->n_blocks) return;
+  if (self->lat_hi_ < self->q_lat_lo_ || self->lat_lo_ > self->q_lat_hi_ || self->lon_hi_ < self->q_lon_lo_ ||
+      self->lon_lo_ > self->q_lon_hi_) {
+    ++self->stats_.outside;  // the tile holds it, but it is off screen
+    return;
+  }
   const MapFeature feature = self->feature_of(w->tags, w->tag_count);
   std::uint64_t h = 1469598103934665603ull;
   h = fnv(h, &feature, sizeof feature);
-  h = fnv(h, self->pts_.data(), self->pts_.size() * sizeof(LatLon));
+  h = fnv(h, self->e6_.data(), self->e6_.size() * sizeof(std::int32_t));
   h = fnv(h, self->rings_.data(), self->rings_.size() * sizeof(std::uint32_t));
   if (w->name) h = fnv(h, w->name, std::strlen(w->name));
   if (self->seen_before(h)) {
@@ -134,7 +157,7 @@ void MapsforgeSource::on_way(const mapfile_way_t* w, void* ctx) {
   MapWay way;
   way.feature = feature;
   if (w->name) way.name = w->name;
-  way.pts = self->pts_;
+  way.e6 = self->e6_;
   if (self->rings_.size() > 1) way.rings = self->rings_;
   self->visitor_->way(way);
 }
@@ -171,13 +194,36 @@ void MapsforgeSource::ways_in(const GeoBox& box, double m_per_px, MapWayVisitor&
   tx1 = std::min<std::int64_t>({tx1, zi->tx0 + zi->tw - 1, tx0 + kMaxTilesPerSide - 1});
   ty1 = std::min<std::int64_t>({ty1, zi->ty0 + zi->th - 1, ty0 + kMaxTilesPerSide - 1});
   visitor_ = &v;
+  m_per_px_ = m_per_px;
+  auto e6i = [](double deg, double round) {
+    return static_cast<std::int32_t>(round < 0 ? std::floor(deg * 1e6) : std::ceil(deg * 1e6));
+  };
+  q_lat_lo_ = e6i(box.min_lat, -1);
+  q_lat_hi_ = e6i(box.max_lat, 1);
+  q_lon_lo_ = e6i(box.min_lon, -1);
+  q_lon_hi_ = e6i(box.max_lon, 1);
   std::fill(seen_.begin(), seen_.end(), 0);
   seen_count_ = 0;
+  // The view in base zoom pixels, to pick the 4 x 4 sub-tiles of each tile it covers: ways the
+  // file marks as only in other sub-tiles are skipped before they are decoded.
+  const double vx0 = mapfile_lon_to_px(box.min_lon, bz), vx1 = mapfile_lon_to_px(box.max_lon, bz);
+  const double vy0 = mapfile_lat_to_py(box.max_lat, bz), vy1 = mapfile_lat_to_py(box.min_lat, bz);
   for (std::int64_t ty = ty0; ty <= ty1; ++ty) {
     for (std::int64_t tx = tx0; tx <= tx1; ++tx) {
       bool water = false;
       ++stats_.tiles;
       const auto btx = static_cast<std::uint32_t>(tx), bty = static_cast<std::uint32_t>(ty);
+      std::uint16_t mask = 0;
+      for (int row = 0; row < 4; ++row) {
+        const double sy0 = ty * 256.0 + row * 64.0;
+        if (sy0 > vy1 || sy0 + 64 < vy0) continue;
+        for (int col = 0; col < 4; ++col) {
+          const double sx0 = tx * 256.0 + col * 64.0;
+          if (sx0 > vx1 || sx0 + 64 < vx0) continue;
+          mask |= static_cast<std::uint16_t>(0x8000u >> (row * 4 + col));
+        }
+      }
+      mf_.subtile_mask = mask != 0 ? mask : 0xFFFF;
       const esp_err_t err =
           mapfile_read_base_tile(&mf_, zi, btx, bty, static_cast<std::uint8_t>(zoom), &water,
                                  &MapsforgeSource::on_way, this);
@@ -185,6 +231,7 @@ void MapsforgeSource::ways_in(const GeoBox& box, double m_per_px, MapWayVisitor&
       if (err == ESP_OK && water) emit_water_tile(btx, bty, bz, v);
     }
   }
+  mf_.subtile_mask = 0;
   visitor_ = nullptr;
 }
 
