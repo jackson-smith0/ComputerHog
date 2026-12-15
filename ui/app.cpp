@@ -25,15 +25,6 @@ const char* signal_word(int rssi) {
   return "weak signal";
 }
 
-const char* link_word(LinkState s) {
-  switch (s) {
-    case LinkState::kConnected: return "connected";
-    case LinkState::kConnecting: return "connecting";
-    case LinkState::kSearching: return "searching";
-  }
-  return "";
-}
-
 constexpr double kMetersPerMile = 1609.344;
 constexpr double kFeetPerMeter = 3.2808399;
 
@@ -81,14 +72,27 @@ App::App(RideEngine& engine, ThemeMode initial, LocalTime local, std::vector<Pag
 void App::handle(ButtonEvent e, Millis now) {
   last_now_ = now;
   choice_input_at_ = now;
+  last_input_ = now;
+  cue_wake_until_.reset();  // a press keeps a display a cue woke lit
+  if (asleep_) {
+    // A press on a dark screen only wakes it, so a ride can't be paused, lapped or ended by
+    // accident. A Power hold still goes on to ask about turning off.
+    wake_display();
+    if (e.key == Key::kPower && e.press == Press::kLong) open_power_confirm();  // never off at once
+    refresh();
+    return;
+  }
   if (e.key == Key::kPower) {
-    // Power is only ever power: a hold asks to switch off, a second hold confirms.
+    // Power is only ever power: a press puts the display to sleep, a hold asks to switch off
+    // and a second hold confirms.
     if (e.press == Press::kLong) {
       if (mode_ == AppMode::kPowerConfirm) {
         turn_off(now);
       } else {
         open_power_confirm();
       }
+    } else {
+      sleep_display();
     }
     refresh();
     return;
@@ -271,7 +275,7 @@ void App::step_brightness() {
     }
   }
   brightness_pct_ = next;
-  if (backlight_ != nullptr) backlight_->set_pct(brightness_pct_);
+  if (backlight_ != nullptr && !asleep_) backlight_->set_pct(brightness_pct_);
   settings_changed();
 }
 
@@ -532,6 +536,14 @@ void App::handle_choice(ButtonEvent e, Millis now) {
     return;
   }
   if (e.press != Press::kShort) return;
+  if (mode_ == AppMode::kSensors) {
+    if (e.key == Key::kLap) {
+      sensors_screen_->next();
+    } else {
+      choose_sensor(sensors_screen_->selected());
+    }
+    return;
+  }
   if (e.key == Key::kLap) {
     choice_->next();
     return;
@@ -648,6 +660,7 @@ void App::load_choice(std::unique_ptr<ChoiceScreen> next, AppMode mode) {
   });
   lv_screen_load(next->root());
   choice_ = std::move(next);
+  sensors_screen_.reset();
   mode_ = mode;
 }
 
@@ -688,6 +701,7 @@ void App::show_base() {
       break;
   }
   choice_.reset();
+  sensors_screen_.reset();
   keyboard_.reset();
 }
 
@@ -743,7 +757,39 @@ void App::open_routes() { open_route_picker(); }
 void App::set_backlight(Backlight* backlight, int brightness_pct) {
   backlight_ = backlight;
   brightness_pct_ = brightness_pct;
+  if (backlight_ != nullptr && !asleep_) backlight_->set_pct(brightness_pct_);
+}
+
+namespace {
+
+// Touch is switched off while the display sleeps, so a hand or rain on a dark screen can't
+// press anything.
+void enable_touch(bool on) {
+  for (lv_indev_t* i = lv_indev_get_next(nullptr); i != nullptr; i = lv_indev_get_next(i)) {
+    if (lv_indev_get_type(i) != LV_INDEV_TYPE_POINTER) continue;
+    if (!on) lv_indev_reset(i, nullptr);  // a finger on the glass mustn't click on waking
+    lv_indev_enable(i, on);
+  }
+}
+
+}  // namespace
+
+void App::sleep_display() {
+  if (asleep_) return;
+  // "Turn off?" and the ride menu close first, so nothing is left waiting for an answer the
+  // rider can't see.
+  if (mode_ == AppMode::kPowerConfirm || mode_ == AppMode::kRideMenu) close_choice();
+  asleep_ = true;
+  if (backlight_ != nullptr) backlight_->set_pct(0);
+  enable_touch(false);
+}
+
+void App::wake_display() {
+  if (!asleep_) return;
+  asleep_ = false;
+  enable_touch(true);
   if (backlight_ != nullptr) backlight_->set_pct(brightness_pct_);
+  lv_display_trigger_activity(nullptr);
 }
 
 void App::set_theme(ThemeMode mode) {
@@ -1003,28 +1049,31 @@ std::string App::sensors_value(bool short_form) const {
   return std::to_string(on) + " of " + std::to_string(all) + " connected";
 }
 
-void App::open_sensors() {
+void App::open_sensors(int initial) {
   if (sensors_ == nullptr) return;
-  const int keep = mode_ == AppMode::kSensors && choice_ ? choice_->selected() : -1;
-  std::vector<ChoiceOption> options;
+  if (initial < 0 && mode_ == AppMode::kSensors && sensors_screen_) initial = sensors_screen_->selected();
+  std::vector<SensorTile> tiles;
   for (const SensorStatus& st : sensors_->status()) {
-    std::string detail = std::string(sensor_kind_name(st.sensor.kind)) + ", " + link_word(st.state);
-    if (st.battery_pct && st.state == LinkState::kConnected) {
-      detail += ", battery " + std::to_string(*st.battery_pct) + "%";
-    }
-    options.push_back({st.sensor.name, detail});
+    tiles.push_back({st.sensor.kind, st.sensor.name, st.state, st.battery_pct});
   }
-  const int add = static_cast<int>(options.size());
-  const bool full = sensors_->paired_count() >= SensorManager::kMaxPaired;
-  options.push_back({"Add sensor", full ? "Forget one first" : "Heart rate, power, speed"});
-  options.push_back({"Close", ""});
+  const int add = static_cast<int>(tiles.size());
+  const bool can_add = sensors_->paired_count() < SensorManager::kMaxPaired;
   const std::string subtitle =
       sensors_->paired_count() == 0 ? "None paired yet." : sensors_value(false) + ".";
-  auto next = std::make_unique<ChoiceScreen>("Sensors", subtitle, std::move(options), -1, theme_,
-                                             "Tap, or Lap moves    hold Lap closes",
-                                             keep >= 0 ? keep : add);
+  auto next = std::make_unique<SensorsScreen>(std::move(tiles), can_add, subtitle, theme_,
+                                              initial >= 0 ? initial : add);
+  next->set_on_tap([this](int pick) {
+    choice_input_at_ = last_now_;
+    choose_sensor(pick);
+    refresh();
+  });
   sensors_seen_ = sensors_->revision();
-  load_choice(std::move(next), AppMode::kSensors);
+  sensors_->stop_search();
+  choice_input_at_ = last_now_;
+  lv_screen_load(next->root());
+  sensors_screen_ = std::move(next);  // the one it replaces is deleted once off screen
+  choice_.reset();
+  mode_ = AppMode::kSensors;
 }
 
 void App::open_sensor_search() {
@@ -1076,12 +1125,12 @@ void App::choose_sensor(int pick) {
   if (sensors_ == nullptr) return;
   if (mode_ == AppMode::kSensors) {
     const int paired = static_cast<int>(sensors_->paired_count());
-    if (pick < paired) {
-      open_sensor_forget(pick);
-    } else if (pick == paired) {
-      if (paired < static_cast<int>(SensorManager::kMaxPaired)) open_sensor_search();
-    } else {
+    if (pick == SensorsScreen::kBack) {
       close_choice();
+    } else if (pick < paired) {
+      open_sensor_forget(pick);
+    } else if (paired < static_cast<int>(SensorManager::kMaxPaired)) {
+      open_sensor_search();  // the "+"; when full it does nothing
     }
     return;
   }
@@ -1100,8 +1149,7 @@ void App::choose_sensor(int pick) {
       sensors_->forget(static_cast<std::size_t>(index));
       open_sensors();
     } else {
-      open_sensors();
-      if (choice_) choice_->select(index);  // back on the sensor kept
+      open_sensors(index);  // back on the sensor kept
     }
   }
 }
@@ -1144,6 +1192,7 @@ void App::tick(Millis now) {
   }
   watch_state(now);  // auto-pause and auto-resume happen in the engine's tick
   learn_clock_adjust();
+  sleep_when_idle(now);
   if (alert_until_ && now >= *alert_until_) {
     screen_.hide_state_alert();
     alert_until_.reset();
@@ -1181,8 +1230,32 @@ void App::tick(Millis now) {
   wireless_upkeep();
   const int beeps = prompter_.update(engine_.snapshot(), now);
   if (beeps > 0 && buzzer_ != nullptr) buzzer_->beep(beeps);
+  // A turn or off-course cue lights a sleeping display for a while, then it goes dark again
+  // unless the rider pressed something.
+  if (beeps > 0 && asleep_) {
+    wake_display();
+    cue_wake_until_ = now + kCueWakeMs;
+  }
+  if (cue_wake_until_ && now >= *cue_wake_until_) {
+    cue_wake_until_.reset();
+    sleep_display();
+  }
   screen_.show_nav(prompter_.prompt(), engine_.profile().units);
   refresh();
+}
+
+void App::sleep_when_idle(Millis now) {
+  if (!last_input_) last_input_ = now;
+  using S = RideTimer::State;
+  const S st = engine_.snapshot().state;
+  const bool riding = st == S::kRunning || st == S::kAutoPaused || st == S::kPaused;
+  if (asleep_ || riding) {
+    last_input_ = now;  // the minute starts again once the ride ends or the display wakes
+    return;
+  }
+  // Buttons are timed here; touches by LVGL, which counts its own idle time.
+  const Millis idle = std::min<Millis>(now - *last_input_, lv_display_get_inactive_time(nullptr));
+  if (idle >= kSleepAfterMs) sleep_display();
 }
 
 void App::refresh() {

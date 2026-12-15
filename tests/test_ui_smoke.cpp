@@ -56,8 +56,11 @@ TEST_CASE("app builds and renders the first page") {
   CHECK(app.ride_screen().page_index() == 0);
   CHECK(app.theme() == hog::ThemeMode::kDark);
 
-  app.handle({hog::Key::kPower, hog::Press::kShort}, 0);  // Power is only power
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 0);  // Power is only power: sleep
   CHECK(app.ride_screen().page_index() == 0);
+  CHECK(app.asleep());
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 0);  // and wake
+  CHECK_FALSE(app.asleep());
   app.ride_screen().next_page();  // what a swipe does
   CHECK(app.ride_screen().page_index() == 1);
   app.handle({hog::Key::kLap, hog::Press::kShort}, 0);  // Idle: previous page
@@ -1785,18 +1788,19 @@ TEST_CASE("ui: sensors pair from settings, connect, and can be forgotten") {
   while (app.settings_screen()->selected() != row) press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);
   REQUIRE(app.mode() == hog::AppMode::kSensors);
-  const hog::ChoiceScreen* c = app.choice_screen();
-  REQUIRE(c->option_count() == 2);
-  CHECK(c->option_text(0) == "Add sensor");
-  CHECK(c->selected() == 0);
-  CHECK(c->subtitle() == "None paired yet.");
+  const hog::SensorsScreen* page = app.sensors_screen();
+  REQUIRE(page != nullptr);
+  REQUIRE(page->count() == 1);  // only the "+"
+  CHECK(page->name(0) == "Add sensor");
+  CHECK(page->selected() == 0);
+  CHECK(page->subtitle() == "None paired yet.");
   press(app, hog::Key::kStart);
   REQUIRE(app.mode() == hog::AppMode::kSensorSearch);
   CHECK(sensors.searching());
   CHECK(app.choice_screen()->option_text(0) == "Cancel");
   run(2);  // the sensors are heard and listed
   REQUIRE(app.mode() == hog::AppMode::kSensorSearch);
-  c = app.choice_screen();
+  const hog::ChoiceScreen* c = app.choice_screen();
   REQUIRE(c->option_count() == 4);
   CHECK(c->option_text(0) == "HRM-Dual:3F21");
   CHECK(c->option_detail(0) == "Heart rate, strong signal");
@@ -1807,27 +1811,32 @@ TEST_CASE("ui: sensors pair from settings, connect, and can be forgotten") {
   press(app, hog::Key::kStart);
   REQUIRE(app.mode() == hog::AppMode::kSensors);
   CHECK_FALSE(sensors.searching());
-  CHECK(app.choice_screen()->option_text(0) == "HRM-Dual:3F21");
+  REQUIRE(app.sensors_screen()->count() == 2);
+  CHECK(app.sensors_screen()->name(0) == "HRM-Dual:3F21");
+  CHECK(app.sensors_screen()->status(0) == "Searching");
   run(2);
-  c = app.choice_screen();
-  REQUIRE(c != nullptr);
-  CHECK(c->option_detail(0) == "Heart rate, connected, battery 90%");
-  CHECK(c->subtitle() == "1 of 1 connected.");
+  page = app.sensors_screen();
+  REQUIRE(page != nullptr);
+  CHECK(page->status(0) == "90%");
+  CHECK(page->subtitle() == "1 of 1 connected.");
+  CHECK(page->selected() == 1);  // still on the "+" after the redraw
   lv_refr_now(nullptr);
 
   // Forget it: Keep is highlighted first.
-  while (app.choice_screen()->selected() != 0) press(app, hog::Key::kLap);
+  while (app.sensors_screen()->selected() != 0) press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);
   REQUIRE(app.mode() == hog::AppMode::kSensorForget);
   CHECK(app.choice_screen()->selected() == 1);
   press(app, hog::Key::kStart);  // Keep
   REQUIRE(app.mode() == hog::AppMode::kSensors);
   CHECK(sensors.paired_count() == 1);
+  CHECK(app.sensors_screen()->selected() == 0);  // back on the strap
   press(app, hog::Key::kStart);  // the strap again
   press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);  // Forget
   CHECK(sensors.paired_count() == 0);
   REQUIRE(app.mode() == hog::AppMode::kSensors);
+  CHECK(app.sensors_screen()->count() == 1);
   press(app, hog::Key::kLap, hog::Press::kLong);  // back to the settings
   REQUIRE(app.mode() == hog::AppMode::kSettings);
   CHECK(app.settings_screen()->value(row) == "None paired");
@@ -2163,4 +2172,153 @@ TEST_CASE("ui: streets are drawn on the map worker and shown when ready") {
   }
   hog::set_map_source(nullptr);
   lv_obj_delete(parent);
+}
+
+TEST_CASE("ui: the sensors page shows a symbol per sensor, and taps work") {
+  make_display();
+  hog::MemStorage st;
+  hog::FakeBleCentral radio;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::SensorManager sensors{radio, &st, engine};
+  sensors.start_search();
+  for (hog::Millis t = 100; t <= 300; t += 100) sensors.poll(t);
+  for (std::size_t d = 0; d < 3; ++d) REQUIRE(sensors.pair(radio.devices()[d].address));
+  sensors.stop_search();
+  hog::App app{engine, hog::ThemeMode::kLight};
+  app.set_sensors(&sensors);
+  app.show_home();
+  app.open_settings();
+  app.open_sensors();
+  const hog::SensorsScreen* page = app.sensors_screen();
+  REQUIRE(page != nullptr);
+  REQUIRE(page->count() == 4);
+  CHECK(page->name(1) == "4iiii 77050");
+  CHECK(page->name(3) == "Add sensor");
+  CHECK(page->status(3).empty());
+  CHECK(page->selected() == 3);
+  lv_refr_now(nullptr);
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+  // The second symbol (power): cells are 72 wide from x 12, the disc 6 px into the cell at y 96.
+  tap(indev, finger, 12 + 72 + 36, 96 + 6 + 26);
+  REQUIRE(app.mode() == hog::AppMode::kSensorForget);
+  CHECK(app.choice_screen()->subtitle() == "4iiii 77050");
+  press(app, hog::Key::kStart);  // Keep
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  CHECK(app.sensors_screen()->selected() == 1);
+  lv_refr_now(nullptr);
+  tap(indev, finger, 40, 42);  // the arrow by the title
+  CHECK(app.mode() == hog::AppMode::kSettings);
+  lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: Power press sleeps the display and the next press only wakes it") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  FakeBacklight light;
+  app.set_backlight(&light, 60);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 1000);  // start a ride
+  REQUIRE(engine.snapshot().state == hog::RideTimer::State::kRunning);
+
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 2000);
+  CHECK(app.asleep());
+  CHECK(light.set.back() == 0);
+
+  // Start on a dark screen wakes it and does not pause the ride.
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 3000);
+  CHECK_FALSE(app.asleep());
+  CHECK(light.set.back() == 60);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+
+  // During a ride the display stays on, however long nothing is pressed.
+  lv_tick_inc(5 * 60000);
+  app.tick(3000 + 5 * 60000);
+  CHECK_FALSE(app.asleep());
+
+  // A Power hold on a dark screen still asks to turn off.
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 400000);
+  REQUIRE(app.asleep());
+  app.handle({hog::Key::kPower, hog::Press::kLong}, 401000);
+  CHECK_FALSE(app.asleep());
+  CHECK(app.mode() == hog::AppMode::kPowerConfirm);
+}
+
+TEST_CASE("ui: display sleeps after a minute without input when no ride is running") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  FakeBacklight light;
+  app.set_backlight(&light, 80);
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+  app.show_home();
+  app.tick(0);
+  lv_tick_inc(59000);
+  app.tick(59000);
+  CHECK_FALSE(app.asleep());
+  app.handle({hog::Key::kLap, hog::Press::kShort}, 59000);  // a press starts the minute again
+  lv_tick_inc(30000);
+  app.tick(89000);
+  CHECK_FALSE(app.asleep());
+  lv_tick_inc(31000);
+  app.tick(120000);
+  CHECK(app.asleep());
+  CHECK(light.set.back() == 0);
+  CHECK(app.mode() == hog::AppMode::kHome);
+
+  // Touch is off while asleep: tapping where Settings is does nothing (twice, as a new finger's
+  // first press is never a click).
+  tap(indev, finger, 120, 244);
+  tap(indev, finger, 120, 244);
+  CHECK(app.mode() == hog::AppMode::kHome);
+  CHECK(app.asleep());
+
+  app.handle({hog::Key::kLap, hog::Press::kShort}, 121000);
+  CHECK_FALSE(app.asleep());
+  CHECK(light.set.back() == 80);
+  CHECK(app.mode() == hog::AppMode::kHome);
+  tap(indev, finger, 120, 244);  // awake, the same tap opens Settings
+  CHECK(app.mode() == hog::AppMode::kSettings);
+  lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: Power tap with Turn off? open, then a hold, asks again and does not turn off") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 1000);  // ride running
+  app.handle({hog::Key::kPower, hog::Press::kLong}, 2000);
+  REQUIRE(app.mode() == hog::AppMode::kPowerConfirm);
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 3000);  // sleep: the question closes
+  CHECK(app.asleep());
+  CHECK(app.mode() == hog::AppMode::kRide);
+  app.handle({hog::Key::kPower, hog::Press::kLong}, 4000);  // wakes and asks again
+  CHECK_FALSE(app.asleep());
+  CHECK(app.mode() == hog::AppMode::kPowerConfirm);
+  CHECK_FALSE(app.power_off_requested());
+  app.handle({hog::Key::kPower, hog::Press::kLong}, 5000);  // the answer, on a lit screen
+  CHECK(app.power_off_requested());
+}
+
+TEST_CASE("ui: a turn cue lights a sleeping display for a while") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(nav_route());
+  hog::App app{engine, hog::ThemeMode::kDark};
+  hog::Replay r = nav_replay();
+  nav_ride(app, engine, r, 0, 0);  // starts the ride
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 500);
+  REQUIRE(app.asleep());
+  int woke_at = -1;
+  for (int s = 1; s <= 560 && woke_at < 0; ++s) {
+    nav_ride(app, engine, r, s, s);
+    if (!app.asleep()) woke_at = s;
+  }
+  REQUIRE(woke_at > 0);  // the first turn cue
+  CHECK(woke_at > 500);   // about 200 m before the first right
+  nav_ride(app, engine, r, woke_at + 1, woke_at + 14);
+  CHECK_FALSE(app.asleep());
+  nav_ride(app, engine, r, woke_at + 15, woke_at + 15);
+  CHECK(app.asleep());  // dark again, as the rider left it
 }

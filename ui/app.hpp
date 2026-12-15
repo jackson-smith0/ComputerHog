@@ -22,6 +22,7 @@
 #include "ui/keyboard_screen.hpp"
 #include "ui/layout.hpp"
 #include "ui/ride_screen.hpp"
+#include "ui/sensors_screen.hpp"
 #include "ui/settings_screen.hpp"
 #include "ui/summary_screen.hpp"
 #include "ui/time_edit_screen.hpp"
@@ -87,7 +88,8 @@ class App {
   void set_sensors(SensorManager* sensors) { sensors_ = sensors; }
   // The paired sensors with their state, and "Add sensor", over the current screen. Opened
   // from the settings or the ride menu; closing goes back to the screen under it.
-  void open_sensors();
+  // `initial` is the sensor highlighted (default: the "+" to add one).
+  void open_sensors(int initial = -1);
   // Searches for sensors and lists them as they are heard; tapping one pairs it.
   void open_sensor_search();
   // The backlight (may be null) and its level, one of kBrightnessSteps, set at once.
@@ -128,6 +130,15 @@ class App {
   }
   // True once the rider confirmed switching off (a ride open was saved first).
   bool power_off_requested() const { return power_off_requested_; }
+  // Display sleep: a short Power press turns the backlight off and stops touch; the next button
+  // press wakes it and does nothing else, except a Power hold, which still asks to turn off.
+  // With no ride running, the display also sleeps after kSleepAfterMs without input.
+  bool asleep() const { return asleep_; }
+  void sleep_display();
+  void wake_display();
+  static constexpr Millis kSleepAfterMs = 60000;
+  // How long a turn or off-course cue lights a sleeping display.
+  static constexpr Millis kCueWakeMs = 15000;
 
   // A long Power press asks to switch off, from any screen; holding it again on that question
   // confirms. Everything else goes to the screen showing.
@@ -153,6 +164,8 @@ class App {
   void config_received(const std::string& file, Millis now);
   // The question or list on screen, if any.
   const ChoiceScreen* choice_screen() const { return choice_.get(); }
+  // The Sensors page, while it is up.
+  const SensorsScreen* sensors_screen() const { return sensors_screen_.get(); }
   // A route file just arrived (from the phone): asks "Navigate" or "Later", with "Later"
   // highlighted. Waits while another question is up. During a ride it is shown at once (it
   // keeps recording underneath) and closed as "Later" after 10 s; there short Start and Lap
@@ -195,6 +208,7 @@ class App {
   void close_set_time(bool save);
   void back_to_settings();
   void learn_clock_adjust();
+  void sleep_when_idle(Millis now);
   void refresh_date_time_values();
   void settings_changed();
   void toggle_theme();
@@ -279,8 +293,12 @@ class App {
   std::function<bool()> usb_enter_;
   std::function<void()> usb_leave_;
   bool power_off_requested_ = false;
+  bool asleep_ = false;
+  std::optional<Millis> cue_wake_until_;
+  std::optional<Millis> last_input_;  // the last button press (touches are counted by LVGL)
   Millis last_now_ = 0;  // for taps, which come without a time
   std::unique_ptr<ChoiceScreen> choice_;
+  std::unique_ptr<SensorsScreen> sensors_screen_;
   std::unique_ptr<SummaryScreen> summary_;
   std::string summary_ride_;  // the file name (no folder) of the ride on the summary, if saved
   std::optional<Millis> banner_until_;

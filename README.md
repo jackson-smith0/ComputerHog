@@ -22,7 +22,13 @@ Home, settings and switching off. The device starts on home: tap **Ride** or **S
 list, joins Wi-Fi networks, installs firmware updates over Wi-Fi and turns the device off. Date and time
 picks the time zone (summer time follows by itself), a 12 or 24-hour clock, and whether the time comes
 from GPS. With GPS time off, Set by hand moves the clock with - and + buttons. The unit's own clock can't
-be written, so the device saves how far it is off instead. Holding **Power** anywhere asks before switching off, and saves a ride that is open.
+be written, so the device saves how far it is off instead.
+
+A short press of **Power** puts the display to sleep (backlight off, touch ignored). Any button wakes
+it, and that press does nothing else, so a ride can't be paused, lapped or ended on a dark screen.
+With no ride running, the display also sleeps after a minute without a touch or press. During a
+ride, a turn or off-course cue lights a sleeping display for 15 seconds. Holding
+**Power** anywhere asks before switching off, even on a dark screen, and saves a ride that is open.
 During a ride, swipe down from the top of the screen for the ride menu: routes, sensors, brightness and
 theme, while the ride keeps recording. Start and Lap still pause and lap (and close the menu), and it
 closes by itself after 10 seconds, as "Turn off?" does.
@@ -65,8 +71,10 @@ Navigation, riding the test route (a turn, off course, a climb, the route list a
 | <img src="docs/screens/MAP-light.png" width="180" alt="Route map 200 m before a right turn"> | <img src="docs/screens/TURN-light.png" width="180" alt="Turn banner floating over the ride page"> | <img src="docs/screens/OFFCOURSE-light.png" width="180" alt="Off course banner with an arrow back to the route"> | <img src="docs/screens/RECEIVED-light.png" width="180" alt="Route received prompt"> |
 | <img src="docs/screens/MAP-dark.png" width="180" alt="Route map, dark theme"> | <img src="docs/screens/TURN-dark.png" width="180" alt="Turn banner, dark theme"> | <img src="docs/screens/OFFCOURSE-dark.png" width="180" alt="Off course banner, dark theme"> | <img src="docs/screens/RECEIVED-dark.png" width="180" alt="Route received prompt, dark theme"> |
 
-Bluetooth sensors (Settings, then **Sensors**, or **Sensors** in the ride menu): the paired sensors with
-their state and battery, and **Add sensor**, which lists the sensors it hears. Tap one to pair it.
+Bluetooth sensors (Settings, then **Sensors**, or **Sensors** in the ride menu): a symbol for each paired
+sensor (a heart for heart rate, a lightning bolt for power, a chainring for speed and cadence), filled in
+orange while connected, with its battery or state underneath. The **+** lists the sensors it hears; tap
+one to pair it.
 
 | Sensors | Add sensor | Sensors, dark | Add sensor, dark |
 |---|---|---|---|
@@ -316,7 +324,7 @@ Keys stand in for the three buttons:
 
 | Key | Button | Short press | Long press (hold 1 s) |
 |---|---|---|---|
-| `1` | Power | Nothing | Turn off? (hold again to confirm) |
+| `1` | Power | Display sleep; any key wakes it | Turn off? (hold again to confirm) |
 | `2` | Lap | Lap during a ride, previous page otherwise; next option in lists | Next page during a ride, home otherwise |
 | `3` | Start | Start, pause or resume | End the ride: Save, Discard or Resume |
 

@@ -169,6 +169,25 @@ std::optional<hog::Course> load_route(const std::string& path) {
 }
 
 // The simulator's beeper prints.
+// Covers the window in black on LVGL's top layer while the backlight is off, so a sleeping
+// display goes dark in the simulator as on the device. Other levels leave the window as it is.
+class SimBacklight : public hog::Backlight {
+ public:
+  void set_pct(int pct) override {
+    if (cover_ == nullptr) {
+      cover_ = lv_obj_create(lv_layer_top());
+      lv_obj_remove_style_all(cover_);
+      lv_obj_set_size(cover_, LV_PCT(100), LV_PCT(100));
+      lv_obj_set_style_bg_color(cover_, lv_color_black(), 0);
+      lv_obj_set_clickable(cover_, false);
+    }
+    lv_obj_set_style_bg_opa(cover_, pct <= 0 ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+  }
+
+ private:
+  lv_obj_t* cover_ = nullptr;
+};
+
 class ConsoleBuzzer : public hog::Buzzer {
  public:
   void beep(int count) override {
@@ -434,8 +453,7 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     radio.set_in_range(2, false);
     settle(20);
     app.open_sensors();
-    app.handle({hog::Key::kLap, hog::Press::kShort}, bt);  // from Add sensor round to the strap
-    app.handle({hog::Key::kLap, hog::Press::kShort}, bt);
+    app.handle({hog::Key::kLap, hog::Press::kShort}, bt);  // from the "+" round to the strap
     if (!shot("SENSORS")) return 1;
     app.set_sensors(nullptr);
   }
@@ -718,7 +736,8 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   hog::RouteLibrary routes{storage};
   hog::App app{engine, theme, settings.utc_offset_min, rider_pages(o), &recorder, &buzzer, &routes};
   app.set_active_route_name(route_name);
-  app.set_backlight(nullptr, settings.brightness_pct);
+  SimBacklight backlight;
+  app.set_backlight(&backlight, settings.brightness_pct);
   simulate_usb_drive(app, o.maps_dir.empty() ? (std::filesystem::path(o.data_dir) / hog::MapLibrary::kDir).string()
                                              : o.maps_dir);
   // Three made-up sensors are around to pair (Settings > Sensors), kept in sensors.json. The

@@ -117,7 +117,24 @@ std::string text_of(hog::Storage& st, const char* path) {
 
 class PanelBacklight : public hog::Backlight {
  public:
-  void set_pct(int pct) override { backlight_set(static_cast<std::uint8_t>(pct)); }
+  // 0 is display sleep: the panel stops driving its pixels too (DISPOFF keeps the picture in
+  // its memory, so DISPON brings it straight back).
+  void set_pct(int pct) override {
+    if (pct <= 0) {
+      backlight_set(0);
+      lcd_display_on(false);
+      panel_on_ = false;
+      return;
+    }
+    if (!panel_on_) {
+      lcd_display_on(true);
+      panel_on_ = true;
+    }
+    backlight_set(static_cast<std::uint8_t>(pct));
+  }
+
+ private:
+  bool panel_on_ = true;
 };
 
 void switch_off() {
