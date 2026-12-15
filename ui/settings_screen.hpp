@@ -36,6 +36,9 @@ class SettingsScreen {
   lv_obj_t* root() const { return root_; }
   void set_theme(ThemeMode mode);
   void update(const RideSnapshot& s);
+  // The Wi-Fi icon in the status bar, shown while joined to a network.
+  StatusBar& status_bar() { return *status_; }
+  const StatusBar& status_bar() const { return *status_; }
   void set_value(int row, const std::string& value);
   void next();
   void select(int row);

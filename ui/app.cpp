@@ -1,6 +1,7 @@
 #include "ui/app.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -122,6 +123,12 @@ void App::handle(ButtonEvent e, Millis now) {
     case AppMode::kTimeZone:
       handle_route_choice(e, now);
       break;
+    case AppMode::kWifi:
+    case AppMode::kWifiNetwork:
+    case AppMode::kPassword:
+    case AppMode::kUpdates:
+      handle_wireless(e, now);
+      break;
     case AppMode::kSummary:
       if (e.press != Press::kShort) break;
       if (e.key == Key::kLap) summary_->page_down();
@@ -237,6 +244,12 @@ void App::choose_setting(int row, Millis /*now*/) {
       break;
     case SettingsItem::kSensors:
       open_sensors();
+      break;
+    case SettingsItem::kWifi:
+      open_wifi();
+      break;
+    case SettingsItem::kUpdates:
+      open_updates();
       break;
     case SettingsItem::kTurnOff:
       open_power_confirm();
@@ -602,6 +615,15 @@ void App::choose(int pick, Millis now) {
       close_choice();
       break;
     }
+    case AppMode::kWifi:
+      choose_wifi(pick);
+      break;
+    case AppMode::kWifiNetwork:
+      choose_wifi_network(pick);
+      break;
+    case AppMode::kUpdates:
+      choose_update(pick);
+      break;
     default:
       break;
   }
@@ -640,6 +662,7 @@ void App::show_base() {
       break;
     case Base::kSettings:
       settings_->set_value(static_cast<int>(SettingsItem::kRoutes), route_value());
+      settings_->set_value(static_cast<int>(SettingsItem::kWifi), wifi_value());
       settings_->set_value(static_cast<int>(SettingsItem::kSensors), sensors_value(true));
       settings_->set_value(static_cast<int>(SettingsItem::kDateTime), local_.zone_label());
       lv_screen_load(settings_->root());
@@ -656,6 +679,7 @@ void App::show_base() {
       break;
   }
   choice_.reset();
+  keyboard_.reset();
 }
 
 void App::close_choice() {
@@ -680,6 +704,7 @@ void App::go_home() {
   date_time_.reset();
   settings_.reset();
   summary_.reset();
+  wireless_upkeep();
 }
 
 void App::open_settings() {
@@ -689,6 +714,8 @@ void App::open_settings() {
       {LV_SYMBOL_BELL, "Date and time", local_.zone_label()},
       {LV_SYMBOL_GPS, "Routes", route_value()},
       {LV_SYMBOL_BLUETOOTH, "Sensors", sensors_value(true)},
+      {LV_SYMBOL_WIFI, "Wi-Fi", wifi_value()},
+      {LV_SYMBOL_DOWNLOAD, "Updates", updater_ != nullptr ? updater_->running_version() : "Not available"},
       {LV_SYMBOL_POWER, "Turn off", ""},
   };
   settings_ = std::make_unique<SettingsScreen>("Settings", std::move(rows), theme_, &local_);
@@ -1114,6 +1141,21 @@ void App::tick(Millis now) {
   } else {
     received_since_.reset();
   }
+  if (wifi_ != nullptr && wifi_->is_open()) wifi_->poll();
+  if (mode_ == AppMode::kUpdates && pending_update_ != PendingUpdate::kNone && wifi_ != nullptr) {
+    const WifiLink l = wifi_->link();
+    const PendingUpdate what = pending_update_;
+    if (l.state == WifiLinkState::kConnected) {
+      pending_update_ = PendingUpdate::kNone;
+      if (what == PendingUpdate::kCheck) updater_->check();
+      if (what == PendingUpdate::kListen) updater_->listen(true);
+    } else if (l.state != WifiLinkState::kConnecting && !wifi_->scanning()) {
+      pending_update_ = PendingUpdate::kNone;  // no saved network joined: choose one
+      open_wifi();
+    }
+  }
+  if (mode_ == AppMode::kWifi || mode_ == AppMode::kUpdates) show_wireless_page(false);
+  wireless_upkeep();
   const int beeps = prompter_.update(engine_.snapshot(), now);
   if (beeps > 0 && buzzer_ != nullptr) buzzer_->beep(beeps);
   screen_.show_nav(prompter_.prompt(), engine_.profile().units);
@@ -1123,6 +1165,10 @@ void App::tick(Millis now) {
 void App::refresh() {
   screen_.set_route_loaded(engine_.navigator() != nullptr);
   const RideSnapshot& s = engine_.snapshot();
+  const bool joined = wifi_ != nullptr && wifi_->is_open() && wifi_->link().state == WifiLinkState::kConnected;
+  screen_.status_bar().set_wifi(joined);
+  if (home_) home_->status_bar().set_wifi(joined);
+  if (settings_) settings_->status_bar().set_wifi(joined);
   if (mode_ == AppMode::kRide) screen_.update(s);
   if (mode_ == AppMode::kHome) home_->update(s, ride_detail());
   if (mode_ == AppMode::kSettings) settings_->update(s);
@@ -1130,6 +1176,320 @@ void App::refresh() {
     date_time_->update(s);
     refresh_date_time_values();
   }
+}
+
+
+// Wi-Fi and updates ---------------------------------------------------------------------------
+
+namespace {
+
+std::string signal_words(int rssi) {
+  if (rssi >= -60) return "strong signal";
+  if (rssi >= -72) return "good signal";
+  return "weak signal";
+}
+
+bool same_options(const std::vector<ChoiceOption>& a, const std::vector<ChoiceOption>& b) {
+  if (a.size() != b.size()) return false;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    if (a[i].text != b[i].text || a[i].detail != b[i].detail) return false;
+  }
+  return true;
+}
+
+constexpr std::size_t kMaxWifiRows = 10;
+constexpr const char* kListHint = "Tap, or Lap moves    hold Lap closes";
+enum UpdateRow { kGithubRow, kComputerRow, kCloseUpdatesRow };
+
+}  // namespace
+
+bool App::on_wireless_page() const {
+  return mode_ == AppMode::kWifi || mode_ == AppMode::kWifiNetwork || mode_ == AppMode::kPassword ||
+         mode_ == AppMode::kUpdates;
+}
+
+void App::wireless_upkeep() {
+  // A ride wins over a download still running from Settings: stop it so Wi-Fi goes off.
+  if (updater_ != nullptr && base_ == Base::kRide && updater_->status().stage == UpdateStage::kDownloading) {
+    updater_->cancel();
+  }
+  const bool busy = updater_ != nullptr && updater_->busy();
+  if (updater_ != nullptr && mode_ != AppMode::kUpdates &&
+      updater_->status().stage == UpdateStage::kListening) {
+    updater_->listen(false);
+  }
+  // Once on, Wi-Fi stays on in the settings (so a network joined on the Wi-Fi page is still
+  // joined on Updates) and goes off on leaving them.
+  const bool in_settings = on_wireless_page() || mode_ == AppMode::kSettings || mode_ == AppMode::kDateTime ||
+                           mode_ == AppMode::kTimeZone || mode_ == AppMode::kSetTime ||
+                           (base_ != Base::kRide && (mode_ == AppMode::kSensors || mode_ == AppMode::kSensorSearch ||
+                                                     mode_ == AppMode::kSensorForget));
+  if (pending_update_ != PendingUpdate::kNone && mode_ != AppMode::kUpdates) pending_update_ = PendingUpdate::kNone;
+  if (wifi_ != nullptr && wifi_->is_open() && !in_settings && !busy) {
+    if (updater_ != nullptr) updater_->listen(false);  // nothing can reach it without Wi-Fi
+    wifi_->close();
+  }
+}
+
+std::string App::wifi_value() const {
+  if (wifi_ == nullptr) return "Not available";
+  const WifiLink l = wifi_->link();
+  if (l.state == WifiLinkState::kConnected) return l.ssid;
+  if (!wifi_->saved().empty()) return wifi_->saved().front().ssid;
+  return "Not set up";
+}
+
+void App::open_wifi() {
+  if (wifi_ == nullptr) return;
+  if (settings_) base_ = Base::kSettings;
+  wifi_->open();
+  mode_ = AppMode::kWifi;
+  show_wireless_page(true);
+}
+
+void App::open_updates() {
+  if (updater_ == nullptr) return;
+  if (settings_) base_ = Base::kSettings;
+  // Joins a saved network on the way, for the check or the computer.
+  if (wifi_ != nullptr) wifi_->open();
+  mode_ = AppMode::kUpdates;
+  show_wireless_page(true);
+}
+
+std::vector<ChoiceOption> App::wifi_options(std::string& subtitle) const {
+  const WifiLink l = wifi_->link();
+  const bool joined = l.state == WifiLinkState::kConnected;
+  if (!wifi_->failed_ssid().empty()) {
+    const std::string& name = wifi_->failed_ssid();
+    switch (wifi_->failure()) {
+      case WifiFailure::kWrongPassword: subtitle = "Wrong password for " + name; break;
+      case WifiFailure::kNotFound: subtitle = name + " is out of range"; break;
+      default: subtitle = "Couldn't join " + name; break;
+    }
+  } else if (joined) {
+    subtitle = "Connected to " + l.ssid;
+  } else if (l.state == WifiLinkState::kConnecting) {
+    subtitle = "Joining " + l.ssid + "...";
+  } else if (wifi_->scanning()) {
+    subtitle = "Looking for networks...";
+  } else if (wifi_->networks().empty()) {
+    subtitle = "No networks found";
+  } else {
+    subtitle = "Tap a network to join it";
+  }
+  std::vector<ChoiceOption> options;
+  for (const WifiAp& ap : wifi_->networks()) {
+    if (options.size() == kMaxWifiRows) break;
+    std::string detail;
+    if (joined && ap.ssid == l.ssid) {
+      detail = "Connected";
+    } else if (l.state == WifiLinkState::kConnecting && ap.ssid == l.ssid) {
+      detail = "Joining";
+    } else if (wifi_->is_saved(ap.ssid)) {
+      detail = "Saved";
+    } else if (!ap.secured) {
+      detail = "Open";
+    }
+    detail = detail.empty() ? signal_words(ap.rssi) : detail + ", " + signal_words(ap.rssi);
+    detail[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(detail[0])));
+    options.push_back({ap.ssid, detail});
+  }
+  options.push_back({wifi_->scanning() ? "Scanning..." : "Scan again", ""});
+  options.push_back({"Close", ""});
+  return options;
+}
+
+std::vector<ChoiceOption> App::update_options(std::string& subtitle) const {
+  const UpdateStatus st = updater_->status();
+  const WifiLink l = wifi_ != nullptr ? wifi_->link() : WifiLink{};
+  subtitle = "Running " + updater_->running_version();
+  if (l.state == WifiLinkState::kConnected) {
+    subtitle += ", on " + l.ssid;
+  } else if (l.state == WifiLinkState::kConnecting) {
+    subtitle += ", joining Wi-Fi";
+  } else {
+    subtitle += ", no Wi-Fi";
+  }
+  const std::string pct = std::to_string(st.percent) + "%";
+  ChoiceOption github{"Check for update", "Latest release on GitHub"};
+  ChoiceOption computer{"Send from computer", "With tools/ota/push.py"};
+  switch (st.stage) {
+    case UpdateStage::kChecking: github = {"Checking...", "Latest release on GitHub"}; break;
+    case UpdateStage::kUpToDate: github.detail = "Up to date"; break;
+    case UpdateStage::kAvailable: github = {"Install " + st.version, "Newer release on GitHub"}; break;
+    case UpdateStage::kDownloading: github = {"Downloading " + pct, st.version}; break;
+    case UpdateStage::kListening: computer = {"Waiting for computer", "push.py --host " + st.address}; break;
+    case UpdateStage::kReceiving: computer = {"Receiving " + pct, "From the computer"}; break;
+    case UpdateStage::kInstalled: github = {"Restart now", st.version + " is installed"}; break;
+    case UpdateStage::kFailed: github.detail = st.message; break;
+    case UpdateStage::kIdle:
+      if (!st.message.empty()) github.detail = st.message;
+      break;
+  }
+  if (pending_update_ == PendingUpdate::kCheck) github.detail = "Joining Wi-Fi first...";
+  if (pending_update_ == PendingUpdate::kListen) computer.detail = "Joining Wi-Fi first...";
+  return {github, computer, {"Close", ""}};
+}
+
+void App::show_wireless_page(bool force) {
+  const bool updates = mode_ == AppMode::kUpdates;
+  std::string subtitle;
+  std::vector<ChoiceOption> options = updates ? update_options(subtitle) : wifi_options(subtitle);
+  if (!force && choice_ && subtitle == shown_subtitle_ && same_options(options, shown_options_)) return;
+  int selected = 0;
+  if (choice_ && !force) selected = std::min(choice_->selected(), static_cast<int>(options.size()) - 1);
+  if (!updates) {
+    wifi_rows_.clear();
+    for (std::size_t i = 0; i + 2 < options.size(); ++i) wifi_rows_.push_back(options[i].text);
+  }
+  shown_subtitle_ = subtitle;
+  shown_options_ = options;
+  auto next = std::make_unique<ChoiceScreen>(updates ? "Updates" : "Wi-Fi", subtitle, std::move(options), -1,
+                                             theme_, kListHint, selected);
+  load_choice(std::move(next), updates ? AppMode::kUpdates : AppMode::kWifi);
+  keyboard_.reset();  // after the new screen is up
+}
+
+void App::handle_wireless(ButtonEvent e, Millis now) {
+  if (e.key == Key::kLap && e.press == Press::kLong) {
+    if (mode_ == AppMode::kWifiNetwork || mode_ == AppMode::kPassword) {
+      open_wifi();
+    } else {
+      close_choice();
+      wireless_upkeep();
+    }
+    return;
+  }
+  if (e.press != Press::kShort) return;
+  if (mode_ == AppMode::kPassword) {
+    if (e.key == Key::kStart) close_password(true, keyboard_->text());
+    return;
+  }
+  if (e.key == Key::kLap) {
+    choice_->next();
+    return;
+  }
+  choose(choice_->selected(), now);
+}
+
+void App::choose_wifi(int pick) {
+  const int rows = static_cast<int>(wifi_rows_.size());
+  if (pick < rows) {
+    const std::string ssid = wifi_rows_[static_cast<std::size_t>(pick)];
+    const WifiLink l = wifi_->link();
+    if ((l.state == WifiLinkState::kConnected && l.ssid == ssid) || wifi_->is_saved(ssid)) {
+      open_wifi_network(ssid);
+      return;
+    }
+    const auto& nets = wifi_->networks();
+    const auto ap = std::find_if(nets.begin(), nets.end(), [&](const WifiAp& a) { return a.ssid == ssid; });
+    if (ap != nets.end() && !ap->secured) {
+      wifi_->join(ssid, "");
+      show_wireless_page(true);
+    } else {
+      open_password(ssid);
+    }
+    return;
+  }
+  if (pick == rows) {
+    wifi_->rescan();
+    show_wireless_page(false);
+    return;
+  }
+  close_choice();
+  wireless_upkeep();
+}
+
+void App::open_wifi_network(const std::string& ssid) {
+  wifi_target_ = ssid;
+  const WifiLink l = wifi_->link();
+  const bool joined = l.state == WifiLinkState::kConnected && l.ssid == ssid;
+  std::vector<ChoiceOption> options;
+  if (!joined) options.push_back({"Join", ""});
+  if (wifi_->is_saved(ssid)) options.push_back({"New password", ""});
+  const int forget = static_cast<int>(options.size());
+  options.push_back({"Forget", ""});
+  options.push_back({"Close", ""});
+  auto next = std::make_unique<ChoiceScreen>(ssid, joined ? "Connected, " + l.ip : "Saved network",
+                                             std::move(options), forget, theme_, kListHint,
+                                             static_cast<int>(joined ? 1 : 0));
+  load_choice(std::move(next), AppMode::kWifiNetwork);
+}
+
+void App::choose_wifi_network(int pick) {
+  const std::string what = choice_->option_text(pick);
+  if (what == "Join") wifi_->join_saved(wifi_target_);
+  if (what == "Forget") wifi_->forget(wifi_target_);
+  if (what == "New password") {
+    open_password(wifi_target_);
+    return;
+  }
+  open_wifi();
+}
+
+void App::open_password(const std::string& ssid) {
+  wifi_target_ = ssid;
+  keyboard_ = std::make_unique<KeyboardScreen>(ssid, "", theme_);
+  keyboard_->set_on_done([this](bool join, const std::string& password) {
+    close_password(join, password);
+    refresh();
+  });
+  lv_screen_load(keyboard_->root());
+  choice_.reset();
+  mode_ = AppMode::kPassword;
+}
+
+void App::close_password(bool join, const std::string& password) {
+  if (join) wifi_->join(wifi_target_, password);
+  open_wifi();
+}
+
+void App::type_password(const std::string& text) {
+  if (!keyboard_) return;
+  keyboard_->set_text(text);
+  close_password(true, keyboard_->text());
+}
+
+void App::choose_update(int pick) {
+  const UpdateStatus st = updater_->status();
+  const bool online = wifi_ != nullptr && wifi_->link().state == WifiLinkState::kConnected;
+  if (pick == kCloseUpdatesRow) {
+    close_choice();
+    wireless_upkeep();
+    return;
+  }
+  if (updater_->busy()) return;  // the row shows the progress
+  if (st.stage == UpdateStage::kInstalled) {
+    updater_->restart();
+    return;
+  }
+  // Opening Updates joins a saved network by itself, which takes a few seconds: a choice made
+  // meanwhile waits for it. With no saved network in range, the Wi-Fi page opens instead.
+  const WifiLink link = wifi_ != nullptr ? wifi_->link() : WifiLink{};
+  const bool joining = wifi_ != nullptr && (link.state == WifiLinkState::kConnecting ||
+                                            (wifi_->scanning() && !wifi_->saved().empty()));
+  if (pick == kGithubRow) {
+    if (st.stage == UpdateStage::kAvailable && online) {
+      updater_->install();
+    } else if (online) {
+      updater_->check();
+    } else if (joining) {
+      pending_update_ = PendingUpdate::kCheck;
+    } else {
+      open_wifi();  // nothing to reach GitHub with yet
+      return;
+    }
+  } else if (st.stage == UpdateStage::kListening) {
+    updater_->listen(false);
+  } else if (online) {
+    updater_->listen(true);
+  } else if (joining) {
+    pending_update_ = PendingUpdate::kListen;
+  } else {
+    open_wifi();
+    return;
+  }
+  show_wireless_page(false);
 }
 
 }  // namespace hog

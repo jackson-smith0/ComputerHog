@@ -4,6 +4,7 @@
 // them on SDL.
 
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -32,6 +33,7 @@ extern "C" {
 }
 
 #include "core/nav/route_library.hpp"
+#include "core/net/wifi_manager.hpp"
 #include "core/record/recorder.hpp"
 #include "core/ride/ride_engine.hpp"
 #include "core/sensors/sensor_manager.hpp"
@@ -42,6 +44,8 @@ extern "C" {
 #include "platform/cc700pro/main/ble_nimble.hpp"
 #include "platform/cc700pro/main/device_inputs.hpp"
 #include "platform/cc700pro/main/fat_storage.hpp"
+#include "platform/cc700pro/main/ota_updater.hpp"
+#include "platform/cc700pro/main/wifi_esp.hpp"
 #include "ui/app.hpp"
 #include "ui/layout.hpp"
 #include "ui/pages_file.hpp"
@@ -120,6 +124,14 @@ void switch_off() {
 }  // namespace
 
 extern "C" void app_main(void) {
+  // Before anything else: a just-installed update that keeps resetting goes back to the
+  // previous firmware here.
+  hog::cc700::ota_boot_guard();
+#if HOG_TEST_CRASH
+  ESP_LOGE(TAG, "HOG_TEST_CRASH build: crashing on purpose to test the rollback");
+  vTaskDelay(pdMS_TO_TICKS(500));
+  abort();
+#endif
   ESP_LOGI(TAG, "heap: internal %u KB, psram %u KB",
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
@@ -187,6 +199,12 @@ extern "C" void app_main(void) {
     }
   });
   app.set_sensors(&sensors);
+  // Wi-Fi is off until the Wi-Fi or Updates page opens it.
+  hog::cc700::EspWifiRadio wifi_radio;
+  hog::WifiManager wifi{wifi_radio, storage.get()};
+  hog::cc700::OtaUpdater updater;
+  ESP_LOGI(TAG, "firmware %s", updater.running_version().c_str());
+  app.set_wireless(&wifi, &updater);
   app.show_home();
   ui_unlock();
   vTaskDelay(pdMS_TO_TICKS(100));  // let the first frame reach the panel before the light comes on
@@ -202,6 +220,9 @@ extern "C" void app_main(void) {
   bool queried = false;
   hog::Millis last_power_on = -1000;
   hog::Millis next_tick = now_ms();
+  // A newly installed firmware keeps itself once its screens have run this long.
+  const hog::Millis confirm_at = now_ms() + 5000;
+  bool confirmed = false;
   std::uint32_t last_sentences = 0;
 
   for (;;) {
@@ -268,6 +289,11 @@ extern "C" void app_main(void) {
     // Holding Power asks "Turn off?"; the app says when the rider confirmed (a ride open is
     // saved first).
     if (app.power_off_requested()) switch_off();
+
+    if (!confirmed && now >= confirm_at) {
+      confirmed = true;
+      hog::cc700::ota_confirm();
+    }
 
     if (now >= next_tick) {
       next_tick += 1000;

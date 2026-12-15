@@ -35,6 +35,10 @@ add_library(hog_core STATIC
   nav/navigator.cpp
   nav/prompter.cpp
   replay/replay.cpp
+  update/version.cpp
+  update/release_info.cpp
+  update/boot_guard.cpp
+  net/wifi_manager.cpp
   map/map_feature.cpp
   map/map_style.cpp
   map/map_source.cpp
@@ -44,6 +48,7 @@ add_library(hog_core STATIC
   map/mapsforge_source.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp
   ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp
+  ${PROJECT_SOURCE_DIR}/hal/fake_wireless.cpp
   ${PROJECT_SOURCE_DIR}/hal/ble_central.cpp
   ${PROJECT_SOURCE_DIR}/hal/fake_ble_central.cpp)
 target_include_directories(hog_core PUBLIC ${PROJECT_SOURCE_DIR})
