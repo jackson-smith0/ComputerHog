@@ -37,7 +37,12 @@ struct FormattedField {
   std::string unit;
   ZoneKind zone_kind = ZoneKind::kNone;
   std::optional<int> zone;  // 0-based
+  std::optional<float> gauge;  // heart rate only: where it sits on the zone gauge, 0 to 1
 };
+
+// Which zones a field is coloured by, whatever its value: heart rate, and power over 3 s, 10 s
+// and instant. kNone for every other field.
+ZoneKind field_zone_kind(FieldId id);
 
 FormattedField format_field(FieldId id, const RideSnapshot& s, Units units,
                             const LocalTime& local = LocalTime{});

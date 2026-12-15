@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -58,13 +59,23 @@ App::App(RideEngine& engine, ThemeMode initial, LocalTime local, std::vector<Pag
       recorder_(recorder),
       buzzer_(buzzer),
       routes_(routes),
-      screen_(std::move(pages), engine.profile().units, &local_) {
+      screen_(pages, engine.profile().units, &local_) {
   screen_.set_nav_source(&engine_);
   screen_.set_on_pull_down([this] {
     open_ride_menu();
     refresh();
   });
+  screen_.set_on_hold([this](int config_index) {
+    // Holding a page opens the editor only between rides; mid-ride it is in the ride menu.
+    if (mode_ != AppMode::kRide || ride_open()) return;
+    open_page_editor(config_index < 0 ? 0 : config_index);
+    refresh();
+  });
   screen_.set_theme(theme_);
+  // The pages given are taken as the rider's list, so the editor and holds can name them.
+  for (const PageLayout& l : pages) configs_.push_back(to_config(l));
+  if (configs_.empty()) configs_ = default_page_configs();
+  screen_.set_pages(visible_layouts(configs_));
   lv_screen_load(screen_.root());
   refresh();
 }
@@ -132,6 +143,18 @@ void App::handle(ButtonEvent e, Millis now) {
     case AppMode::kPassword:
     case AppMode::kUpdates:
       handle_wireless(e, now);
+      break;
+    case AppMode::kPageEdit:
+      handle_page_edit(e, now);
+      break;
+    case AppMode::kZones:
+      if (e.key == Key::kLap && e.press == Press::kLong) {
+        close_zones();
+      } else if (e.press == Press::kShort && e.key == Key::kLap) {
+        zones_screen_->next();
+      } else if (e.press == Press::kShort && e.key == Key::kStart) {
+        zones_screen_->press();
+      }
       break;
     case AppMode::kSummary:
       if (e.press != Press::kShort) break;
@@ -240,6 +263,12 @@ void App::choose_setting(int row, Millis /*now*/) {
     case SettingsItem::kTheme:
       toggle_theme();
       break;
+    case SettingsItem::kDataScreens:
+      open_page_editor(0);
+      break;
+    case SettingsItem::kZones:
+      open_zones();
+      break;
     case SettingsItem::kDateTime:
       open_date_time();
       break;
@@ -292,6 +321,10 @@ DeviceSettings App::device_settings() const {
   d.clock_24h = local_.is_24h();
   d.time_auto = time_auto_;
   d.clock_adjust_s = clock_adjust_s_;
+  if (zones_set_) {
+    d.ftp_w = engine_.profile().ftp_w;
+    d.max_hr = engine_.profile().max_hr;
+  }
   return d;
 }
 
@@ -302,6 +335,9 @@ void App::set_time_settings(const DeviceSettings& d) {
   clock_adjust_s_ = d.clock_adjust_s;
   engine_.set_gps_time(time_auto_);
   engine_.set_clock_adjust(clock_adjust_s_);
+  if (d.ftp_w || d.max_hr) {
+    engine_.set_zones(d.ftp_w.value_or(engine_.profile().ftp_w), d.max_hr.value_or(engine_.profile().max_hr));
+  }
   refresh();
 }
 
@@ -491,6 +527,7 @@ void App::open_ride_menu() {
   const int initial = choice_ && mode_ == AppMode::kRideMenu ? choice_->selected() : 0;
   base_ = Base::kRide;
   std::vector<ChoiceOption> options{
+      {"Edit this screen", "Fields, layout and zone colours"},
       {"Routes", active_route_name_.empty() ? "None" : "Following " + active_route_name_},
       {"Sensors", sensors_value(false)},
       {"Brightness", std::to_string(brightness_pct_) + "%"},
@@ -574,6 +611,9 @@ void App::choose(int pick, Millis now) {
       break;
     case AppMode::kRideMenu:
       switch (static_cast<RideMenuItem>(pick)) {
+        case RideMenuItem::kEditScreen:
+          open_page_editor(screen_.page_config_index() < 0 ? 0 : screen_.page_config_index());
+          break;
         case RideMenuItem::kRoutes:
           open_route_picker();
           break;
@@ -678,6 +718,8 @@ void App::show_base() {
       settings_->set_value(static_cast<int>(SettingsItem::kWifi), wifi_value());
       settings_->set_value(static_cast<int>(SettingsItem::kSensors), sensors_value(true));
       settings_->set_value(static_cast<int>(SettingsItem::kDateTime), local_.zone_label());
+      settings_->set_value(static_cast<int>(SettingsItem::kDataScreens), data_screens_value());
+      settings_->set_value(static_cast<int>(SettingsItem::kZones), zones_value());
       lv_screen_load(settings_->root());
       mode_ = AppMode::kSettings;
       break;
@@ -694,6 +736,8 @@ void App::show_base() {
   choice_.reset();
   sensors_screen_.reset();
   keyboard_.reset();
+  page_editor_.reset();
+  zones_screen_.reset();
 }
 
 void App::close_choice() {
@@ -725,6 +769,8 @@ void App::open_settings() {
   std::vector<SettingsRow> rows{
       {LV_SYMBOL_EYE_OPEN, "Brightness", std::to_string(brightness_pct_) + "%"},
       {LV_SYMBOL_TINT, "Theme", theme_ == ThemeMode::kDark ? "Dark" : "Light"},
+      {LV_SYMBOL_LIST, "Data screens", data_screens_value()},
+      {LV_SYMBOL_CHARGE, "Zones", zones_value()},
       {LV_SYMBOL_BELL, "Date and time", local_.zone_label()},
       {LV_SYMBOL_GPS, "Routes", route_value()},
       {LV_SYMBOL_BLUETOOTH, "Sensors", sensors_value(true)},
@@ -743,6 +789,94 @@ void App::open_settings() {
 }
 
 void App::open_routes() { open_route_picker(); }
+
+// Data screens and zones ----------------------------------------------------------------------
+
+void App::set_page_configs(std::vector<PageConfig> configs) {
+  configs_ = std::move(configs);
+  if (configs_.empty()) configs_ = default_page_configs();
+  screen_.set_pages(visible_layouts(configs_), screen_.page_config_index());
+  refresh();
+}
+
+std::string App::data_screens_value() const {
+  int shown = 0;
+  for (const PageConfig& c : configs_) shown += c.visible ? 1 : 0;
+  return std::to_string(shown) + " shown";
+}
+
+std::string App::zones_value() const {
+  return "FTP " + std::to_string(static_cast<int>(std::lround(engine_.profile().ftp_w))) + " W";
+}
+
+void App::open_page_editor(int config_index) {
+  if (sensors_ != nullptr) sensors_->stop_search();
+  // From the ride menu or a held page the editor goes back to the ride; from the settings
+  // there. Whatever list was up is closed under it.
+  if (mode_ == AppMode::kRideMenu || mode_ == AppMode::kRide) base_ = Base::kRide;
+  auto editor = std::make_unique<PageEditor>(configs_, config_index, theme_, engine_.profile().units, &local_,
+                                             engine_.snapshot());
+  editor->set_on_done([this] {
+    close_page_editor();
+    refresh();
+  });
+  page_editor_ = std::move(editor);  // its first screen is loaded already
+  choice_.reset();
+  sensors_screen_.reset();
+  mode_ = AppMode::kPageEdit;
+}
+
+void App::close_page_editor() {
+  if (!page_editor_) return;
+  if (page_editor_->changed()) {
+    configs_ = page_editor_->configs();
+    const int keep = page_editor_->index();
+    screen_.set_pages(visible_layouts(configs_), keep);
+    if (on_pages_changed_) on_pages_changed_(configs_);
+  }
+  show_base();  // deletes the editor once the screen under it is loaded
+}
+
+void App::handle_page_edit(ButtonEvent e, Millis now) {
+  if (ride_open() && e.press == Press::kShort) {
+    // Mid-ride Start and Lap keep working the ride: the editor closes, keeping what was
+    // changed, and the press pauses or laps as usual.
+    close_page_editor();
+    handle_ride(e, now);
+    return;
+  }
+  if (ride_open() && e.key == Key::kStart) return;  // a long Start must not end the ride from here
+  page_editor_->handle(e);
+}
+
+void App::open_zones() {
+  const UserProfile& p = engine_.profile();
+  zones_screen_ = std::make_unique<ZonesScreen>(p.ftp_w, p.max_hr, p, theme_);
+  zones_screen_->set_on_back([this] {
+    close_zones();
+    refresh();
+  });
+  lv_screen_load(zones_screen_->root());
+  mode_ = AppMode::kZones;
+}
+
+void App::close_zones() {
+  if (!zones_screen_) return;
+  const float ftp = static_cast<float>(zones_screen_->ftp_w());
+  const int hr = zones_screen_->max_hr();
+  const UserProfile& p = engine_.profile();
+  if (std::lround(p.ftp_w) != std::lround(ftp) || p.max_hr != hr) {
+    engine_.set_zones(ftp, hr);
+    zones_set_ = true;
+    settings_changed();
+  }
+  base_ = Base::kSettings;
+  if (!settings_) {
+    open_settings();
+  } else {
+    show_base();
+  }
+}
 
 void App::set_backlight(Backlight* backlight, int brightness_pct) {
   backlight_ = backlight;
@@ -1181,6 +1315,10 @@ void App::tick(Millis now) {
   if (sensor_mode() && ride_open() && now - choice_input_at_ >= kSensorIdleCloseMs) {
     close_choice();  // the ride's data must not stay covered
   }
+  if (mode_ == AppMode::kPageEdit && ride_open() &&
+      std::min<Millis>(now - choice_input_at_, lv_display_get_inactive_time(nullptr)) >= kSensorIdleCloseMs) {
+    close_page_editor();  // the same for the editor, keeping what was changed
+  }
   follow_sensors();
   // During a ride a route sent from a phone must not cover the data for long: after 10 s
   // the question closes as "Later" (the route stays in the list).
@@ -1249,6 +1387,7 @@ void App::refresh() {
     date_time_->update(s);
     refresh_date_time_values();
   }
+  if (mode_ == AppMode::kPageEdit && page_editor_) page_editor_->update(s);
 }
 
 

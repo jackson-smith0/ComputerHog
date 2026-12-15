@@ -213,19 +213,24 @@ bool load_track(const std::string& path, std::vector<hog::TrackPoint>& out) {
 }
 
 // Reads the rider's pages, printing any problems; falls back to the default pages.
-std::vector<hog::PageLayout> load_pages(const std::string& path) {
-  if (path.empty() || !std::filesystem::exists(path)) return hog::default_pages();
+hog::PagesLoad load_pages_file(const std::string& path) {
+  hog::PagesLoad load;
+  load.pages = hog::default_pages();
+  load.used_defaults = true;
+  if (path.empty() || !std::filesystem::exists(path)) return load;
   std::ifstream in(path, std::ios::binary);
   if (!in) {
     std::fprintf(stderr, "cannot open %s: using the default pages\n", path.c_str());
-    return hog::default_pages();
+    return load;
   }
   std::stringstream ss;
   ss << in.rdbuf();
-  hog::PagesLoad load = hog::parse_pages_json(ss.str());
+  load = hog::parse_pages_json(ss.str());
   for (const std::string& e : load.errors) std::fprintf(stderr, "%s: %s\n", path.c_str(), e.c_str());
-  return std::move(load.pages);
+  return load;
 }
+
+std::vector<hog::PageLayout> load_pages(const std::string& path) { return load_pages_file(path).pages; }
 
 std::optional<std::int64_t> host_utc() { return static_cast<std::int64_t>(std::time(nullptr)); }
 
@@ -241,9 +246,9 @@ hog::Settings load_settings(hog::Storage& st, const std::string& dir) {
 }
 
 // The rider's pages: --pages if given, else <data-dir>/pages.json if present.
-std::vector<hog::PageLayout> rider_pages(const Options& o) {
-  if (!o.pages_file.empty()) return load_pages(o.pages_file);
-  return load_pages((std::filesystem::path(o.data_dir) / "pages.json").string());
+hog::PagesLoad rider_pages(const Options& o) {
+  if (!o.pages_file.empty()) return load_pages_file(o.pages_file);
+  return load_pages_file((std::filesystem::path(o.data_dir) / "pages.json").string());
 }
 
 // Rides the whole replay, pressing Lap every 10 minutes, then saves it.
@@ -364,6 +369,19 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     app.open_ride_menu();
     if (!shot("MENU")) return 1;
     app.handle({hog::Key::kLap, hog::Press::kLong}, t);
+    // Editing the first page: the page with its fields outlined, the metric picker for heart
+    // rate, its zone colours and the layouts.
+    app.open_page_editor(0);
+    if (!shot("EDIT")) return 1;
+    app.page_editor()->open_field(2);
+    if (!shot("PICKER")) return 1;
+    app.page_editor()->open_zone_style();
+    if (!shot("ZONESTYLE")) return 1;
+    app.page_editor()->back();
+    app.page_editor()->open_layout();
+    if (!shot("LAYOUTS")) return 1;
+    app.page_editor()->back();
+    app.page_editor()->done();
     app.handle({hog::Key::kStart, hog::Press::kLong}, t);
     if (!shot("END")) return 1;
     app.handle({hog::Key::kStart, hog::Press::kShort}, t);
@@ -411,6 +429,9 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     app.handle({hog::Key::kPower, hog::Press::kLong}, t);
     if (!shot("TURNOFF")) return 1;
     app.handle({hog::Key::kLap, hog::Press::kLong}, t);  // Cancel
+    app.open_zones();
+    if (!shot("ZONES")) return 1;
+    app.handle({hog::Key::kLap, hog::Press::kLong}, t);  // back
 
     // Settings > Sensors: searching finds the three made-up sensors, the strap and the power
     // meter are paired and connect, the speed sensor is paired but away.
@@ -438,7 +459,7 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     if (!shot("SENSORS")) return 1;
     app.set_sensors(nullptr);
   }
-  std::printf("wrote 26 flow screenshots to %s\n", o.out.c_str());
+  std::printf("wrote 36 flow screenshots to %s\n", o.out.c_str());
   return 0;
 }
 
@@ -715,7 +736,16 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   hog::Replay replay{std::move(track)};
   ConsoleBuzzer buzzer;
   hog::RouteLibrary routes{storage};
-  hog::App app{engine, theme, settings.utc_offset_min, rider_pages(o), &recorder, &buzzer, &routes};
+  hog::PagesLoad pages = rider_pages(o);
+  hog::App app{engine, theme, settings.utc_offset_min, pages.pages, &recorder, &buzzer, &routes};
+  if (!pages.configs.empty()) app.set_page_configs(pages.configs);
+  // Pages edited on the screen go to <data-dir>/pages.json, as on the device.
+  app.set_on_pages_changed([&](const std::vector<hog::PageConfig>& configs) {
+    const std::string text = hog::write_pages_json(configs);
+    storage.write_atomic("pages.json", std::vector<std::uint8_t>(text.begin(), text.end()));
+    std::printf("pages saved to %s/pages.json\n", o.data_dir.c_str());
+    std::fflush(stdout);
+  });
   app.set_active_route_name(route_name);
   SimBacklight backlight;
   app.set_backlight(&backlight, settings.brightness_pct);

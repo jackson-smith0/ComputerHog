@@ -21,6 +21,8 @@
 #include "ui/home_screen.hpp"
 #include "ui/keyboard_screen.hpp"
 #include "ui/layout.hpp"
+#include "ui/page_editor.hpp"
+#include "ui/pages_file.hpp"
 #include "ui/ride_screen.hpp"
 #include "ui/sensors_screen.hpp"
 #include "ui/settings_screen.hpp"
@@ -50,14 +52,18 @@ enum class AppMode {
   kWifi,         // the networks in range
   kWifiNetwork,  // join or forget one
   kPassword,     // typing its password
-  kUpdates
+  kUpdates,
+  kPageEdit,  // editing the data pages (PageEditor)
+  kZones      // Settings > Zones
 };
 
 // Options of the ride menu, in order.
-enum class RideMenuItem { kRoutes, kSensors, kBrightness, kTheme, kClose };
+enum class RideMenuItem { kEditScreen, kRoutes, kSensors, kBrightness, kTheme, kClose };
 
 // Rows of the settings list, in order.
-enum class SettingsItem { kBrightness, kTheme, kDateTime, kRoutes, kSensors, kWifi, kUpdates, kTurnOff };
+enum class SettingsItem {
+  kBrightness, kTheme, kDataScreens, kZones, kDateTime, kRoutes, kSensors, kWifi, kUpdates, kTurnOff
+};
 
 // Rows of the date and time page, in order.
 enum class DateTimeItem { kAuto, kSetTime, kZone, kClock };
@@ -83,6 +89,22 @@ class App {
   // The menu a swipe down from the top of a ride page opens: routes, sensors, brightness and
   // theme without leaving the ride.
   void open_ride_menu();
+  // The rider's pages, hidden ones included, for editing on the device (the constructor's pages
+  // are used until this is called). The ride screen shows the visible ones at once.
+  void set_page_configs(std::vector<PageConfig> configs);
+  const std::vector<PageConfig>& page_configs() const { return configs_; }
+  // Called after the rider changed the pages on the device, to keep them in pages.json.
+  void set_on_pages_changed(std::function<void(const std::vector<PageConfig>&)> f) {
+    on_pages_changed_ = std::move(f);
+  }
+  // Edits the data pages, starting on page `config_index` of page_configs() (or the first). From
+  // the ride menu ("Edit this screen"), a finger held on a page while no ride is open, or
+  // Settings > Data screens. Done goes back to the screen it came from.
+  void open_page_editor(int config_index = 0);
+  PageEditor* page_editor() { return page_editor_.get(); }
+  // Settings > Zones: FTP and max heart rate.
+  void open_zones();
+  ZonesScreen* zones_screen() { return zones_screen_.get(); }
   // The Bluetooth sensors (may be null: the Sensors entries then do nothing).
   void set_sensors(SensorManager* sensors) { sensors_ = sensors; }
   // The paired sensors with their state, and "Add sensor", over the current screen. Opened
@@ -175,6 +197,11 @@ class App {
   enum class Base { kRide, kHome, kSettings, kSummary, kDateTime };
 
   void handle_ride(ButtonEvent e, Millis now);
+  void handle_page_edit(ButtonEvent e, Millis now);
+  void close_page_editor();
+  void close_zones();
+  std::string data_screens_value() const;
+  std::string zones_value() const;
   void handle_home(ButtonEvent e, Millis now);
   void handle_settings(ButtonEvent e, Millis now);
   void handle_choice(ButtonEvent e, Millis now);
@@ -282,11 +309,16 @@ class App {
   bool time_auto_ = true;
   std::int64_t clock_adjust_s_ = 0;
   bool power_off_requested_ = false;
+  bool zones_set_ = false;  // the rider set FTP or max heart rate on the device
   bool asleep_ = false;
   std::optional<Millis> cue_wake_until_;
   std::optional<Millis> last_input_;  // the last button press (touches are counted by LVGL)
   Millis last_now_ = 0;  // for taps, which come without a time
   std::unique_ptr<ChoiceScreen> choice_;
+  std::vector<PageConfig> configs_;
+  std::function<void(const std::vector<PageConfig>&)> on_pages_changed_;
+  std::unique_ptr<PageEditor> page_editor_;
+  std::unique_ptr<ZonesScreen> zones_screen_;
   std::unique_ptr<SensorsScreen> sensors_screen_;
   std::unique_ptr<SummaryScreen> summary_;
   std::string summary_ride_;  // the file name (no folder) of the ride on the summary, if saved

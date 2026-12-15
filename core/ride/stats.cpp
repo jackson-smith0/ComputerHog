@@ -122,4 +122,21 @@ int zone_index(int value, int reference, std::span<const int> upper_pct) {
   return static_cast<int>(upper_pct.size());
 }
 
+float zone_gauge(int value, int reference, std::span<const int> upper_pct, int floor_pct, int top_pct) {
+  if (reference <= 0 || upper_pct.empty()) return 0.0f;
+  const double pct = 100.0 * value / reference;
+  const std::size_t zones = upper_pct.size() + 1;
+  for (std::size_t i = 0; i < zones; ++i) {
+    const double lo = i == 0 ? floor_pct : upper_pct[i - 1];
+    const double hi = i + 1 == zones ? top_pct : upper_pct[i];
+    if (pct < hi || i + 1 == zones) {
+      double f = hi > lo ? (pct - lo) / (hi - lo) : 1.0;
+      f = f < 0 ? 0 : (f > 1 ? 1 : f);
+      if (i == 0 && pct < lo) f = 0;
+      return static_cast<float>((static_cast<double>(i) + f) / static_cast<double>(zones));
+    }
+  }
+  return 1.0f;
+}
+
 }  // namespace hog

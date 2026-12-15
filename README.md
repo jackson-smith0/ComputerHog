@@ -57,6 +57,17 @@ Ride pages (swipe left or right to change page):
 | <img src="docs/screens/RIDE-light-900s.png" width="180" alt="Ride page, light theme"> | <img src="docs/screens/POWER-light-900s.png" width="180" alt="Power page, light theme"> | <img src="docs/screens/CLIMB-light-900s.png" width="180" alt="Climb page, light theme"> | <img src="docs/screens/TIME-light-900s.png" width="180" alt="Time page, light theme"> |
 | <img src="docs/screens/RIDE-dark-900s.png" width="180" alt="Ride page, dark theme"> | <img src="docs/screens/POWER-dark-900s.png" width="180" alt="Power page, dark theme"> | <img src="docs/screens/CLIMB-dark-900s.png" width="180" alt="Climb page, dark theme"> | <img src="docs/screens/TIME-dark-900s.png" width="180" alt="Time page, dark theme"> |
 
+Editing the data screens on the unit: hold a field on a ride page (before a ride), pick **Edit this
+screen** in the ride menu, or go to Settings > Data screens. Tap a field to change its metric or its
+zone colour, and use Layout, Hide and + Screen below the page; swipe to move between screens. Heart
+rate and power can be coloured by zone (Gauge for heart rate, Fill, Bar, Number or Off), with the
+zones from Settings > Zones (FTP and max heart rate). Changes are saved to `pages.json` when you tap
+Done. Mid-ride Start and Lap still pause and lap, and close the editor.
+
+| Edit a screen | Pick a metric | Zone colour | Layout | Zones |
+|---|---|---|---|---|
+| <img src="docs/screens/EDIT-dark.png" width="150" alt="Ride page in edit mode, fields outlined"> | <img src="docs/screens/PICKER-dark.png" width="150" alt="Metric picker with group icons"> | <img src="docs/screens/ZONESTYLE-dark.png" width="150" alt="Zone colour choices for heart rate"> | <img src="docs/screens/LAYOUTS-dark.png" width="150" alt="Layout choices"> | <img src="docs/screens/ZONES-dark.png" width="150" alt="FTP and max heart rate settings"> |
+
 Lap, end of ride and ride summary (laps at 5 and 10 minutes, saved at 15 minutes):
 
 | Lap | End ride? | Summary | Laps |
@@ -249,6 +260,8 @@ Load the file in the simulator to try it:
 
 If a page in the file has a problem (an unknown field, the wrong number of fields for its layout), that
 page is skipped and the reason is printed. If no usable page is left, the default pages are shown.
+A page may also carry `zone_styles`, one per field (`auto`, `off`, `bar`, `number`, `fill`, or `gauge`
+for heart rate); the unit writes them when you set zone colours there, and the page editor keeps them.
 **Send to device** in the editor sends the pages straight to the bike computer over Bluetooth (on iPhone,
 in Bluefy); the phone page's Device tab can also send a saved `pages.json`.
 

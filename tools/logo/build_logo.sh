@@ -6,6 +6,9 @@
 #   heart_icon.c, power_icon.c, speed_cadence_icon.c
 #                     from the SVGs of the same names, for the Sensors page, white, tinted by
 #                     the app
+#   heart_icon_20/44  the heart again, for the heart rate gauge in data fields
+#   *_icon_16         the metric groups of the field picker (speed, clock, hill, heart, power,
+#                     speed_cadence, lap, route, device), white, tinted by the app
 # Needs Node with Playwright's Chromium and python3 with Pillow. The .c files are committed, so
 # normal builds need none of this.
 set -euo pipefail
@@ -20,5 +23,13 @@ python3 "$here/png_to_lvgl.py" "$tmp/bike.png" bike_icon_28 "$root/ui/images/bik
 for icon in heart power speed_cadence; do
   node "$here/render.cjs" "$here/$icon.svg" "$tmp/$icon.png" 28
   python3 "$here/png_to_lvgl.py" "$tmp/$icon.png" "${icon}_icon_28" "$root/ui/images/${icon}_icon.c" "$icon.svg"
+done
+for size in 20 44; do
+  node "$here/render.cjs" "$here/heart.svg" "$tmp/heart$size.png" "$size"
+  python3 "$here/png_to_lvgl.py" "$tmp/heart$size.png" "heart_icon_$size" "$root/ui/images/heart_icon_$size.c" heart.svg
+done
+for icon in speed clock hill heart power speed_cadence lap route device; do
+  node "$here/render.cjs" "$here/$icon.svg" "$tmp/${icon}16.png" 16
+  python3 "$here/png_to_lvgl.py" "$tmp/${icon}16.png" "${icon}_icon_16" "$root/ui/images/${icon}_icon_16.c" "$icon.svg"
 done
 echo "ui/images written"

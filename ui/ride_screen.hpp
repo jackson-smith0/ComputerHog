@@ -46,6 +46,14 @@ class RideScreen {
   void set_nav_source(const RideEngine* engine) { engine_ = engine; }
   // Called when a finger swipes down from the top of the screen (the status bar or just below).
   void set_on_pull_down(std::function<void()> f) { on_pull_down_ = std::move(f); }
+  // Called with the page's index in the rider's page list (PageLayout::config_index, -1 for the
+  // automatic MAP page and the default pages) when a finger rests on a page.
+  void set_on_hold(std::function<void(int)> f) { on_hold_ = std::move(f); }
+  // Replaces the rider's pages (after editing them on the device), staying on the page that
+  // came from `keep_config` if it is still shown, else on the first.
+  void set_pages(std::vector<PageLayout> pages, int keep_config = -1);
+  // The current page's index in the rider's page list, or -1.
+  int page_config_index() const;
   // Swipes down that start lower than this are ignored.
   static constexpr int kPullDownZoneH = 60;
   // With a route loaded and no map page among the rider's pages, a default MAP page is added
@@ -80,17 +88,20 @@ class RideScreen {
     std::unique_ptr<RouteView> view;
     std::vector<std::unique_ptr<FieldView>> fields;
     std::vector<FieldId> ids;
+    int config_index = -1;
   };
 
   void build_pages(const std::vector<PageLayout>& layouts);
 
   static void on_gesture(lv_event_t* e);
   static void on_pressed(lv_event_t* e);
+  static void on_long_pressed(lv_event_t* e);
   static void draw_alert_icon(lv_event_t* e);
   void show_page(int index);
   void apply_chip(RideTimer::State state);
   void apply_theme_to_frame();
   std::function<void()> on_pull_down_;
+  std::function<void(int)> on_hold_;
   static constexpr int kNoPress = 1000;
   int press_y_ = kNoPress;  // where the touch started, until its gesture
 

@@ -174,10 +174,12 @@ extern "C" void app_main(void) {
   for (const std::string& e : settings.errors) ESP_LOGW(TAG, "settings.json: %s", e.c_str());
   const std::string pages_text = text_of(*storage, "pages.json");
   std::vector<hog::PageLayout> pages = hog::default_pages();
+  std::vector<hog::PageConfig> page_configs;  // hidden pages too, for editing on the device
   if (!pages_text.empty()) {
     hog::PagesLoad load = hog::parse_pages_json(pages_text);
     for (const std::string& e : load.errors) ESP_LOGW(TAG, "pages.json: %s", e.c_str());
     pages = std::move(load.pages);
+    page_configs = std::move(load.configs);
   }
 
   hog::Recorder recorder{*storage, wall_utc};
@@ -206,6 +208,12 @@ extern "C" void app_main(void) {
                &buzzer,
                &routes};
   app.set_time_settings(hog::device_settings_of(settings.settings));
+  if (!page_configs.empty()) app.set_page_configs(std::move(page_configs));
+  // Pages edited on the device (ride menu > Edit this screen, Settings > Data screens).
+  app.set_on_pages_changed([&storage](const std::vector<hog::PageConfig>& configs) {
+    const std::string text = hog::write_pages_json(configs);
+    storage->write_atomic("pages.json", std::vector<std::uint8_t>(text.begin(), text.end()));
+  });
   g_engine = &engine;  // ride files take their times from the same clock as the screen
   app.set_on_settings_changed([&storage](const hog::DeviceSettings& d) {
     const std::string original = text_of(*storage, "settings.json");

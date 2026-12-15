@@ -1,5 +1,8 @@
 #include <doctest/doctest.h>
 
+#include <cmath>
+#include <utility>
+
 #include "ui/layout.hpp"
 
 using hog::FieldId;
@@ -142,4 +145,38 @@ TEST_CASE("default pages are built from templates") {
   CHECK(pages[1].layout_key == "hero_6");
   CHECK(pages[2].layout_key == "hero_4");
   CHECK(pages[3].layout_key == "two_rows_2");
+}
+
+TEST_CASE("zone styles: what each field may use, and the defaults") {
+  using hog::ZoneStyle;
+  CHECK(hog::default_zone_style(FieldId::kHeartRate) == ZoneStyle::kGauge);
+  CHECK(hog::default_zone_style(FieldId::kPower3s) == ZoneStyle::kBar);
+  CHECK(hog::default_zone_style(FieldId::kSpeed) == ZoneStyle::kOff);
+  CHECK(hog::zone_style_allowed(FieldId::kHeartRate, ZoneStyle::kGauge));
+  CHECK_FALSE(hog::zone_style_allowed(FieldId::kPower3s, ZoneStyle::kGauge));
+  CHECK(hog::zone_style_allowed(FieldId::kPower3s, ZoneStyle::kFill));
+  CHECK_FALSE(hog::zone_style_allowed(FieldId::kSpeed, ZoneStyle::kBar));
+  CHECK(hog::zone_style_allowed(FieldId::kSpeed, ZoneStyle::kOff));
+  for (ZoneStyle s : {ZoneStyle::kOff, ZoneStyle::kBar, ZoneStyle::kNumber, ZoneStyle::kFill, ZoneStyle::kGauge}) {
+    CHECK(hog::zone_style_from_key(hog::zone_style_key(s)) == s);
+  }
+  CHECK_FALSE(hog::zone_style_from_key("rainbow").has_value());
+}
+
+TEST_CASE("heart rate gauge fits its cell") {
+  for (auto [w, h] : {std::pair{120, 96}, std::pair{240, 96}, std::pair{240, 150}, std::pair{240, 300}}) {
+    CAPTURE(w);
+    CAPTURE(h);
+    const auto g = hog::gauge_geometry(w, h);
+    CHECK(g.heart_px == (h > 100 ? 44 : 20));
+    // The arc stays inside the cell, and the number fits under it with the heart beside it.
+    CHECK(g.cx - g.radius * std::sin(g.span_deg * 3.14159f / 360.0f) - g.stroke >= 0);
+    CHECK(g.arc_bottom < g.value_mid_y);
+    const int px = hog::numeral_px(g.size);
+    CHECK(g.value_mid_y + hog::digit_height(px) / 2 <= h);
+    CHECK(3 * hog::digit_advance(px) + 2 * (g.heart_px + 6) <= w);
+  }
+  // A big cell gets a bigger number than a small one.
+  CHECK(hog::numeral_px(hog::gauge_geometry(240, 150).size) >
+        hog::numeral_px(hog::gauge_geometry(120, 96).size));
 }

@@ -98,6 +98,16 @@ std::string format_duration(Millis ms) {
 
 FormattedField format_short_distance(double m, Units units) { return short_distance("", m, units); }
 
+ZoneKind field_zone_kind(FieldId id) {
+  switch (id) {
+    case FieldId::kHeartRate: return ZoneKind::kHeartRate;
+    case FieldId::kPower3s:
+    case FieldId::kPower10s:
+    case FieldId::kPower: return ZoneKind::kPower;
+    default: return ZoneKind::kNone;
+  }
+}
+
 FormattedField format_field(FieldId id, const RideSnapshot& s, Units u, const LocalTime& local) {
   FormattedField f;
   auto power = [&](const char* label, const std::optional<int>& v) {
@@ -146,6 +156,7 @@ FormattedField format_field(FieldId id, const RideSnapshot& s, Units u, const Lo
       f = make("HR", int_or_none(s.heart_rate), "bpm");
       f.zone_kind = ZoneKind::kHeartRate;
       f.zone = s.hr_zone;
+      f.gauge = s.hr_gauge;
       break;
     case FieldId::kAvgHeartRate:
       f = make("AVG HR", int_or_none(s.avg_heart_rate), "bpm");
@@ -160,9 +171,13 @@ FormattedField format_field(FieldId id, const RideSnapshot& s, Units u, const Lo
       break;
     case FieldId::kPower10s:
       power("PWR 10S", s.power_10s);
+      f.zone_kind = ZoneKind::kPower;
+      f.zone = s.power_10s_zone;
       break;
     case FieldId::kPower:
       power("POWER", s.power_instant);
+      f.zone_kind = ZoneKind::kPower;
+      f.zone = s.power_instant_zone;
       break;
     case FieldId::kAvgPower:
       power("AVG PWR", s.avg_power);

@@ -123,3 +123,16 @@ TEST_CASE("rolling averages after a dropout leave out the power from before it")
   CHECK(*p.avg_3s() == 150);
   CHECK(*p.average() == 275);  // the ride average still counts every present second
 }
+
+TEST_CASE("zone gauge: each heart rate zone gets a fifth of the arc") {
+  const std::array<int, 4> upper{60, 70, 80, 90};
+  CHECK(zone_gauge(80, 200, upper, 50, 100) == doctest::Approx(0.0));    // 40 %: below zone 1
+  CHECK(zone_gauge(100, 200, upper, 50, 100) == doctest::Approx(0.0));   // 50 %
+  CHECK(zone_gauge(110, 200, upper, 50, 100) == doctest::Approx(0.1));   // half way up zone 1
+  CHECK(zone_gauge(120, 200, upper, 50, 100) == doctest::Approx(0.2));   // zone 2 starts
+  CHECK(zone_gauge(150, 200, upper, 50, 100) == doctest::Approx(0.5));   // middle of zone 3
+  CHECK(zone_gauge(190, 200, upper, 50, 100) == doctest::Approx(0.9));   // 95 %, zone 5
+  CHECK(zone_gauge(200, 200, upper, 50, 100) == doctest::Approx(1.0));
+  CHECK(zone_gauge(230, 200, upper, 50, 100) == doctest::Approx(1.0));   // above max stays at the end
+  CHECK(zone_gauge(150, 0, upper, 50, 100) == doctest::Approx(0.0));     // no max heart rate
+}

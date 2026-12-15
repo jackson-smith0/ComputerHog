@@ -69,4 +69,9 @@ class CadenceStats {
 // upper_pct.size() when above every bound.
 int zone_index(int value, int reference, std::span<const int> upper_pct);
 
+// Position of `value` on a zone gauge, 0 to 1. Each of the upper_pct.size() + 1 zones takes an
+// equal share; within a zone the position is linear between its bounds. The first zone starts
+// at `floor_pct` of the reference and the last ends at `top_pct`; values outside clamp to 0 or 1.
+float zone_gauge(int value, int reference, std::span<const int> upper_pct, int floor_pct, int top_pct);
+
 }  // namespace hog

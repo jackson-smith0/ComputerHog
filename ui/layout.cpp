@@ -56,15 +56,56 @@ const LayoutTemplate* find_template(std::string_view key) {
   return nullptr;
 }
 
+std::string_view zone_style_key(ZoneStyle s) {
+  switch (s) {
+    case ZoneStyle::kOff: return "off";
+    case ZoneStyle::kBar: return "bar";
+    case ZoneStyle::kNumber: return "number";
+    case ZoneStyle::kFill: return "fill";
+    case ZoneStyle::kGauge: return "gauge";
+  }
+  return "off";
+}
+
+std::optional<ZoneStyle> zone_style_from_key(std::string_view key) {
+  for (ZoneStyle s : {ZoneStyle::kOff, ZoneStyle::kBar, ZoneStyle::kNumber, ZoneStyle::kFill,
+                      ZoneStyle::kGauge}) {
+    if (zone_style_key(s) == key) return s;
+  }
+  return std::nullopt;
+}
+
+bool zone_style_allowed(FieldId id, ZoneStyle s) {
+  const ZoneKind kind = field_zone_kind(id);
+  if (s == ZoneStyle::kOff) return true;
+  if (kind == ZoneKind::kNone) return false;
+  return s != ZoneStyle::kGauge || kind == ZoneKind::kHeartRate;
+}
+
+ZoneStyle default_zone_style(FieldId id) {
+  switch (field_zone_kind(id)) {
+    case ZoneKind::kHeartRate: return ZoneStyle::kGauge;
+    case ZoneKind::kPower: return ZoneStyle::kBar;
+    case ZoneKind::kNone: break;
+  }
+  return ZoneStyle::kOff;
+}
+
 std::optional<PageLayout> make_page(std::string name, std::string_view layout_key,
-                                    const std::vector<FieldId>& fields) {
+                                    const std::vector<FieldId>& fields,
+                                    const std::vector<ZoneStyle>& styles) {
   const LayoutTemplate* t = find_template(layout_key);
   if (t == nullptr || static_cast<int>(fields.size()) != t->slot_count()) return std::nullopt;
+  if (!styles.empty() && styles.size() != fields.size()) return std::nullopt;
   PageLayout page;
   page.name = std::move(name);
   page.layout_key = std::string(layout_key);
   page.kind = t->kind;
   page.row_weights = t->row_weights;
+  for (std::size_t i = 0; i < fields.size(); ++i) {
+    const ZoneStyle st = styles.empty() ? default_zone_style(fields[i]) : styles[i];
+    page.styles.push_back(zone_style_allowed(fields[i], st) ? st : ZoneStyle::kOff);
+  }
   std::size_t next = 0;
   for (int n : t->row_slots) {
     page.rows.emplace_back(fields.begin() + static_cast<std::ptrdiff_t>(next),
@@ -106,6 +147,7 @@ std::vector<CellRect> compute_cells(const PageLayout& page, int width, int heigh
   }
   const int y0 = y;
   const int avail = height - gap * (n_rows - 1);
+  std::size_t slot = 0;
   for (int r = 0; r < n_rows; ++r) {
     const int h = r == n_rows - 1 ? y0 + height - y : avail * page.row_weights[r] / total_w;
     const auto& row = page.rows[r];
@@ -114,7 +156,9 @@ std::vector<CellRect> compute_cells(const PageLayout& page, int width, int heigh
     int x = 0;
     for (int c = 0; c < n; ++c) {
       const int w = c == n - 1 ? width - x : cw;
-      out.push_back({x, y, w, h, row[c]});
+      const ZoneStyle st = slot < page.styles.size() ? page.styles[slot] : default_zone_style(row[c]);
+      out.push_back({x, y, w, h, row[c], st});
+      ++slot;
       x += w + gap;
     }
     y += h + gap;
@@ -152,6 +196,37 @@ int value_baseline(int cell_h, NumeralSize s) {
   constexpr int kBottomPad = 6;
   const int centred = kLabelRow + (cell_h - kBottomPad - kLabelRow + digit_height(numeral_px(s))) / 2;
   return centred < cell_h - kBottomPad ? centred : cell_h - kBottomPad;
+}
+
+GaugeGeometry gauge_geometry(int w, int h) {
+  constexpr double kPi = 3.14159265358979323846;
+  const bool big = h > 100;
+  GaugeGeometry g{};
+  g.stroke = big ? 7 : 4;
+  g.span_deg = big ? 120.0f : 80.0f;
+  const int top = big ? 20 : 5;
+  const double half = g.span_deg * kPi / 360.0;
+  const double arc_w = w - (big ? 36 : 60);
+  const double r = (arc_w / 2 - g.stroke) / std::sin(half);
+  g.radius = static_cast<float>(r);
+  g.cx = static_cast<float>(w) / 2.0f;
+  g.cy = static_cast<float>(top + g.stroke + r);
+  g.arc_bottom = static_cast<int>(std::lround(top + r * (1 - std::cos(half)) + 2 * g.stroke));
+  g.heart_px = big ? 44 : 20;
+  const int avail_h = h - g.arc_bottom - 4;
+  const int avail_w = w - 2 * (g.heart_px + 6);
+  constexpr NumeralSize kLargestFirst[] = {NumeralSize::k96, NumeralSize::k72, NumeralSize::k56,
+                                           NumeralSize::k44, NumeralSize::k32, NumeralSize::k24};
+  g.size = NumeralSize::k24;
+  for (NumeralSize s : kLargestFirst) {
+    const int px = numeral_px(s);
+    if (digit_height(px) <= avail_h && 3 * digit_advance(px) <= avail_w) {
+      g.size = s;
+      break;
+    }
+  }
+  g.value_mid_y = g.arc_bottom + (h - g.arc_bottom - 4) / 2;
+  return g;
 }
 
 }  // namespace hog

@@ -29,7 +29,29 @@ PageConfig to_config(const PageLayout& page) {
   c.layout_key = page.layout_key;
   c.kind = page.kind;
   for (const auto& row : page.rows) c.fields.insert(c.fields.end(), row.begin(), row.end());
+  for (std::size_t i = 0; i < c.fields.size(); ++i) {
+    c.styles.push_back(i < page.styles.size() ? page.styles[i] : default_zone_style(c.fields[i]));
+  }
   return c;
+}
+
+PageLayout to_layout(const PageConfig& c, int index) {
+  std::optional<PageLayout> page = make_page(c.name, c.layout_key, c.fields, c.styles);
+  if (!page) page = make_page(c.name, c.layout_key, c.fields);
+  // A config always matches its template (parse_pages_json and the device's editor keep it so);
+  // fall back to the first default page rather than crash if it ever does not.
+  PageLayout out = page ? std::move(*page) : default_pages().front();
+  out.config_index = index;
+  return out;
+}
+
+std::vector<PageLayout> visible_layouts(const std::vector<PageConfig>& configs) {
+  std::vector<PageLayout> out;
+  for (std::size_t i = 0; i < configs.size(); ++i) {
+    if (configs[i].visible) out.push_back(to_layout(configs[i], static_cast<int>(i)));
+  }
+  if (out.empty()) out = default_pages();
+  return out;
 }
 
 std::vector<PageConfig> default_page_configs() {
@@ -131,8 +153,29 @@ PagesLoad parse_pages_json(std::string_view json) {
                             std::to_string(c.fields.size()));
       continue;
     }
-    if (c.visible) load.pages.push_back(*make_page(c.name, c.layout_key, c.fields));
+    const cJSON* styles = cJSON_GetObjectItemCaseSensitive(page, "zone_styles");
+    const int n_styles = cJSON_IsArray(styles) ? cJSON_GetArraySize(styles) : 0;
+    if (styles != nullptr && (!cJSON_IsArray(styles) || n_styles != static_cast<int>(c.fields.size()))) {
+      load.errors.push_back(page_ref(i, c.name) + ": \"zone_styles\" must list one per field; using the defaults");
+    }
+    for (std::size_t f = 0; f < c.fields.size(); ++f) {
+      ZoneStyle st = default_zone_style(c.fields[f]);
+      if (n_styles == static_cast<int>(c.fields.size())) {
+        const cJSON* item = cJSON_GetArrayItem(styles, static_cast<int>(f));
+        const std::string key = cJSON_IsString(item) ? item->valuestring : "";
+        const auto parsed = zone_style_from_key(key);
+        if (parsed && zone_style_allowed(c.fields[f], *parsed)) {
+          st = parsed.value_or(st);
+        } else if (key != "auto") {
+          load.errors.push_back(page_ref(i, c.name) + ": zone style \"" + key + "\" does not suit \"" +
+                                std::string(field_key(c.fields[f])) + "\"; using its default");
+        }
+      }
+      c.styles.push_back(st);
+    }
     load.configs.push_back(std::move(c));
+    const int config_index = static_cast<int>(load.configs.size()) - 1;
+    if (load.configs.back().visible) load.pages.push_back(to_layout(load.configs.back(), config_index));
   }
 
   if (load.pages.empty()) {
@@ -157,6 +200,12 @@ std::string write_pages_json(const std::vector<PageConfig>& pages) {
     cJSON* fields = cJSON_AddArrayToObject(page, "fields");
     for (FieldId id : p.fields) {
       cJSON_AddItemToArray(fields, cJSON_CreateString(std::string(field_key(id)).c_str()));
+    }
+    if (p.styles.size() == p.fields.size()) {
+      cJSON* styles = cJSON_AddArrayToObject(page, "zone_styles");
+      for (ZoneStyle st : p.styles) {
+        cJSON_AddItemToArray(styles, cJSON_CreateString(std::string(zone_style_key(st)).c_str()));
+      }
     }
     cJSON_AddItemToArray(list, page);
   }

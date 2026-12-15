@@ -136,3 +136,51 @@ TEST_CASE("pages: route page fields sit in an 80 px strip at the bottom") {
   CHECK(cells[1].x == 121);
   CHECK(hog::route_view_height(300, 2) == 218);
 }
+
+TEST_CASE("pages: zone colours are read, checked and written back") {
+  auto load = hog::parse_pages_json(R"({"version": 1, "pages": [
+    {"name": "A", "layout": "grid_4", "fields": ["heart_rate", "power_3s", "speed", "cadence"],
+     "zone_styles": ["fill", "number", "off", "off"]},
+    {"name": "B", "layout": "grid_4", "fields": ["heart_rate", "power_3s", "speed", "cadence"],
+     "zone_styles": ["auto", "gauge", "bar", "rainbow"]},
+    {"name": "C", "layout": "grid_4", "fields": ["heart_rate", "power_3s", "speed", "cadence"],
+     "zone_styles": ["off"]},
+    {"name": "D", "layout": "grid_4", "fields": ["heart_rate", "power_3s", "speed", "cadence"]}
+  ]})");
+  using hog::ZoneStyle;
+  REQUIRE(load.configs.size() == 4);
+  CHECK(load.configs[0].styles ==
+        std::vector<ZoneStyle>{ZoneStyle::kFill, ZoneStyle::kNumber, ZoneStyle::kOff, ZoneStyle::kOff});
+  // "auto" takes the field's default; a style the field can't use, or an unknown one, too.
+  CHECK(load.configs[1].styles ==
+        std::vector<ZoneStyle>{ZoneStyle::kGauge, ZoneStyle::kBar, ZoneStyle::kOff, ZoneStyle::kOff});
+  CHECK(has_error(load, "rainbow"));
+  // The wrong number of styles: the defaults, and a note.
+  CHECK(load.configs[2].styles ==
+        std::vector<ZoneStyle>{ZoneStyle::kGauge, ZoneStyle::kBar, ZoneStyle::kOff, ZoneStyle::kOff});
+  // None given: the defaults, quietly.
+  CHECK(load.configs[3].styles == load.configs[2].styles);
+  REQUIRE(load.pages.size() == 4);
+  CHECK(load.pages[0].styles == load.configs[0].styles);
+  CHECK(load.pages[0].config_index == 0);
+
+  const auto again = hog::parse_pages_json(hog::write_pages_json(load.configs));
+  REQUIRE(again.configs.size() == 4);
+  for (std::size_t i = 0; i < 4; ++i) CHECK(again.configs[i].styles == load.configs[i].styles);
+}
+
+TEST_CASE("pages: only visible pages are shown, and they know where they came from") {
+  std::vector<hog::PageConfig> configs;
+  for (const auto& p : hog::default_pages()) configs.push_back(hog::to_config(p));
+  for (auto& c : configs) c.visible = true;
+  REQUIRE(configs.size() >= 3);
+  configs[1].visible = false;
+  const auto shown = hog::visible_layouts(configs);
+  int expected = 0;
+  for (const auto& c : configs) expected += c.visible ? 1 : 0;
+  REQUIRE(static_cast<int>(shown.size()) == expected);
+  CHECK(shown[0].config_index == 0);
+  CHECK(shown[1].config_index == 2);
+  for (auto& c : configs) c.visible = false;
+  CHECK_FALSE(hog::visible_layouts(configs).empty());  // never a blank ride screen
+}
