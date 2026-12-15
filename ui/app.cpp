@@ -763,7 +763,8 @@ void App::open_sensor_search() {
   for (const FoundSensor& f : sensors_->found()) {
     if (keep && f.address == *keep) initial = static_cast<int>(options.size());
     search_shown_.push_back(f.address);
-    options.push_back({f.name, std::string(sensor_kind_name(f.kind)) + ", " + signal_word(f.rssi)});
+    options.push_back({f.name, std::string(sensor_kind_name(f.kind)) + ", " +
+                                   (sensors_->can_pair(f.kind) ? signal_word(f.rssi) : "forget one first")});
   }
   options.push_back({"Cancel", ""});
   if (initial < 0 || keep_cancel) initial = static_cast<int>(options.size()) - 1;
@@ -802,7 +803,8 @@ void App::choose_sensor(int pick) {
   }
   if (mode_ == AppMode::kSensorSearch) {
     if (pick >= 0 && pick < static_cast<int>(search_shown_.size())) {
-      sensors_->pair(search_shown_[static_cast<std::size_t>(pick)]);
+      // Two speed/cadence sensors are paired already: the list says so, the tap does nothing.
+      if (!sensors_->pair(search_shown_[static_cast<std::size_t>(pick)])) return;
     }
     open_sensors();  // stops the search
     return;

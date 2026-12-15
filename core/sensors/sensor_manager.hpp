@@ -64,12 +64,21 @@ struct SensorStatus {
 class SensorManager {
  public:
   static constexpr const char* kFile = "sensors.json";
-  static constexpr std::size_t kMaxPaired = 6;
+  // One heart rate strap, one power meter and two speed/cadence sensors: as many as the radio
+  // keeps links (CONFIG_BT_NIMBLE_MAX_CONNECTIONS), so every paired sensor can be connected.
+  static constexpr std::size_t kMaxPaired = 4;
+  static constexpr std::size_t kMaxSpeedCadence = 2;
   static constexpr std::size_t kMaxFound = 20;
   // An attempt that has not reached kReady by then is given up and tried again later.
   static constexpr Millis kConnectTimeoutMs = 15000;
   // A sensor that just failed is not tried again for this long, so another one can go first.
+  // The wait doubles with each failure in a row (a sensor busy with another head unit), up to
+  // kMaxRetryDelayMs, and starts again once it connects.
   static constexpr Millis kRetryDelayMs = 3000;
+  static constexpr Millis kMaxRetryDelayMs = 60000;
+  // Wheel and crank data come from one sensor at a time; another takes over after this long
+  // without data from it (as the engine's own staleness).
+  static constexpr Millis kSourceStaleMs = 3000;
 
   // `storage` may be null (nothing is kept).
   SensorManager(BleCentral& central, Storage* storage, RideEngine& engine);
@@ -87,8 +96,10 @@ class SensorManager {
   const std::vector<FoundSensor>& found() const { return found_; }
   // Pairs a sensor from found(): remembered in sensors.json and connected to as soon as it is
   // heard again. A sensor of a kind that allows only one (heart rate, power) replaces the
-  // paired one. False if it is not in the list or no more fit.
+  // paired one. False if it is not in the list or it does not fit (see can_pair()).
   bool pair(const BleAddress& address);
+  // False for a third speed/cadence sensor: one of the two must be forgotten first.
+  bool can_pair(SensorKind kind) const;
   // Forgets paired sensor `index` (in the order of status()) and drops its link.
   void forget(std::size_t index);
 
@@ -106,9 +117,17 @@ class SensorManager {
     Millis attempt_at = 0;   // when the current attempt began
     Millis retry_after = 0;  // no new attempt before this
     std::optional<int> battery_pct;
+    int failures = 0;  // attempts in a row that did not reach kReady
     CscDecoder csc;
     PowerDecoder power;
   };
+  // The one link wheel (or crank) data is taken from: two wheel sources would add the distance
+  // twice (a trainer that reports speed and a speed sensor on the same wheel).
+  struct Source {
+    std::optional<BleAddress> address;
+    Millis last = 0;
+  };
+  static bool accept(Source& src, const BleAddress& from, Millis now);
   struct Heard {
     BleAddress address;
     std::string name;
@@ -135,6 +154,8 @@ class SensorManager {
   std::vector<Link> links_;
   std::vector<Heard> heard_;  // every device heard while searching, newest last (bounded)
   std::vector<FoundSensor> found_;
+  Source wheel_source_;
+  Source crank_source_;
   bool searching_ = false;
   bool scan_active_ = false;  // the kind of scan last asked for
   Millis last_scan_cmd_ = -1000000;

@@ -307,3 +307,115 @@ TEST_CASE("a second heart rate strap replaces the first, forgetting drops the li
   REQUIRE(saved.sensors.size() == 1);
   CHECK(saved.sensors[0].name == "Strap two");
 }
+
+TEST_CASE("sensors.json keeps one strap, one power meter and two speed/cadence sensors") {
+  const SensorsLoad l = parse_sensors_json(R"({"version":1,"sensors":[
+    {"name":"a","address":"01:02:03:04:05:01","kind":"speed_cadence"},
+    {"name":"b","address":"01:02:03:04:05:02","kind":"speed_cadence"},
+    {"name":"c","address":"01:02:03:04:05:03","kind":"speed_cadence"},
+    {"name":"d","address":"01:02:03:04:05:04","kind":"heart_rate"},
+    {"name":"e","address":"01:02:03:04:05:05","kind":"heart_rate"}]})");
+  CHECK(l.errors.size() == 2);
+  CHECK(l.sensors.size() == 3);
+  CHECK(SensorManager::kMaxPaired <= 4);  // CONFIG_BT_NIMBLE_MAX_CONNECTIONS
+}
+
+TEST_CASE("a third speed/cadence sensor is refused") {
+  std::vector<FakeBleCentral::Device> devs;
+  for (std::uint8_t i = 1; i <= 3; ++i) {
+    FakeBleCentral::Device d;
+    d.address = {{0xD0, 0, 0, 0, 0, i}, 1};
+    d.name = "Speed " + std::to_string(i);
+    d.services = {ble_uuid::kCyclingSpeedCadenceService};
+    devs.push_back(d);
+  }
+  FakeBleCentral radio{devs};
+  RideEngine engine{UserProfile{}};
+  SensorManager sensors{radio, nullptr, engine};
+  sensors.start_search();
+  sensors.poll(0);
+  sensors.poll(100);
+  CHECK(sensors.pair(devs[0].address));
+  CHECK(sensors.can_pair(SensorKind::kSpeedCadence));
+  CHECK(sensors.pair(devs[1].address));
+  CHECK_FALSE(sensors.can_pair(SensorKind::kSpeedCadence));
+  CHECK_FALSE(sensors.pair(devs[2].address));
+  CHECK(sensors.paired_count() == 2);
+  CHECK(sensors.can_pair(SensorKind::kHeartRate));
+}
+
+TEST_CASE("wheel data comes from one sensor, so distance is not counted twice") {
+  // A trainer reporting power and speed, and a speed sensor on the same wheel.
+  Rig r;
+  r.pair(1);
+  r.pair(2);
+  r.step(10);
+  REQUIRE(r.sensors.connected_count() == 2);
+  r.engine.start(r.now);
+  double before = 0;
+  for (int s = 0; s < 12; ++s) {
+    r.now += 1000;
+    // Both send wheel data: the trainer as CSC too.
+    BleEvent e;
+    e.kind = BleEvent::Kind::kNotify;
+    e.conn = r.radio.devices()[1].conn;
+    e.uuid = ble_uuid::kCscMeasurement;
+    const auto revs = static_cast<std::uint32_t>(s * 4);
+    const auto t = static_cast<std::uint16_t>(s * 1024);
+    e.data = {0x01, std::uint8_t(revs), std::uint8_t(revs >> 8), 0, 0, std::uint8_t(t), std::uint8_t(t >> 8)};
+    r.radio.push(e);
+    r.radio.send_measurements(r.now);
+    r.sensors.poll(r.now);
+    r.engine.tick(r.now);
+    if (s == 1) before = r.engine.snapshot().distance_m;
+  }
+  // 10 s at 4 turns a second on a 2.105 m wheel from one source: about 84 m, not 168.
+  CHECK(r.engine.snapshot().distance_m - before == doctest::Approx(84.2).epsilon(0.05));
+
+  // The source drops: the other one takes over.
+  r.radio.set_in_range(1, false);
+  r.sensors.poll(r.now);
+  const double at_drop = r.engine.snapshot().distance_m;
+  for (int s = 0; s < 6; ++s) {
+    r.now += 1000;
+    r.radio.send_measurements(r.now);
+    r.sensors.poll(r.now);
+    r.engine.tick(r.now);
+  }
+  CHECK(r.engine.snapshot().distance_m > at_drop + 30);
+}
+
+TEST_CASE("repeated failures wait longer before the next attempt") {
+  Rig r;
+  r.pair(0);
+  r.step(3);
+  r.radio.set_in_range(0, false);
+  r.step();
+  r.radio.set_answer_connects(true);
+  BleEvent adv;
+  adv.address = r.radio.devices()[0].address;
+  adv.services = {ble_uuid::kHeartRateService};
+  // Each attempt fails (out of range). Find how long until the next one is made.
+  std::vector<Millis> gaps;
+  Millis last = r.now;
+  int connects = r.radio.connects();
+  while (gaps.size() < 6) {
+    r.now += 500;
+    r.radio.push(adv);
+    r.sensors.poll(r.now);
+    if (r.radio.connects() != connects) {
+      connects = r.radio.connects();
+      gaps.push_back(r.now - last);
+      last = r.now;
+    }
+  }
+  CHECK(gaps[2] > gaps[1]);
+  CHECK(gaps[4] > gaps[3]);
+  CHECK(gaps[5] <= SensorManager::kMaxRetryDelayMs + 1000);
+  // Once it connects, the next dropout is retried soon again.
+  r.step();  // the last failure is taken in
+  r.radio.set_in_range(0, true);
+  r.now += SensorManager::kMaxRetryDelayMs;
+  r.step(10);
+  CHECK(r.sensors.status()[0].state == LinkState::kConnected);
+}

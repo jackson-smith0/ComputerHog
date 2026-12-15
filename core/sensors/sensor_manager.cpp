@@ -121,6 +121,22 @@ SensorsLoad parse_sensors_json(std::string_view json) {
       load.errors.push_back(where + "the same sensor again, skipped");
       continue;
     }
+    const auto speed_cadence = std::count_if(load.sensors.begin(), load.sensors.end(), [](const PairedSensor& p) {
+      return p.kind == SensorKind::kSpeedCadence;
+    });
+    if (s.kind == SensorKind::kSpeedCadence &&
+        static_cast<std::size_t>(speed_cadence) >= SensorManager::kMaxSpeedCadence) {
+      load.errors.push_back(where + "more than " + std::to_string(SensorManager::kMaxSpeedCadence) +
+                            " speed/cadence sensors, skipped");
+      continue;
+    }
+    const bool taken = single_kind(s.kind) &&
+                       std::any_of(load.sensors.begin(), load.sensors.end(),
+                                   [&](const PairedSensor& p) { return p.kind == s.kind; });
+    if (taken) {
+      load.errors.push_back(where + "a second " + sensor_kind_name(s.kind) + " sensor, skipped");
+      continue;
+    }
     if (load.sensors.size() >= SensorManager::kMaxPaired) {
       load.errors.push_back(where + "more than " + std::to_string(SensorManager::kMaxPaired) +
                             " sensors, skipped");
@@ -205,6 +221,7 @@ void SensorManager::handle(const BleEvent& e, Millis now) {
     case K::kReady:
       if (Link* l = by_conn(e.conn)) {
         l->state = LinkState::kConnected;
+        l->failures = 0;
         changed();
       }
       break;
@@ -294,8 +311,12 @@ void SensorManager::on_notify(Link& l, const BleEvent& e, Millis now) {
       break;
     case ble_uuid::kCscMeasurement:
       if (const auto c = l.csc.feed(data, now, engine_.profile().wheel_circumference_m)) {
-        if (c->speed_mps) engine_.on_speed({now, *c->speed_mps, c->distance_delta_m});
-        if (c->cadence_rpm) engine_.on_cadence({now, *c->cadence_rpm});
+        if (c->speed_mps && accept(wheel_source_, l.sensor.address, now)) {
+          engine_.on_speed({now, *c->speed_mps, c->distance_delta_m});
+        }
+        if (c->cadence_rpm && accept(crank_source_, l.sensor.address, now)) {
+          engine_.on_cadence({now, *c->cadence_rpm});
+        }
       }
       break;
     default:
@@ -303,10 +324,24 @@ void SensorManager::on_notify(Link& l, const BleEvent& e, Millis now) {
   }
 }
 
+bool SensorManager::accept(Source& src, const BleAddress& from, Millis now) {
+  if (src.address && *src.address != from && now - src.last <= kSourceStaleMs) return false;
+  src.address = from;
+  src.last = now;
+  return true;
+}
+
 void SensorManager::drop_link(Link& l, Millis now) {
+  const bool was_up = l.state == LinkState::kConnected;
   l.state = LinkState::kSearching;
   l.conn = -1;
-  l.retry_after = now + kRetryDelayMs;
+  // A link that worked and dropped is tried again soon; repeated failures wait longer.
+  l.failures = was_up ? 0 : l.failures + 1;
+  Millis wait = kRetryDelayMs;
+  for (int i = 1; i < l.failures && wait < kMaxRetryDelayMs; ++i) wait *= 2;
+  l.retry_after = now + std::min(wait, kMaxRetryDelayMs);
+  if (wheel_source_.address == l.sensor.address) wheel_source_ = {};
+  if (crank_source_.address == l.sensor.address) crank_source_ = {};
   // Fresh decoders: the counters must prime again rather than count the gap as one interval.
   l.csc = CscDecoder{};
   l.power = PowerDecoder{};
@@ -353,6 +388,7 @@ bool SensorManager::pair(const BleAddress& address) {
                          [&](const FoundSensor& f) { return f.address == address; });
   if (it == found_.end()) return false;
   const FoundSensor f = *it;
+  if (!can_pair(f.kind)) return false;
   if (single_kind(f.kind)) {
     for (std::size_t i = 0; i < links_.size(); ++i) {
       if (links_[i].sensor.kind == f.kind) {
@@ -401,6 +437,13 @@ SensorManager::Link* SensorManager::by_address(const BleAddress& a) {
     if (l.sensor.address == a) return &l;
   }
   return nullptr;
+}
+
+bool SensorManager::can_pair(SensorKind kind) const {
+  if (single_kind(kind)) return true;  // replaces the paired one
+  const auto n = std::count_if(links_.begin(), links_.end(),
+                               [](const Link& l) { return l.sensor.kind == SensorKind::kSpeedCadence; });
+  return static_cast<std::size_t>(n) < kMaxSpeedCadence && links_.size() < kMaxPaired;
 }
 
 SensorManager::Link SensorManager::make_link(PairedSensor s) {
