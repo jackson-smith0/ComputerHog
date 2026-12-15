@@ -25,15 +25,6 @@ const char* signal_word(int rssi) {
   return "weak signal";
 }
 
-const char* link_word(LinkState s) {
-  switch (s) {
-    case LinkState::kConnected: return "connected";
-    case LinkState::kConnecting: return "connecting";
-    case LinkState::kSearching: return "searching";
-  }
-  return "";
-}
-
 constexpr double kMetersPerMile = 1609.344;
 constexpr double kFeetPerMeter = 3.2808399;
 
@@ -541,6 +532,14 @@ void App::handle_choice(ButtonEvent e, Millis now) {
     return;
   }
   if (e.press != Press::kShort) return;
+  if (mode_ == AppMode::kSensors) {
+    if (e.key == Key::kLap) {
+      sensors_screen_->next();
+    } else {
+      choose_sensor(sensors_screen_->selected());
+    }
+    return;
+  }
   if (e.key == Key::kLap) {
     choice_->next();
     return;
@@ -652,6 +651,7 @@ void App::load_choice(std::unique_ptr<ChoiceScreen> next, AppMode mode) {
   });
   lv_screen_load(next->root());
   choice_ = std::move(next);
+  sensors_screen_.reset();
   mode_ = mode;
 }
 
@@ -692,6 +692,7 @@ void App::show_base() {
       break;
   }
   choice_.reset();
+  sensors_screen_.reset();
   keyboard_.reset();
 }
 
@@ -1025,28 +1026,31 @@ std::string App::sensors_value(bool short_form) const {
   return std::to_string(on) + " of " + std::to_string(all) + " connected";
 }
 
-void App::open_sensors() {
+void App::open_sensors(int initial) {
   if (sensors_ == nullptr) return;
-  const int keep = mode_ == AppMode::kSensors && choice_ ? choice_->selected() : -1;
-  std::vector<ChoiceOption> options;
+  if (initial < 0 && mode_ == AppMode::kSensors && sensors_screen_) initial = sensors_screen_->selected();
+  std::vector<SensorTile> tiles;
   for (const SensorStatus& st : sensors_->status()) {
-    std::string detail = std::string(sensor_kind_name(st.sensor.kind)) + ", " + link_word(st.state);
-    if (st.battery_pct && st.state == LinkState::kConnected) {
-      detail += ", battery " + std::to_string(*st.battery_pct) + "%";
-    }
-    options.push_back({st.sensor.name, detail});
+    tiles.push_back({st.sensor.kind, st.sensor.name, st.state, st.battery_pct});
   }
-  const int add = static_cast<int>(options.size());
-  const bool full = sensors_->paired_count() >= SensorManager::kMaxPaired;
-  options.push_back({"Add sensor", full ? "Forget one first" : "Heart rate, power, speed"});
-  options.push_back({"Close", ""});
+  const int add = static_cast<int>(tiles.size());
+  const bool can_add = sensors_->paired_count() < SensorManager::kMaxPaired;
   const std::string subtitle =
       sensors_->paired_count() == 0 ? "None paired yet." : sensors_value(false) + ".";
-  auto next = std::make_unique<ChoiceScreen>("Sensors", subtitle, std::move(options), -1, theme_,
-                                             "Tap, or Lap moves    hold Lap closes",
-                                             keep >= 0 ? keep : add);
+  auto next = std::make_unique<SensorsScreen>(std::move(tiles), can_add, subtitle, theme_,
+                                              initial >= 0 ? initial : add);
+  next->set_on_tap([this](int pick) {
+    choice_input_at_ = last_now_;
+    choose_sensor(pick);
+    refresh();
+  });
   sensors_seen_ = sensors_->revision();
-  load_choice(std::move(next), AppMode::kSensors);
+  sensors_->stop_search();
+  choice_input_at_ = last_now_;
+  lv_screen_load(next->root());
+  sensors_screen_ = std::move(next);  // the one it replaces is deleted once off screen
+  choice_.reset();
+  mode_ = AppMode::kSensors;
 }
 
 void App::open_sensor_search() {
@@ -1098,12 +1102,12 @@ void App::choose_sensor(int pick) {
   if (sensors_ == nullptr) return;
   if (mode_ == AppMode::kSensors) {
     const int paired = static_cast<int>(sensors_->paired_count());
-    if (pick < paired) {
-      open_sensor_forget(pick);
-    } else if (pick == paired) {
-      if (paired < static_cast<int>(SensorManager::kMaxPaired)) open_sensor_search();
-    } else {
+    if (pick == SensorsScreen::kBack) {
       close_choice();
+    } else if (pick < paired) {
+      open_sensor_forget(pick);
+    } else if (paired < static_cast<int>(SensorManager::kMaxPaired)) {
+      open_sensor_search();  // the "+"; when full it does nothing
     }
     return;
   }
@@ -1122,8 +1126,7 @@ void App::choose_sensor(int pick) {
       sensors_->forget(static_cast<std::size_t>(index));
       open_sensors();
     } else {
-      open_sensors();
-      if (choice_) choice_->select(index);  // back on the sensor kept
+      open_sensors(index);  // back on the sensor kept
     }
   }
 }
