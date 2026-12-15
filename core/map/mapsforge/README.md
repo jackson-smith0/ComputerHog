@@ -32,5 +32,5 @@ here and in each header, and run the `mapsforge:*` tests.
   [mapsforge](https://github.com/mapsforge/mapsforge) `mapsforge-map-reader/src/test/resources/`
   (LGPL-3.0), checked against the expectations of its own Java tests.
 - `town.map` is the test town of `tests/map_fixtures.cpp`, written by
-  `tools/map/make_town_map.sh` (osmosis 0.49.2 and mapsforge-map-writer 0.25.0 from Maven
+  `tools/map/make_test_maps.sh` (osmosis 0.49.2 and mapsforge-map-writer 0.25.0 from Maven
   Central), so the file reader and the in-memory town can be compared.

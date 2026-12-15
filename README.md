@@ -294,3 +294,7 @@ Copyright (C) 2026 Jackson Smith. Licensed under GPL-3.0-or-later, see [LICENSE]
 authors (GPL-3.0-or-later); [platform/cc700pro/board/README.md](platform/cc700pro/board/README.md) lists
 each file and what changed. Third-party libraries keep their own licenses: LVGL (MIT), tinyxml2 (zlib),
 cJSON (MIT), doctest (MIT), stb (public domain, simulator screenshots only), and the Barlow fonts in `ui/fonts/` (SIL Open Font License 1.1).
+The Mapsforge map file reader in `core/map/mapsforge/` also comes from c606-oss (GPL-3.0-or-later; its
+[README](core/map/mapsforge/README.md) lists what changed), and the upstream Mapsforge test maps in
+`tests/fixtures/maps/` are LGPL-3.0. Street maps drawn on the unit are OpenStreetMap data (ODbL), credited
+on screen as © OpenStreetMap.

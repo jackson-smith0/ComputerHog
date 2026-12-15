@@ -24,7 +24,7 @@ using AddWay = std::function<void(hog::MapFeature, std::string name, std::vector
                                   std::vector<std::uint32_t> rings)>;
 void build_town(const AddWay& add);
 void build_town(hog::MemoryMapSource& m);
-// The town as OpenStreetMap XML, for tools/map/make_town_map.sh (the park with its pond is a
+// The town as OpenStreetMap XML, for tools/map/make_test_maps.sh (the park with its pond is a
 // multipolygon relation).
 bool write_town_osm(const std::string& path);
 

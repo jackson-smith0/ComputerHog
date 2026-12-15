@@ -25,10 +25,10 @@ for px in 96 72 56 44 32 24; do
     --lv-font-name "hog_num_$px" --lv-include lvgl.h -o "$out/hog_num_$px.c"
 done
 
-# ASCII plus degree sign.
+# ASCII plus copyright (map credit) and degree signs.
 for px in 18 14 12; do
   $conv --bpp 4 --format lvgl --no-compress --size "$px" \
-    --font "$cache/BarlowSemiCondensed-Medium.ttf" -r 0x20-0x7E,0xB0 \
+    --font "$cache/BarlowSemiCondensed-Medium.ttf" -r 0x20-0x7E,0xA9,0xB0 \
     --lv-font-name "hog_text_$px" --lv-include lvgl.h -o "$out/hog_text_$px.c"
 done
 # Same fonts for the page editor preview.

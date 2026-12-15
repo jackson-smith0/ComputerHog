@@ -31,6 +31,7 @@ extern "C" {
 #include "ui_port.h"
 }
 
+#include "core/map/map_library.hpp"
 #include "core/nav/route_library.hpp"
 #include "core/record/recorder.hpp"
 #include "core/ride/ride_engine.hpp"
@@ -42,6 +43,7 @@ extern "C" {
 #include "platform/cc700pro/main/fat_storage.hpp"
 #include "ui/app.hpp"
 #include "ui/layout.hpp"
+#include "ui/map_layer.hpp"
 #include "ui/pages_file.hpp"
 
 namespace {
@@ -126,8 +128,14 @@ extern "C" void app_main(void) {
   ESP_ERROR_CHECK(gps_init(nullptr, nullptr));
 
   std::unique_ptr<hog::Storage> storage;
+  static hog::MapLibrary maps;
   if (sdcard_mount() == ESP_OK) {
     storage = std::make_unique<hog::FatStorage>(kDataDir);
+    // Street maps: Mapsforge .map files in computerhog/maps, drawn under the route.
+    const std::string maps_dir = std::string(kDataDir) + "/" + hog::MapLibrary::kDir;
+    const std::size_t n = maps.open_dir(maps_dir);
+    ESP_LOGI(TAG, "%u street map(s) in %s", static_cast<unsigned>(n), maps_dir.c_str());
+    if (n > 0) hog::set_map_source(&maps);
   } else {
     ESP_LOGW(TAG, "no eMMC: rides are kept in memory only");
     storage = std::make_unique<hog::MemStorage>();

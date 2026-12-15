@@ -1,7 +1,8 @@
 #!/bin/sh
-# Writes tests/fixtures/maps/town.map, the map test town (tests/map_fixtures.cpp) as a real
-# Mapsforge file, with osmosis and the Mapsforge map writer from Maven Central. Needs Java 11+,
-# curl and a configured build directory. Usage: tools/map/make_town_map.sh [build-dir]
+# Writes the test maps in tests/fixtures/maps/ with the real Mapsforge writer: town.map, the map
+# test town (tests/map_fixtures.cpp), crossing.map and nav_area.map. Uses
+# osmosis and the Mapsforge map writer from Maven Central. Needs Java 11+, Python 3,
+# curl and a configured build directory. Usage: tools/map/make_test_maps.sh [build-dir]
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 build=${1:-$root/build}
@@ -48,3 +49,9 @@ XML
 java -cp "$cp" org.openstreetmap.osmosis.core.Osmosis -q --rx file="$cache/crossing.osm" \
   --mw file="$root/tests/fixtures/maps/crossing.map" bbox=42.355,-71.065,42.365,-71.055 way-clipping=false
 echo "wrote tests/fixtures/maps/crossing.map"
+
+# Streets around the navigation fixtures, for the simulator's route page screenshots.
+bbox=$(python3 "$root/tools/map/nav_area_osm.py" "$root/tests/fixtures" "$cache/nav_area.osm")
+java -cp "$cp" org.openstreetmap.osmosis.core.Osmosis -q --rx file="$cache/nav_area.osm" \
+  --mw file="$root/tests/fixtures/maps/nav_area.map" bbox="$bbox" comment="ComputerHog navigation test area"
+echo "wrote tests/fixtures/maps/nav_area.map"

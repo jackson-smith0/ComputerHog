@@ -11,6 +11,7 @@
 #include "core/map/map_camera.hpp"
 #include "core/map/map_renderer.hpp"
 #include "core/map/map_style.hpp"
+#include "core/map/map_library.hpp"
 #include "core/map/mapsforge_source.hpp"
 #include "tests/alloc_counter.hpp"
 #include "tests/map_fixtures.hpp"
@@ -294,4 +295,19 @@ TEST_CASE("mapsforge: one bad byte anywhere never makes a read spin") {
   std::filesystem::remove(path);
   INFO("slowest: byte " << worst_at << " took " << worst_ms << " ms");
   CHECK(worst_ms < 100);
+}
+
+TEST_CASE("mapsforge: a folder of maps") {
+  MapLibrary lib;
+  CHECK(lib.open_dir(std::string(HOG_FIXTURE_DIR) + "/maps") >= 6);  // the .xml files are left out
+  CHECK(lib.covers(mapfix::at(0, 0)));                                // town.map
+  CHECK(lib.covers({45.52, -122.62}));                               // nav_area.map
+  CHECK_FALSE(lib.covers({10, 10}));
+  Collect c;
+  lib.ways_in(around(mapfix::at(0, 200), 0.004), 2.6, c);
+  bool main_st = false;
+  for (const Got& w : c.ways) main_st = main_st || w.name == "Main St";
+  CHECK(main_st);
+  CHECK(lib.open_dir("/no/such/folder") == 0);
+  CHECK(lib.size() == 0);
 }

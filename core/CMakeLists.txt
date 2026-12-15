@@ -40,6 +40,8 @@ add_library(hog_core STATIC
   map/raster.cpp
   map/map_renderer.cpp
   map/mapsforge_source.cpp
+  map/map_reuse.cpp
+  map/map_library.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp
   ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp)
 target_include_directories(hog_core PUBLIC ${PROJECT_SOURCE_DIR})

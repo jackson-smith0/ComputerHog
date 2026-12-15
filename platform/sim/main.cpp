@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "core/io/gpx.hpp"
+#include "core/map/map_library.hpp"
 #include "core/nav/prompter.hpp"
 #include "core/nav/route_library.hpp"
 #include "core/record/recorder.hpp"
@@ -33,6 +34,7 @@
 #include "ui/app.hpp"
 #include "ui/config_checks.hpp"
 #include "ui/layout.hpp"
+#include "ui/map_layer.hpp"
 #include "ui/nav_banner.hpp"
 #include "ui/pages_file.hpp"
 
@@ -56,6 +58,7 @@ struct Options {
   std::string nav_replay; // with --flow: the ride used for the navigation screenshots
   bool nav_check = false;
   std::string data_dir = "hog_data";
+  std::string maps_dir;  // street maps; empty means <data-dir>/maps
   double rate = 1.0;
   std::optional<hog::ThemeMode> theme;
   bool headless = false;
@@ -70,13 +73,14 @@ struct Options {
 void usage() {
   std::fprintf(stderr,
                "usage: hog_sim [--replay file.gpx] [--data-dir dir] [--pages pages.json] [--rate x]\n"
-               "               [--theme light|dark]\n"
+               "               [--theme light|dark] [--maps dir]\n"
                "               [--route course.gpx|tcx|fit]\n"
                "       hog_sim --headless [--at s1,s2,...] [--flow [--route r --nav-replay ride.gpx]]\n"
                "               --out dir [--scale n]\n"
                "       hog_sim --headless --record [--data-dir dir]\n"
                "       hog_sim --headless --nav-check --route course --replay ride.gpx\n"
                "       hog_sim --headless --bridge port [--data-dir dir]\n"
+               "--maps dir: folder of Mapsforge .map files drawn under routes (default <data-dir>/maps)\n"
                "--bridge port: serve the phone page (open tools/phone/index.html?bridge=<the url it prints>)\n"
                "               over a local WebSocket; headless, it exits when the page disconnects\n"
                "keys: 1 = Power, 2 = Lap, 3 = Start (hold for long press), Esc quits\n");
@@ -90,6 +94,8 @@ bool parse_args(int argc, char** argv, Options& o) {
       o.replay = argv[++i];
     } else if (a == "--data-dir" && has_value) {
       o.data_dir = argv[++i];
+    } else if (a == "--maps" && has_value) {
+      o.maps_dir = argv[++i];
     } else if (a == "--route" && has_value) {
       o.route = argv[++i];
     } else if (a == "--nav-replay" && has_value) {
@@ -703,5 +709,10 @@ int main(int argc, char** argv) {
   }
   std::vector<hog::TrackPoint> track;
   if (!load_track(o.replay, track)) return 1;
+  // Street maps: every .map file in the folder, drawn under the route on the map pages.
+  static hog::MapLibrary maps;
+  const std::string maps_dir =
+      o.maps_dir.empty() ? (std::filesystem::path(o.data_dir) / hog::MapLibrary::kDir).string() : o.maps_dir;
+  if (maps.open_dir(maps_dir) > 0) hog::set_map_source(&maps);
   return o.headless ? run_headless(o, std::move(track)) : run_interactive(o, std::move(track));
 }

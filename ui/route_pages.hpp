@@ -12,6 +12,7 @@
 #include "core/ride/snapshot.hpp"
 #include "ui/cue_icon.hpp"
 #include "ui/layout.hpp"
+#include "ui/map_layer.hpp"
 #include "ui/theme.hpp"
 
 namespace hog {
@@ -69,12 +70,14 @@ class ProfileChart {
   lv_color_t marker_color_{};
 };
 
-// Heading-up route line around the rider, with the next turn in a strip at the top.
+// Heading-up route line around the rider over the street map (when maps are loaded, see
+// set_map_source()), with the next turn in a strip at the top.
 class MapView : public RouteView {
  public:
   MapView(lv_obj_t* parent, int w, int h);
   void update(const RideSnapshot& s, const Navigator* nav, const Palette& p, Units u) override;
   std::size_t point_count() const { return ridden_pts_.size() + ahead_pts_.size(); }
+  const MapLayer& streets() const { return *streets_; }
 
  private:
   lv_obj_t* strip_;
@@ -83,6 +86,8 @@ class MapView : public RouteView {
   lv_obj_t* strip_unit_;
   lv_obj_t* strip_word_;
   lv_obj_t* map_;
+  std::unique_ptr<MapLayer> streets_;
+  lv_obj_t* credit_;  // OpenStreetMap credit, shown with the streets
   lv_obj_t* ridden_;
   lv_obj_t* ahead_;
   lv_obj_t* cue_dot_;

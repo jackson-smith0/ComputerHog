@@ -8,6 +8,7 @@
 #include "core/map/map_camera.hpp"
 #include "core/map/map_feature.hpp"
 #include "core/map/map_renderer.hpp"
+#include "core/map/map_reuse.hpp"
 #include "core/map/map_style.hpp"
 #include "core/map/raster.hpp"
 #include "core/nav/course.hpp"
@@ -312,4 +313,22 @@ TEST_CASE("map: sea under land, lakes on land (coastal maps)") {
     CHECK(pixel_at(c, cam, -60, 0) == col(MapFeature::kLand, dark));
     CHECK(pixel_at(c, cam, -150, 0) == col(MapFeature::kWater, dark));
   }
+}
+
+TEST_CASE("map: the last image moves with the rider until it must be drawn again") {
+  const MapFrame a{mapfix::at(0, 0), 0, 0.5, true};
+  CHECK(map_reuse(std::nullopt, a, 120, 100, 12, 3).redraw);
+  MapReuse r = map_reuse(a, a, 120, 100, 12, 3);
+  CHECK_FALSE(r.redraw);
+  CHECK(r.dx == doctest::Approx(0).epsilon(1e-3));
+  // 10 m north at 0.5 px/m: the old image's centre is now 5 px below the rider.
+  r = map_reuse(a, MapFrame{mapfix::at(0, 10), 0, 0.5, true}, 120, 100, 12, 3);
+  CHECK_FALSE(r.redraw);
+  CHECK(r.dx == doctest::Approx(0).epsilon(1e-3));
+  CHECK(r.dy == doctest::Approx(5).epsilon(1e-3));
+  CHECK(map_reuse(a, MapFrame{mapfix::at(0, 30), 0, 0.5, true}, 120, 100, 12, 3).redraw);  // 15 px
+  CHECK(map_reuse(a, MapFrame{mapfix::at(0, 0), 5, 0.5, true}, 120, 100, 12, 3).redraw);   // turned
+  CHECK_FALSE(map_reuse(MapFrame{mapfix::at(0, 0), 359, 0.5, true}, MapFrame{mapfix::at(0, 0), 1, 0.5, true}, 120, 100, 12, 3).redraw);
+  CHECK(map_reuse(a, MapFrame{mapfix::at(0, 0), 0, 0.6, true}, 120, 100, 12, 3).redraw);   // zoom
+  CHECK(map_reuse(a, MapFrame{mapfix::at(0, 0), 0, 0.5, false}, 120, 100, 12, 3).redraw);  // theme
 }
