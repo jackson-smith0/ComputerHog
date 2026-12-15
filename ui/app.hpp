@@ -23,6 +23,7 @@
 #include "ui/ride_screen.hpp"
 #include "ui/settings_screen.hpp"
 #include "ui/summary_screen.hpp"
+#include "ui/time_edit_screen.hpp"
 #include "ui/theme.hpp"
 
 namespace hog {
@@ -38,6 +39,9 @@ enum class AppMode {
   kRouteReceived,
   kPowerConfirm,
   kRideMenu,
+  kDateTime,
+  kTimeZone,
+  kSetTime,
   kWifi,         // the networks in range
   kWifiNetwork,  // join or forget one
   kPassword,     // typing its password
@@ -48,14 +52,17 @@ enum class AppMode {
 enum class RideMenuItem { kRoutes, kSensors, kBrightness, kTheme, kClose };
 
 // Rows of the settings list, in order.
-enum class SettingsItem { kBrightness, kTheme, kRoutes, kSensors, kWifi, kUpdates, kTurnOff };
+enum class SettingsItem { kBrightness, kTheme, kDateTime, kRoutes, kSensors, kWifi, kUpdates, kTurnOff };
+
+// Rows of the date and time page, in order.
+enum class DateTimeItem { kAuto, kSetTime, kZone, kClock };
 
 // Glue between buttons, the ride engine, the recorder and the screens.
 class App {
  public:
   // `recorder`, `buzzer` and `routes` may be null (no recording, sound or route list, for
   // tests and screenshots).
-  App(RideEngine& engine, ThemeMode initial, int utc_offset_min = 0,
+  App(RideEngine& engine, ThemeMode initial, LocalTime local = LocalTime{},
       std::vector<PageLayout> pages = default_pages(), Recorder* recorder = nullptr,
       Buzzer* buzzer = nullptr, RouteLibrary* routes = nullptr);
   App(const App&) = delete;
@@ -74,9 +81,15 @@ class App {
   // The backlight (may be null) and its level, one of kBrightnessSteps, set at once.
   void set_backlight(Backlight* backlight, int brightness_pct);
   int brightness_pct() const { return brightness_pct_; }
-  // Called after the rider changes the theme or brightness, to keep it in settings.json.
-  void set_on_display_changed(std::function<void(ThemeMode, int)> f) {
-    on_display_changed_ = std::move(f);
+  // The time zone, 12/24 hours, automatic time and clock adjustment from settings.json (the
+  // theme and brightness come from the constructor and set_backlight). Also sets the engine.
+  void set_time_settings(const DeviceSettings& d);
+  // What the device itself changes, as it stands now.
+  DeviceSettings device_settings() const;
+  // Called after the rider changes a setting on the device (or the clock adjustment is learnt
+  // from GNSS time), to keep it in settings.json.
+  void set_on_settings_changed(std::function<void(const DeviceSettings&)> f) {
+    on_settings_changed_ = std::move(f);
   }
   // Wi-Fi and firmware updates, for the Wi-Fi and Updates settings. Either may be null (the
   // rows then say "Not available").
@@ -90,6 +103,10 @@ class App {
   KeyboardScreen* keyboard_screen() { return keyboard_.get(); }
   // Types into the password page and presses its tick key, as a rider would (for tests).
   void type_password(const std::string& text);
+  // Opens the date and time page (from Settings, or directly for tests and screenshots).
+  void open_date_time();
+  const LocalTime& local_time() const { return local_; }
+  const TimeEditScreen* time_edit_screen() const { return time_edit_.get(); }
   // True once the rider confirmed switching off (a ride open was saved first).
   bool power_off_requested() const { return power_off_requested_; }
 
@@ -103,6 +120,7 @@ class App {
   RideScreen& ride_screen() { return screen_; }
   const HomeScreen* home_screen() const { return home_.get(); }
   const SettingsScreen* settings_screen() const { return settings_.get(); }
+  const SettingsScreen* date_time_screen() const { return date_time_.get(); }
   ThemeMode theme() const { return theme_; }
   AppMode mode() const { return mode_; }
   std::string summary_title() const { return summary_ ? summary_->title() : std::string(); }
@@ -130,7 +148,7 @@ class App {
 
  private:
   // The screen under a question or list, shown again when it closes.
-  enum class Base { kRide, kHome, kSettings, kSummary };
+  enum class Base { kRide, kHome, kSettings, kSummary, kDateTime };
 
   void handle_ride(ButtonEvent e, Millis now);
   void handle_home(ButtonEvent e, Millis now);
@@ -149,6 +167,16 @@ class App {
   bool ride_open() const;
   void set_theme(ThemeMode mode);
   void step_brightness();
+  void handle_date_time(ButtonEvent e, Millis now);
+  void choose_date_time(int row, Millis now);
+  void handle_set_time(ButtonEvent e, Millis now);
+  void open_time_zones();
+  void open_set_time();
+  void close_set_time(bool save);
+  void back_to_settings();
+  void learn_clock_adjust();
+  void refresh_date_time_values();
+  void settings_changed();
   void toggle_theme();
   std::string ride_detail() const;
   std::string route_value() const;
@@ -183,7 +211,7 @@ class App {
 
   RideEngine& engine_;
   ThemeMode theme_;
-  int utc_offset_min_;
+  LocalTime local_;
   Recorder* recorder_;
   Buzzer* buzzer_;
   Prompter prompter_;
@@ -212,7 +240,11 @@ class App {
   AppMode mode_ = AppMode::kRide;
   Backlight* backlight_ = nullptr;
   int brightness_pct_ = kDefaultBrightnessPct;
-  std::function<void(ThemeMode, int)> on_display_changed_;
+  std::function<void(const DeviceSettings&)> on_settings_changed_;
+  std::unique_ptr<SettingsScreen> date_time_;
+  std::unique_ptr<TimeEditScreen> time_edit_;
+  bool time_auto_ = true;
+  std::int64_t clock_adjust_s_ = 0;
   bool power_off_requested_ = false;
   Millis last_now_ = 0;  // for taps, which come without a time
   std::unique_ptr<ChoiceScreen> choice_;

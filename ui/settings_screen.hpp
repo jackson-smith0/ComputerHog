@@ -27,7 +27,8 @@ class SettingsScreen {
   // Passed to the tap handler for the back arrow.
   static constexpr int kBack = -1;
 
-  SettingsScreen(std::vector<SettingsRow> rows, ThemeMode mode, int utc_offset_min);
+  SettingsScreen(std::string title, std::vector<SettingsRow> rows, ThemeMode mode,
+                 const LocalTime* local);
   ~SettingsScreen();
   SettingsScreen(const SettingsScreen&) = delete;
   SettingsScreen& operator=(const SettingsScreen&) = delete;
@@ -54,7 +55,7 @@ class SettingsScreen {
   static void run_tap(void* self);
 
   ThemeMode mode_;
-  int utc_offset_min_;
+  const LocalTime* local_;
   int selected_ = 0;
   std::vector<SettingsRow> rows_;
   lv_obj_t* root_;

@@ -61,9 +61,11 @@ constexpr Table dark_table() {
       line(0x14324D, 0, 12, 1.5f, 8, 0, MapPass::kWaterways, 2);
   t[static_cast<std::size_t>(MapFeature::kStream)] =
       line(0x14324D, 0, 3, 1.0f, 2.5f, kDetail, MapPass::kWaterways, 1);
-  t[static_cast<std::size_t>(MapFeature::kWater)] = area(0x14324D, 3);
-  t[static_cast<std::size_t>(MapFeature::kPark)] = area(0x15291D, 2);
-  t[static_cast<std::size_t>(MapFeature::kWood)] = area(0x132418, 1);
+  t[static_cast<std::size_t>(MapFeature::kSea)] = area(0x14324D, 0);
+  t[static_cast<std::size_t>(MapFeature::kLand)] = area(0x14181D, 1);
+  t[static_cast<std::size_t>(MapFeature::kWood)] = area(0x132418, 2);
+  t[static_cast<std::size_t>(MapFeature::kPark)] = area(0x15291D, 3);
+  t[static_cast<std::size_t>(MapFeature::kWater)] = area(0x14324D, 4);
   return t;
 }
 
@@ -93,9 +95,11 @@ constexpr Table light_table() {
       line(0xA8D2EE, 0, 12, 1.5f, 8, 0, MapPass::kWaterways, 2);
   t[static_cast<std::size_t>(MapFeature::kStream)] =
       line(0xA8D2EE, 0, 3, 1.0f, 2.5f, kDetail, MapPass::kWaterways, 1);
-  t[static_cast<std::size_t>(MapFeature::kWater)] = area(0xA8D2EE, 3);
-  t[static_cast<std::size_t>(MapFeature::kPark)] = area(0xCFE7CF, 2);
-  t[static_cast<std::size_t>(MapFeature::kWood)] = area(0xBEDDBB, 1);
+  t[static_cast<std::size_t>(MapFeature::kSea)] = area(0xA8D2EE, 0);
+  t[static_cast<std::size_t>(MapFeature::kLand)] = area(0xECEEF1, 1);
+  t[static_cast<std::size_t>(MapFeature::kWood)] = area(0xBEDDBB, 2);
+  t[static_cast<std::size_t>(MapFeature::kPark)] = area(0xCFE7CF, 3);
+  t[static_cast<std::size_t>(MapFeature::kWater)] = area(0xA8D2EE, 4);
   return t;
 }
 

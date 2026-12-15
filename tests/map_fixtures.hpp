@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstdint>
+#include <functional>
 #include <string>
+#include <vector>
 
 #include "core/map/map_source.hpp"
 #include "core/map/raster.hpp"
@@ -17,7 +20,13 @@ inline constexpr hog::LatLon kTownOrigin{42.36, -71.06};
 
 hog::LatLon at(double x_m, double y_m);
 double river_y(double x_m);
+using AddWay = std::function<void(hog::MapFeature, std::string name, std::vector<hog::LatLon> pts,
+                                  std::vector<std::uint32_t> rings)>;
+void build_town(const AddWay& add);
 void build_town(hog::MemoryMapSource& m);
+// The town as OpenStreetMap XML, for tools/map/make_town_map.sh (the park with its pond is a
+// multipolygon relation).
+bool write_town_osm(const std::string& path);
 
 // Writes the canvas as a 24-bit BMP, for looking at a render by eye.
 bool write_bmp(const std::string& path, const hog::Canvas565& c);

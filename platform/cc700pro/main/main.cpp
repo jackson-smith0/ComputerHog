@@ -66,7 +66,13 @@ void on_frame(const std::uint8_t* f, std::size_t len, void*) {
   if (h.kind != hog::cc700::HelperFrame::Kind::kOther) xQueueSend(g_frames, &h, 0);
 }
 
-std::optional<std::int64_t> wall_utc() { return g_clock.now(now_ms()); }
+hog::RideEngine* g_engine = nullptr;
+// The clock the screen shows (GNSS or the adjusted unit clock, see RideEngine), as of its last
+// tick; before the engine exists, GNSS or the unit clock as they are.
+std::optional<std::int64_t> wall_utc() {
+  if (g_engine != nullptr && g_engine->snapshot().utc_s) return g_engine->snapshot().utc_s;
+  return g_clock.now(now_ms());
+}
 
 // The buzzer is driven by the helper chip, with a command not found yet (Phase 4 plan, Task 8).
 class LogBuzzer : public hog::Buzzer {
@@ -173,10 +179,11 @@ extern "C" void app_main(void) {
                &recorder,
                &buzzer,
                &routes};
-  app.set_on_display_changed([&storage](hog::ThemeMode mode, int brightness_pct) {
+  app.set_time_settings(hog::device_settings_of(settings.settings));
+  g_engine = &engine;  // ride files take their times from the same clock as the screen
+  app.set_on_settings_changed([&storage](const hog::DeviceSettings& d) {
     const std::string original = text_of(*storage, "settings.json");
-    if (const auto text = hog::set_display_in_settings_json(original, mode == hog::ThemeMode::kDark,
-                                                            brightness_pct)) {
+    if (const auto text = hog::set_device_settings_in_json(original, d)) {
       storage->write_atomic("settings.json", std::vector<std::uint8_t>(text->begin(), text->end()));
     } else {
       ESP_LOGW(TAG, "settings.json has errors: not saving the display settings over it");
