@@ -1,5 +1,7 @@
 #include "core/settings/settings_file.hpp"
 
+#include "core/util/local_time.hpp"
+
 #include <cJSON.h>
 
 #include <cmath>
@@ -126,7 +128,8 @@ class Reader {
 
 constexpr const char* kKeys[] = {"version", "units", "theme", "utc_offset_min", "ftp_w", "max_hr",
                                  "hr_zones_pct", "power_zones_pct", "wheel_mm", "auto_pause",
-                                 "auto_pause_kmh", "brightness_pct"};
+                                 "auto_pause_kmh", "brightness_pct", "time_zone", "clock_24h",
+                                 "time_auto", "clock_adjust_s"};
 
 }  // namespace
 
@@ -154,6 +157,19 @@ SettingsLoad parse_settings_json(std::string_view json) {
   if (r.whole("utc_offset_min", -720, 840, 0, v)) s.utc_offset_min = static_cast<int>(v);
   if (r.whole("brightness_pct", 10, 100, kDefaultBrightnessPct, v)) {
     s.brightness_pct = static_cast<int>(v);
+  }
+  if (const cJSON* tz = cJSON_GetObjectItemCaseSensitive(root.get(), "time_zone")) {
+    if (cJSON_IsString(tz) && find_time_zone(tz->valuestring) != nullptr) {
+      s.time_zone = tz->valuestring;
+    } else {
+      load.errors.push_back("time_zone: not a zone this device knows, using utc_offset_min");
+    }
+  }
+  if (r.boolean("clock_24h", true, b)) s.clock_24h = b;
+  if (r.boolean("time_auto", true, b)) s.time_auto = b;
+  if (r.whole("clock_adjust_s", static_cast<double>(-kMaxClockAdjustS),
+              static_cast<double>(kMaxClockAdjustS), 0, v)) {
+    s.clock_adjust_s = static_cast<std::int64_t>(v);
   }
   if (r.number("ftp_w", 50, 600, p.ftp_w, v)) p.ftp_w = static_cast<float>(v);
   if (r.whole("max_hr", 100, 230, p.max_hr, v)) p.max_hr = static_cast<int>(v);
@@ -189,6 +205,10 @@ std::string write_settings_json(const Settings& s) {
   cJSON_AddStringToObject(root.get(), "theme", s.dark_theme ? "dark" : "light");
   cJSON_AddNumberToObject(root.get(), "brightness_pct", s.brightness_pct);
   cJSON_AddNumberToObject(root.get(), "utc_offset_min", s.utc_offset_min);
+  if (!s.time_zone.empty()) cJSON_AddStringToObject(root.get(), "time_zone", s.time_zone.c_str());
+  cJSON_AddBoolToObject(root.get(), "clock_24h", s.clock_24h);
+  cJSON_AddBoolToObject(root.get(), "time_auto", s.time_auto);
+  cJSON_AddNumberToObject(root.get(), "clock_adjust_s", static_cast<double>(s.clock_adjust_s));
   cJSON_AddNumberToObject(root.get(), "ftp_w", std::round(p.ftp_w));
   cJSON_AddNumberToObject(root.get(), "max_hr", p.max_hr);
   cJSON_AddItemToObject(root.get(), "hr_zones_pct",
@@ -219,20 +239,36 @@ void put(cJSON* root, const char* key, cJSON* value) {
 
 }  // namespace
 
-std::optional<std::string> set_display_in_settings_json(std::string_view original, bool dark,
-                                                        int brightness_pct) {
+DeviceSettings device_settings_of(const Settings& s) {
+  return {s.dark_theme, s.brightness_pct, s.time_zone, s.clock_24h, s.time_auto, s.clock_adjust_s};
+}
+
+std::optional<std::string> set_device_settings_in_json(std::string_view original,
+                                                       const DeviceSettings& d) {
   if (original.find_first_not_of(" \t\r\n") == std::string_view::npos) {
     Settings s;
-    s.dark_theme = dark;
-    s.brightness_pct = brightness_pct;
+    s.dark_theme = d.dark_theme;
+    s.brightness_pct = d.brightness_pct;
+    s.time_zone = d.time_zone;
+    s.clock_24h = d.clock_24h;
+    s.time_auto = d.time_auto;
+    s.clock_adjust_s = d.clock_adjust_s;
     return write_settings_json(s);
   }
   Json root{cJSON_ParseWithLength(original.data(), original.size())};
   if (!root || !cJSON_IsObject(root.get())) return std::nullopt;
   const cJSON* version = cJSON_GetObjectItemCaseSensitive(root.get(), "version");
   if (!cJSON_IsNumber(version) || version->valuedouble != 1) return std::nullopt;
-  put(root.get(), "theme", cJSON_CreateString(dark ? "dark" : "light"));
-  put(root.get(), "brightness_pct", cJSON_CreateNumber(brightness_pct));
+  put(root.get(), "theme", cJSON_CreateString(d.dark_theme ? "dark" : "light"));
+  put(root.get(), "brightness_pct", cJSON_CreateNumber(d.brightness_pct));
+  if (d.time_zone.empty()) {
+    cJSON_DeleteItemFromObjectCaseSensitive(root.get(), "time_zone");
+  } else {
+    put(root.get(), "time_zone", cJSON_CreateString(d.time_zone.c_str()));
+  }
+  put(root.get(), "clock_24h", cJSON_CreateBool(d.clock_24h));
+  put(root.get(), "time_auto", cJSON_CreateBool(d.time_auto));
+  put(root.get(), "clock_adjust_s", cJSON_CreateNumber(static_cast<double>(d.clock_adjust_s)));
   char* text = cJSON_Print(root.get());
   if (!text) return std::nullopt;
   std::string out = text;

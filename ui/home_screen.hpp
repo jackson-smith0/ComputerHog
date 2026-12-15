@@ -19,7 +19,7 @@ class HomeScreen {
  public:
   enum Option { kRide = 0, kSettings = 1 };
 
-  HomeScreen(ThemeMode mode, int utc_offset_min);
+  HomeScreen(ThemeMode mode, const LocalTime* local);
   ~HomeScreen();
   HomeScreen(const HomeScreen&) = delete;
   HomeScreen& operator=(const HomeScreen&) = delete;
@@ -43,7 +43,7 @@ class HomeScreen {
   static void run_tap(void* self);
 
   ThemeMode mode_;
-  int utc_offset_min_;
+  const LocalTime* local_;
   int selected_ = kRide;
   std::string date_;
   std::string detail_;
@@ -67,6 +67,6 @@ class HomeScreen {
 };
 
 // "Tuesday 15 Dec" for the local day of `unix_s`.
-std::string format_home_date(std::int64_t unix_s, int utc_offset_min);
+std::string format_home_date(std::int64_t unix_s, const LocalTime& local);
 
 }  // namespace hog

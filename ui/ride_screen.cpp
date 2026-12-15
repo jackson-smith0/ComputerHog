@@ -24,8 +24,8 @@ lv_obj_t* plain_box(lv_obj_t* parent) {
 
 }  // namespace
 
-RideScreen::RideScreen(std::vector<PageLayout> pages, Units units, int utc_offset_min)
-    : layouts_(std::move(pages)), units_(units), utc_offset_min_(utc_offset_min) {
+RideScreen::RideScreen(std::vector<PageLayout> pages, Units units, const LocalTime* local)
+    : layouts_(std::move(pages)), units_(units), local_(local) {
   root_ = lv_obj_create(nullptr);
   lv_obj_remove_style_all(root_);
   lv_obj_set_scrollable(root_, false);
@@ -346,12 +346,12 @@ void RideScreen::update(const RideSnapshot& s) {
   last_ = s;
   const Navigator* nav = engine_ != nullptr ? engine_->navigator() : nullptr;
   const Palette& p = palette(mode_);
-  status_->set(s, utc_offset_min_, p);
+  status_->set(s, *local_, p);
   if (!pages_.empty()) {
     Page& page = pages_[static_cast<std::size_t>(page_)];
     if (page.view) page.view->update(s, nav, p, units_);
     for (std::size_t i = 0; i < page.fields.size(); ++i) {
-      page.fields[i]->set(format_field(page.ids[i], s, units_, utc_offset_min_), p);
+      page.fields[i]->set(format_field(page.ids[i], s, units_, *local_), p);
     }
   }
   apply_chip(s.state);

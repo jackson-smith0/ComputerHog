@@ -18,8 +18,10 @@ regenerate them on x86-64 Linux, as CI uses. Images made on macOS or an ARM mach
 pixel and fail the check.
 
 Home, settings and switching off. The device starts on home: tap **Ride** or **Settings** (or move with
-**Lap** and choose with **Start**). Settings sets the brightness and theme, opens the route list and turns
-the device off. Holding **Power** anywhere asks before switching off, and saves a ride that is open.
+**Lap** and choose with **Start**). Settings sets the brightness, theme, date and time, opens the route
+list and turns the device off. Date and time picks the time zone (summer time follows by itself), a 12 or
+24-hour clock, and whether the time comes from GPS. With GPS time off, Set by hand moves the clock with
+- and + buttons. The unit's own clock can't be written, so the device saves how far it is off instead. Holding **Power** anywhere asks before switching off, and saves a ride that is open.
 During a ride, swipe down from the top of the screen for the ride menu: routes, sensors, brightness and
 theme, while the ride keeps recording. Start and Lap still pause and lap (and close the menu), and it
 closes by itself after 10 seconds, as "Turn off?" does.
@@ -27,6 +29,10 @@ closes by itself after 10 seconds, as "Turn off?" does.
 | Home | Home, dark | Settings | Turn off? | Ride menu |
 |---|---|---|---|---|
 | <img src="docs/screens/HOME-light.png" width="150" alt="Home screen with Ride and Settings"> | <img src="docs/screens/HOME-dark.png" width="150" alt="Home screen, dark theme"> | <img src="docs/screens/SETTINGS-dark.png" width="150" alt="Settings list"> | <img src="docs/screens/TURNOFF-dark.png" width="150" alt="Turn off question"> | <img src="docs/screens/MENU-dark.png" width="150" alt="Ride menu opened by a swipe down"> |
+
+| Date and time | Set by hand |
+|---|---|
+| <img src="docs/screens/DATETIME-dark.png" width="150" alt="Date and time settings"> | <img src="docs/screens/SETTIME-dark.png" width="150" alt="Setting the date and time by hand"> |
 
 Ride pages (swipe left or right to change page):
 
@@ -173,7 +179,11 @@ current settings, and uses the new ones from its next start.
 | `units` | `"metric"` | `"metric"` or `"imperial"` |
 | `theme` | `"light"` | `"light"` or `"dark"`; Settings on the device switches it and saves it |
 | `brightness_pct` | `60` | Screen brightness, 10 to 100; Settings on the device steps it 20, 40, 60, 80, 100 and saves it |
-| `utc_offset_min` | `0` | Local time offset from UTC in minutes, -720 to 840 |
+| `utc_offset_min` | `0` | Local time offset from UTC in minutes, -720 to 840; used when `time_zone` is not set |
+| `time_zone` | not set | Time zone such as `"America/New_York"`, with summer time; Settings on the device picks from 16 zones and saves it |
+| `clock_24h` | `true` | `false` shows a 12-hour clock such as 7:15 PM |
+| `time_auto` | `true` | Take the time from GPS; when the unit's clock is off by more than 30 s it learns the difference |
+| `clock_adjust_s` | `0` | Seconds added to the unit's clock, set by hand or learned from GPS |
 | `ftp_w` | `250` | Functional threshold power in watts, 50 to 600 |
 | `max_hr` | `190` | Maximum heart rate, 100 to 230 |
 | `hr_zones_pct` | `[60, 70, 80, 90]` | Top of heart rate zones 1 to 4, in % of max HR |

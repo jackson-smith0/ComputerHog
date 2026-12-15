@@ -1,5 +1,6 @@
 add_library(hog_core STATIC
   util/geo.cpp
+  util/local_time.cpp
   ride/ride_timer.cpp
   ride/distance.cpp
   ride/stats.cpp
