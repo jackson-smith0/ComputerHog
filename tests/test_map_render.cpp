@@ -285,3 +285,31 @@ TEST_CASE("map: a warmed-up renderer draws without allocating") {
   CHECK(alloc::count() == before);
   MESSAGE("street view render on the host: " << us << " us");
 }
+
+TEST_CASE("map: sea under land, lakes on land (coastal maps)") {
+  MemoryMapSource m;
+  // Official Mapsforge maps cover the sea with natural=sea and put natural=nosea land on top.
+  m.add(MapFeature::kSea, "",
+        {mapfix::at(-3000, -3000), mapfix::at(3000, -3000), mapfix::at(3000, 3000),
+         mapfix::at(-3000, 3000), mapfix::at(-3000, -3000)});
+  m.add(MapFeature::kLand, "",
+        {mapfix::at(-3000, -3000), mapfix::at(0, -3000), mapfix::at(0, 3000),
+         mapfix::at(-3000, 3000), mapfix::at(-3000, -3000)});
+  m.add(MapFeature::kWater, "Pond",
+        {mapfix::at(-200, -50), mapfix::at(-100, -50), mapfix::at(-100, 50), mapfix::at(-200, 50),
+         mapfix::at(-200, -50)});
+  m.add(MapFeature::kRiver, "", {mapfix::at(0, -3000), mapfix::at(0, 3000)});  // the coastline
+  CHECK(cls({"natural=sea"}) == MapFeature::kSea);
+  CHECK(cls({"natural=nosea"}) == MapFeature::kLand);
+  CHECK(cls({"natural=coastline"}) == MapFeature::kRiver);
+  for (bool dark : {true, false}) {
+    std::vector<std::uint16_t> buf(kW * kH);
+    Canvas565 c(buf.data(), kW, kH);
+    MapRenderer r;
+    const MapCamera cam(mapfix::at(0, 0), 0, 1 / 2.6, kW / 2.0, kH / 2.0);
+    r.render(m, cam, c, dark);
+    CHECK(pixel_at(c, cam, 200, 0) == col(MapFeature::kSea, dark));
+    CHECK(pixel_at(c, cam, -60, 0) == col(MapFeature::kLand, dark));
+    CHECK(pixel_at(c, cam, -150, 0) == col(MapFeature::kWater, dark));
+  }
+}

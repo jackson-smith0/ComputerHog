@@ -48,6 +48,9 @@ struct RideSnapshot {
   std::optional<float> temperature_c;
 
   std::optional<std::int64_t> utc_s;
+  // The two clocks behind utc_s: GNSS time, and the unit's own clock before any adjustment.
+  std::optional<std::int64_t> gps_utc_s;
+  std::optional<std::int64_t> unit_utc_s;
   bool gps_fix = false;
   bool hr_connected = false;
   bool power_connected = false;

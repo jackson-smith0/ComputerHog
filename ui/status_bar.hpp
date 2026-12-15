@@ -2,6 +2,8 @@
 
 #include <lvgl.h>
 
+#include "core/util/local_time.hpp"
+
 #include <string>
 
 #include "core/ride/snapshot.hpp"
@@ -15,7 +17,7 @@ inline constexpr int kStatusBarH = 20;
 class StatusBar {
  public:
   explicit StatusBar(lv_obj_t* parent);
-  void set(const RideSnapshot& s, int utc_offset_min, const Palette& p);
+  void set(const RideSnapshot& s, const LocalTime& local, const Palette& p);
   // The battery icon shown (an LV_SYMBOL_* string), for tests.
   const char* battery_symbol() const { return last_battery_symbol_; }
 

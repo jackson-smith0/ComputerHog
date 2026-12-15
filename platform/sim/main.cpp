@@ -353,6 +353,17 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     if (!shot("HOME")) return 1;
     app.open_settings();
     if (!shot("SETTINGS")) return 1;
+    // The date and time page and the page that sets the clock by hand, in New York time.
+    hog::DeviceSettings ds = app.device_settings();
+    ds.time_zone = "America/New_York";
+    ds.clock_24h = false;
+    app.set_time_settings(ds);
+    app.open_date_time();
+    if (!shot("DATETIME")) return 1;
+    app.handle({hog::Key::kLap, hog::Press::kShort}, t);
+    app.handle({hog::Key::kStart, hog::Press::kShort}, t);
+    if (!shot("SETTIME")) return 1;
+    app.open_settings();
     app.handle({hog::Key::kPower, hog::Press::kLong}, t);
     if (!shot("TURNOFF")) return 1;
     app.handle({hog::Key::kLap, hog::Press::kLong}, t);  // Cancel
@@ -672,14 +683,18 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
     std::fprintf(stderr, "%s/sensors.json: %s\n", o.data_dir.c_str(), e.c_str());
   }
   app.set_sensors(&sensors);
-  // Keep the theme and brightness the rider chooses in Settings.
-  app.set_on_display_changed([&](hog::ThemeMode mode, int brightness_pct) {
-    std::printf("theme %s, brightness %d%%\n", theme_name(mode), brightness_pct);
+  app.set_time_settings(hog::device_settings_of(settings));
+  // Keep what the rider changes in Settings.
+  app.set_on_settings_changed([&](const hog::DeviceSettings& d) {
+    std::printf("theme %s, brightness %d%%, zone %s, %s, time %s, adjust %lld s\n",
+                d.dark_theme ? "dark" : "light", d.brightness_pct,
+                d.time_zone.empty() ? "(utc_offset_min)" : d.time_zone.c_str(),
+                d.clock_24h ? "24h" : "12h", d.time_auto ? "auto" : "manual",
+                static_cast<long long>(d.clock_adjust_s));
     std::fflush(stdout);
     const auto bytes = storage.read("settings.json");
     const std::string original = bytes ? std::string(bytes->begin(), bytes->end()) : std::string();
-    if (const auto text =
-            hog::set_display_in_settings_json(original, mode == hog::ThemeMode::kDark, brightness_pct)) {
+    if (const auto text = hog::set_device_settings_in_json(original, d)) {
       storage.write_atomic("settings.json", std::vector<std::uint8_t>(text->begin(), text->end()));
     } else {
       std::fprintf(stderr, "%s/settings.json: not saving the display over a file that has errors\n",

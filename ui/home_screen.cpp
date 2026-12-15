@@ -39,19 +39,18 @@ lv_obj_t* make_label(lv_obj_t* parent, const lv_font_t* font, const char* text) 
 
 }  // namespace
 
-std::string format_home_date(std::int64_t unix_s, int utc_offset_min) {
+std::string format_home_date(std::int64_t unix_s, const LocalTime& local) {
   static constexpr const char* kDays[] = {"Sunday",   "Monday", "Tuesday", "Wednesday",
                                           "Thursday", "Friday", "Saturday"};
   static constexpr const char* kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                             "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-  const CivilTime c = civil_from_unix(unix_s + static_cast<std::int64_t>(utc_offset_min) * 60);
+  const CivilTime c = civil_from_unix(local.to_local(unix_s));
   char buf[32];
   std::snprintf(buf, sizeof buf, "%s %d %s", kDays[c.weekday], c.day, kMonths[c.month - 1]);
   return buf;
 }
 
-HomeScreen::HomeScreen(ThemeMode mode, int utc_offset_min)
-    : mode_(mode), utc_offset_min_(utc_offset_min) {
+HomeScreen::HomeScreen(ThemeMode mode, const LocalTime* local) : mode_(mode), local_(local) {
   root_ = lv_obj_create(nullptr);
   lv_obj_remove_style_all(root_);
   lv_obj_set_scrollable(root_, false);
@@ -108,8 +107,8 @@ void HomeScreen::set_theme(ThemeMode mode) {
 }
 
 void HomeScreen::update(const RideSnapshot& s, const std::string& ride_detail) {
-  status_->set(s, utc_offset_min_, palette(mode_));
-  const std::string date = s.utc_s ? format_home_date(*s.utc_s, utc_offset_min_) : std::string();
+  status_->set(s, *local_, palette(mode_));
+  const std::string date = s.utc_s ? format_home_date(*s.utc_s, *local_) : std::string();
   if (date != date_) {
     date_ = date;
     lv_label_set_text(date_label_, date_.c_str());

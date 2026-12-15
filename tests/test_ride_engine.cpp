@@ -140,6 +140,18 @@ TEST_CASE("the RTC clock survives reset") {
   CHECK(*e.snapshot().utc_s == 1'800'000'002);
 }
 
+TEST_CASE("the clock correction and manual time survive reset") {
+  RideEngine e{UserProfile{}};
+  e.set_clock(1'780'000'000, 0);
+  e.set_gps_time(false);
+  e.set_clock_adjust(3600);
+  e.tick(1000);
+  CHECK(*e.snapshot().utc_s == 1'780'003'601);
+  e.reset();
+  e.tick(2000);
+  CHECK(*e.snapshot().utc_s == 1'780'003'602);
+}
+
 TEST_CASE("pause stops distance accumulation") {
   RideEngine e{UserProfile{}};
   e.start(0);

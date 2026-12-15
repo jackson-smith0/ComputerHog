@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <utility>
 
 namespace hog {
@@ -57,15 +58,15 @@ std::string route_detail(double length_m, float ascent_m, Units u) {
 
 }  // namespace
 
-App::App(RideEngine& engine, ThemeMode initial, int utc_offset_min, std::vector<PageLayout> pages,
+App::App(RideEngine& engine, ThemeMode initial, LocalTime local, std::vector<PageLayout> pages,
          Recorder* recorder, Buzzer* buzzer, RouteLibrary* routes)
     : engine_(engine),
       theme_(initial),
-      utc_offset_min_(utc_offset_min),
+      local_(local),
       recorder_(recorder),
       buzzer_(buzzer),
       routes_(routes),
-      screen_(std::move(pages), engine.profile().units, utc_offset_min) {
+      screen_(std::move(pages), engine.profile().units, &local_) {
   screen_.set_nav_source(&engine_);
   screen_.set_on_pull_down([this] {
     open_ride_menu();
@@ -98,6 +99,12 @@ void App::handle(ButtonEvent e, Millis now) {
     case AppMode::kSettings:
       handle_settings(e, now);
       break;
+    case AppMode::kDateTime:
+      handle_date_time(e, now);
+      break;
+    case AppMode::kSetTime:
+      handle_set_time(e, now);
+      break;
     case AppMode::kRide:
       handle_ride(e, now);
       break;
@@ -112,6 +119,7 @@ void App::handle(ButtonEvent e, Millis now) {
       break;
     case AppMode::kRoutePicker:
     case AppMode::kRouteReceived:
+    case AppMode::kTimeZone:
       handle_route_choice(e, now);
       break;
     case AppMode::kSummary:
@@ -221,6 +229,9 @@ void App::choose_setting(int row, Millis /*now*/) {
     case SettingsItem::kTheme:
       toggle_theme();
       break;
+    case SettingsItem::kDateTime:
+      open_date_time();
+      break;
     case SettingsItem::kRoutes:
       open_route_picker();
       break;
@@ -244,12 +255,218 @@ void App::step_brightness() {
   }
   brightness_pct_ = next;
   if (backlight_ != nullptr) backlight_->set_pct(brightness_pct_);
-  if (on_display_changed_) on_display_changed_(theme_, brightness_pct_);
+  settings_changed();
 }
 
 void App::toggle_theme() {
   set_theme(theme_ == ThemeMode::kDark ? ThemeMode::kLight : ThemeMode::kDark);
-  if (on_display_changed_) on_display_changed_(theme_, brightness_pct_);
+  settings_changed();
+}
+
+void App::settings_changed() {
+  if (on_settings_changed_) on_settings_changed_(device_settings());
+}
+
+DeviceSettings App::device_settings() const {
+  DeviceSettings d;
+  d.dark_theme = theme_ == ThemeMode::kDark;
+  d.brightness_pct = brightness_pct_;
+  d.time_zone = local_.zone() != nullptr ? local_.zone()->id : "";
+  d.clock_24h = local_.is_24h();
+  d.time_auto = time_auto_;
+  d.clock_adjust_s = clock_adjust_s_;
+  return d;
+}
+
+void App::set_time_settings(const DeviceSettings& d) {
+  local_.set_zone(find_time_zone(d.time_zone));
+  local_.set_24h(d.clock_24h);
+  time_auto_ = d.time_auto;
+  clock_adjust_s_ = d.clock_adjust_s;
+  engine_.set_gps_time(time_auto_);
+  engine_.set_clock_adjust(clock_adjust_s_);
+  refresh();
+}
+
+void App::open_date_time() {
+  std::vector<SettingsRow> rows{
+      {LV_SYMBOL_GPS, "Automatic time", ""},
+      {LV_SYMBOL_EDIT, "Set by hand", ""},
+      {LV_SYMBOL_HOME, "Time zone", ""},
+      {LV_SYMBOL_REFRESH, "Clock", ""},
+  };
+  date_time_ = std::make_unique<SettingsScreen>("Date and time", std::move(rows), theme_, &local_);
+  date_time_->set_on_tap([this](int row) {
+    choose_date_time(row, last_now_);
+    refresh();
+  });
+  base_ = Base::kDateTime;
+  close_choice();
+  refresh();
+}
+
+void App::refresh_date_time_values() {
+  if (!date_time_) return;
+  const RideSnapshot& s = engine_.snapshot();
+  std::string auto_value = time_auto_ ? "GPS" : "Off";
+  if (time_auto_ && !s.gps_utc_s) auto_value = "GPS, no fix yet";
+  date_time_->set_value(static_cast<int>(DateTimeItem::kAuto), auto_value);
+  date_time_->set_value(static_cast<int>(DateTimeItem::kSetTime),
+                        s.utc_s ? local_.clock(*s.utc_s) : "Not set");
+  date_time_->set_value(static_cast<int>(DateTimeItem::kZone), local_.zone_label());
+  date_time_->set_value(static_cast<int>(DateTimeItem::kClock), local_.is_24h() ? "24-hour" : "12-hour");
+}
+
+void App::handle_date_time(ButtonEvent e, Millis now) {
+  if (e.key == Key::kLap && e.press == Press::kLong) {
+    back_to_settings();
+    return;
+  }
+  if (e.press != Press::kShort) return;
+  if (e.key == Key::kLap) date_time_->next();
+  if (e.key == Key::kStart) choose_date_time(date_time_->selected(), now);
+}
+
+void App::choose_date_time(int row, Millis /*now*/) {
+  if (row == SettingsScreen::kBack) {
+    back_to_settings();
+    return;
+  }
+  switch (static_cast<DateTimeItem>(row)) {
+    case DateTimeItem::kAuto:
+      time_auto_ = !time_auto_;
+      engine_.set_gps_time(time_auto_);
+      settings_changed();
+      break;
+    case DateTimeItem::kSetTime:
+      open_set_time();
+      break;
+    case DateTimeItem::kZone:
+      open_time_zones();
+      break;
+    case DateTimeItem::kClock:
+      local_.set_24h(!local_.is_24h());
+      settings_changed();
+      break;
+  }
+  refresh_date_time_values();
+}
+
+void App::back_to_settings() {
+  if (!settings_) {
+    open_settings();
+  } else {
+    base_ = Base::kSettings;
+    close_choice();
+  }
+  date_time_.reset();
+}
+
+void App::open_time_zones() {
+  std::vector<ChoiceOption> options;
+  int initial = 0;
+  const auto zones = time_zones();
+  const std::int64_t at = engine_.snapshot().utc_s.value_or(0);
+  for (std::size_t i = 0; i < zones.size(); ++i) {
+    LocalTime z;
+    z.set_zone(&zones[i]);
+    const int off = z.offset_min(at);
+    char buf[24];
+    if (off % 60 == 0) {
+      std::snprintf(buf, sizeof buf, "UTC%+d", off / 60);
+    } else {
+      std::snprintf(buf, sizeof buf, "UTC%+d:%02d", off / 60, std::abs(off % 60));
+    }
+    options.push_back({zones[i].label, off == 0 ? "UTC" : buf});
+    if (local_.zone() == &zones[i]) initial = static_cast<int>(i);
+  }
+  // With a fixed offset and no zone picked yet, start on a zone that matches it: one without summer
+  // time first, then one whose standard (winter) offset matches, such as New York for -300.
+  if (local_.zone() == nullptr) {
+    const int fixed = local_.offset_min(at);
+    int winter = -1;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+      if (zones[i].std_offset_min != fixed) continue;
+      if (zones[i].dst == DstRule::kNone) {
+        winter = static_cast<int>(i);
+        break;
+      }
+      if (winter < 0) winter = static_cast<int>(i);
+    }
+    if (winter >= 0) initial = winter;
+  }
+  auto next = std::make_unique<ChoiceScreen>("Time zone", "Summer time is automatic", std::move(options),
+                                             -1, theme_, "Tap, or Lap moves    hold Lap closes", initial);
+  load_choice(std::move(next), AppMode::kTimeZone);
+}
+
+void App::open_set_time() {
+  const RideSnapshot& s = engine_.snapshot();
+  // Start from the time shown, or from the date this was written when there is none.
+  const std::int64_t utc = s.utc_s.value_or(1'765'800'000);
+  time_edit_ = std::make_unique<TimeEditScreen>(local_.to_local(utc), local_.is_24h(), theme_);
+  time_edit_->set_on_done([this](bool save) {
+    close_set_time(save);
+    refresh();
+  });
+  lv_screen_load(time_edit_->root());
+  mode_ = AppMode::kSetTime;
+}
+
+void App::handle_set_time(ButtonEvent e, Millis /*now*/) {
+  if (e.key == Key::kLap && e.press == Press::kLong) {
+    close_set_time(false);
+    return;
+  }
+  if (e.press != Press::kShort) return;
+  if (e.key == Key::kLap) time_edit_->next_row();
+  if (e.key == Key::kStart) {
+    if (time_edit_->selected() == TimeEditScreen::kSaveRow) {
+      close_set_time(true);
+    } else {
+      time_edit_->step(time_edit_->selected(), 1);
+    }
+  }
+}
+
+void App::close_set_time(bool save) {
+  if (save) {
+    // The local time chosen, back to UTC with the offset that applies then.
+    const std::int64_t local = time_edit_->local_seconds();
+    std::int64_t utc = local - local_.offset_min(local) * 60LL;
+    utc = local - local_.offset_min(utc) * 60LL;
+    const RideSnapshot& s = engine_.snapshot();
+    // Set by hand means GNSS time no longer replaces it; automatic time can be turned on again.
+    time_auto_ = false;
+    engine_.set_gps_time(false);
+    if (s.unit_utc_s || s.gps_utc_s) {
+      clock_adjust_s_ = utc - (s.unit_utc_s ? *s.unit_utc_s : *s.gps_utc_s);
+    } else {
+      engine_.set_clock(utc, last_now_);  // no clock at all yet: this becomes it
+      clock_adjust_s_ = 0;
+    }
+    engine_.set_clock_adjust(clock_adjust_s_);
+    engine_.tick(last_now_);  // the new time shows at once
+    settings_changed();
+  }
+  base_ = Base::kDateTime;
+  show_base();
+  time_edit_.reset();
+  refresh_date_time_values();
+}
+
+void App::learn_clock_adjust() {
+  // With automatic time, once GNSS time is known the unit's clock is corrected by it, so the
+  // next start shows the right time before the first fix. Saved only when it moves by more
+  // than half a minute, so settings.json is not rewritten every second.
+  if (!time_auto_) return;
+  const RideSnapshot& s = engine_.snapshot();
+  if (!s.gps_utc_s || !s.unit_utc_s) return;
+  const std::int64_t want = *s.gps_utc_s - *s.unit_utc_s;
+  if (std::llabs(want - clock_adjust_s_) <= 30 || std::llabs(want) > kMaxClockAdjustS) return;
+  clock_adjust_s_ = want;
+  engine_.set_clock_adjust(clock_adjust_s_);
+  settings_changed();
 }
 
 void App::open_ride_menu() {
@@ -356,6 +573,15 @@ void App::choose(int pick, Millis now) {
     case AppMode::kSensorForget:
       choose_sensor(pick);
       break;
+    case AppMode::kTimeZone: {
+      const auto zones = time_zones();
+      if (pick >= 0 && pick < static_cast<int>(zones.size())) {
+        local_.set_zone(&zones[static_cast<std::size_t>(pick)]);
+        settings_changed();
+      }
+      close_choice();
+      break;
+    }
     case AppMode::kRoutePicker: {
       if (picker_has_stop_ && pick == 0) {
         stop_navigation();
@@ -403,7 +629,7 @@ void App::show_base() {
       break;
     case Base::kHome:
       if (!home_) {
-        home_ = std::make_unique<HomeScreen>(theme_, utc_offset_min_);
+        home_ = std::make_unique<HomeScreen>(theme_, &local_);
         home_->set_on_tap([this](int option) {
           choose_home(option, last_now_);
           refresh();
@@ -415,12 +641,18 @@ void App::show_base() {
     case Base::kSettings:
       settings_->set_value(static_cast<int>(SettingsItem::kRoutes), route_value());
       settings_->set_value(static_cast<int>(SettingsItem::kSensors), sensors_value(true));
+      settings_->set_value(static_cast<int>(SettingsItem::kDateTime), local_.zone_label());
       lv_screen_load(settings_->root());
       mode_ = AppMode::kSettings;
       break;
     case Base::kSummary:
       lv_screen_load(summary_->root());
       mode_ = AppMode::kSummary;
+      break;
+    case Base::kDateTime:
+      refresh_date_time_values();
+      lv_screen_load(date_time_->root());
+      mode_ = AppMode::kDateTime;
       break;
   }
   choice_.reset();
@@ -445,6 +677,7 @@ void App::go_home() {
   base_ = Base::kHome;
   close_choice();
   // Deleted after home is on screen: LVGL must not be left without a screen.
+  date_time_.reset();
   settings_.reset();
   summary_.reset();
 }
@@ -453,11 +686,12 @@ void App::open_settings() {
   std::vector<SettingsRow> rows{
       {LV_SYMBOL_EYE_OPEN, "Brightness", std::to_string(brightness_pct_) + "%"},
       {LV_SYMBOL_TINT, "Theme", theme_ == ThemeMode::kDark ? "Dark" : "Light"},
+      {LV_SYMBOL_BELL, "Date and time", local_.zone_label()},
       {LV_SYMBOL_GPS, "Routes", route_value()},
       {LV_SYMBOL_BLUETOOTH, "Sensors", sensors_value(true)},
       {LV_SYMBOL_POWER, "Turn off", ""},
   };
-  settings_ = std::make_unique<SettingsScreen>(std::move(rows), theme_, utc_offset_min_);
+  settings_ = std::make_unique<SettingsScreen>("Settings", std::move(rows), theme_, &local_);
   settings_->set_on_tap([this](int row) {
     choose_setting(row, last_now_);
     refresh();
@@ -563,7 +797,7 @@ void App::save(Millis now) {
   }
   const RideSnapshot& s = engine_.snapshot();
   std::string subtitle;
-  if (s.utc_s) subtitle = format_ride_start(*s.utc_s - s.elapsed_ms / 1000, utc_offset_min_);
+  if (s.utc_s) subtitle = format_ride_start(*s.utc_s - s.elapsed_ms / 1000, local_);
   summary_ = std::make_unique<SummaryScreen>(title, subtitle, s, engine_.laps(),
                                              engine_.profile().units, theme_);
   // Only a saved ride can go to Strava; without a recorder there is nothing to say.
@@ -859,6 +1093,7 @@ void App::tick(Millis now) {
     banner_until_.reset();
   }
   watch_state(now);  // auto-pause and auto-resume happen in the engine's tick
+  learn_clock_adjust();
   if (alert_until_ && now >= *alert_until_) {
     screen_.hide_state_alert();
     alert_until_.reset();
@@ -891,6 +1126,10 @@ void App::refresh() {
   if (mode_ == AppMode::kRide) screen_.update(s);
   if (mode_ == AppMode::kHome) home_->update(s, ride_detail());
   if (mode_ == AppMode::kSettings) settings_->update(s);
+  if (mode_ == AppMode::kDateTime) {
+    date_time_->update(s);
+    refresh_date_time_values();
+  }
 }
 
 }  // namespace hog

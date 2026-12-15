@@ -37,6 +37,7 @@ add_executable(hog_tests
   test_ws.cpp
   test_cc700pro_inputs.cpp
   test_map_render.cpp
+  test_mapsforge.cpp
   map_fixtures.cpp
   ${PROJECT_SOURCE_DIR}/platform/cc700pro/main/device_inputs.cpp
   ${PROJECT_SOURCE_DIR}/platform/cc700pro/main/fat_storage.cpp
@@ -174,3 +175,8 @@ if(HOG_BUILD_SIM AND NODE_EXECUTABLE)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/test_sim_bridge.cmake)
   set_tests_properties(sim_bridge PROPERTIES TIMEOUT 120)
 endif()
+
+# Writes the map test town as OSM XML for tools/map/make_town_map.sh.
+add_executable(town_osm tools/town_osm_main.cpp map_fixtures.cpp)
+target_link_libraries(town_osm PRIVATE hog_core)
+hog_set_warnings(town_osm)

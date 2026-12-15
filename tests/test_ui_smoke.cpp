@@ -999,17 +999,21 @@ TEST_CASE("ui: settings change brightness and theme and report them") {
   FakeBacklight light;
   app.set_backlight(&light, 80);
   std::vector<std::pair<hog::ThemeMode, int>> saved;
-  app.set_on_display_changed([&](hog::ThemeMode m, int pct) { saved.emplace_back(m, pct); });
+  app.set_on_settings_changed([&](const hog::DeviceSettings& d) {
+    saved.emplace_back(d.dark_theme ? hog::ThemeMode::kDark : hog::ThemeMode::kLight, d.brightness_pct);
+  });
   app.show_home();
   app.open_settings();
   REQUIRE(app.mode() == hog::AppMode::kSettings);
   const hog::SettingsScreen* s = app.settings_screen();
-  REQUIRE(s->row_count() == 5);
+  REQUIRE(s->row_count() == 6);
   CHECK(s->label(0) == "Brightness");
   CHECK(s->value(0) == "80%");
   CHECK(s->value(1) == "Dark");
-  CHECK(s->value(2) == "None");
-  CHECK(s->label(4) == "Turn off");
+  CHECK(s->label(2) == "Date and time");
+  CHECK(s->value(2) == "UTC");
+  CHECK(s->value(3) == "None");
+  CHECK(s->label(5) == "Turn off");
   lv_refr_now(nullptr);
 
   press(app, hog::Key::kStart);  // 80 -> 100
@@ -1036,12 +1040,13 @@ TEST_CASE("ui: routes from settings come back to settings") {
   app.show_home();
   app.open_settings();
   press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
   press(app, hog::Key::kLap);  // Routes
   press(app, hog::Key::kStart);
   REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
   press(app, hog::Key::kStart);  // the only route
   CHECK(app.mode() == hog::AppMode::kSettings);
-  CHECK(app.settings_screen()->value(2) == "ComputerHog test route");
+  CHECK(app.settings_screen()->value(3) == "ComputerHog test route");
   CHECK(engine.navigator() != nullptr);
 }
 
@@ -1535,4 +1540,177 @@ TEST_CASE("ui: the ride menu opens the sensors mid-ride, and the ride buttons st
   CHECK(app.mode() == hog::AppMode::kSensors);
   app.tick(31000);
   CHECK(app.mode() == hog::AppMode::kRide);
+}
+
+TEST_CASE("time: summer time in New York and Paris") {
+  hog::LocalTime ny;
+  ny.set_zone(hog::find_time_zone("America/New_York"));
+  // 2026: summer time from Sunday 8 March 07:00 UTC to Sunday 1 November 06:00 UTC.
+  CHECK(ny.offset_min(hog::unix_from_utc(2026, 3, 8, 6, 59, 59)) == -300);
+  CHECK(ny.offset_min(hog::unix_from_utc(2026, 3, 8, 7, 0, 0)) == -240);
+  CHECK(ny.offset_min(hog::unix_from_utc(2026, 11, 1, 5, 59, 59)) == -240);
+  CHECK(ny.offset_min(hog::unix_from_utc(2026, 11, 1, 6, 0, 0)) == -300);
+  CHECK(ny.clock(hog::unix_from_utc(2026, 12, 15, 20, 5, 0)) == "15:05");
+  ny.set_24h(false);
+  CHECK(ny.clock(hog::unix_from_utc(2026, 12, 15, 20, 5, 0)) == "3:05 PM");
+  CHECK(ny.clock(hog::unix_from_utc(2026, 12, 15, 5, 0, 0)) == "12:00 AM");
+  CHECK(ny.clock(hog::unix_from_utc(2026, 12, 15, 17, 0, 0)) == "12:00 PM");
+
+  hog::LocalTime paris;
+  paris.set_zone(hog::find_time_zone("Europe/Paris"));
+  // 2026: last Sundays are 29 March and 25 October, at 01:00 UTC.
+  CHECK(paris.offset_min(hog::unix_from_utc(2026, 3, 29, 0, 59, 59)) == 60);
+  CHECK(paris.offset_min(hog::unix_from_utc(2026, 3, 29, 1, 0, 0)) == 120);
+  CHECK(paris.offset_min(hog::unix_from_utc(2026, 10, 25, 1, 0, 0)) == 60);
+  CHECK(hog::LocalTime{-270}.zone_label() == "UTC-4:30");
+  CHECK(hog::LocalTime{60}.zone_label() == "UTC+1");
+  CHECK(hog::find_time_zone("Nowhere") == nullptr);
+}
+
+TEST_CASE("ui: time zone list starts on the zone a fixed offset matches") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_clock(hog::unix_from_utc(2026, 12, 15, 20, 5, 0), 0);
+  engine.tick(0);
+  hog::App app{engine, hog::ThemeMode::kDark, -300};  // what the phone writes for New York in winter
+  app.show_home();
+  app.open_date_time();
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Time zone
+  REQUIRE(app.mode() == hog::AppMode::kTimeZone);
+  CHECK(app.choice_screen()->selected() == 6);  // New York
+}
+
+TEST_CASE("ui: date and time page sets zone, 12/24 hours and automatic time") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_clock(hog::unix_from_utc(2026, 12, 15, 20, 5, 0), 0);
+  engine.tick(0);
+  hog::App app{engine, hog::ThemeMode::kDark};
+  std::vector<hog::DeviceSettings> saved;
+  app.set_on_settings_changed([&](const hog::DeviceSettings& d) { saved.push_back(d); });
+  app.show_home();
+  app.open_settings();
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Date and time
+  REQUIRE(app.mode() == hog::AppMode::kDateTime);
+  const hog::SettingsScreen* dt = app.date_time_screen();
+  REQUIRE(dt->row_count() == 4);
+  CHECK(dt->value(0) == "GPS, no fix yet");
+  CHECK(dt->value(1) == "20:05");
+  CHECK(dt->value(2) == "UTC");
+  CHECK(dt->value(3) == "24-hour");
+  lv_refr_now(nullptr);
+
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Time zone
+  REQUIRE(app.mode() == hog::AppMode::kTimeZone);
+  CHECK(app.choice_screen()->option_text(6) == "New York");
+  CHECK(app.choice_screen()->option_detail(6) == "UTC-5");
+  lv_refr_now(nullptr);
+  CHECK(app.choice_screen()->selected() == 8);  // UTC, as the clock is now
+  for (int i = 0; i < 14; ++i) press(app, hog::Key::kLap);  // round to New York
+  REQUIRE(app.choice_screen()->selected() == 6);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kDateTime);
+  CHECK(app.date_time_screen()->value(2) == "New York");
+  CHECK(app.date_time_screen()->value(1) == "15:05");
+  REQUIRE_FALSE(saved.empty());
+  CHECK(saved.back().time_zone == "America/New_York");
+
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Clock
+  CHECK(app.date_time_screen()->value(3) == "12-hour");
+  CHECK(app.date_time_screen()->value(1) == "3:05 PM");
+  CHECK_FALSE(saved.back().clock_24h);
+
+  press(app, hog::Key::kLap, hog::Press::kLong);  // back to Settings
+  CHECK(app.mode() == hog::AppMode::kSettings);
+  CHECK(app.settings_screen()->value(2) == "New York");
+}
+
+TEST_CASE("ui: setting the time by hand adjusts the unit clock and turns GPS time off") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  const std::int64_t rtc = hog::unix_from_utc(2026, 12, 15, 18, 46, 0);  // 79 min slow
+  engine.set_clock(rtc, 0);
+  engine.tick(0);
+  hog::App app{engine, hog::ThemeMode::kLight};
+  hog::DeviceSettings ds;
+  ds.time_zone = "America/New_York";
+  app.set_time_settings(ds);
+  std::vector<hog::DeviceSettings> saved;
+  app.set_on_settings_changed([&](const hog::DeviceSettings& d) { saved.push_back(d); });
+  app.open_date_time();
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Set by hand
+  REQUIRE(app.mode() == hog::AppMode::kSetTime);
+  const hog::TimeEditScreen* ed = app.time_edit_screen();
+  CHECK(ed->value(hog::TimeEditScreen::kHour) == 13);  // 18:46 UTC is 13:46 in New York
+  CHECK(ed->value(hog::TimeEditScreen::kMinute) == 46);
+  lv_refr_now(nullptr);
+
+  // Lap to Hour, +2; Lap to Minute, +19: 15:05 local.
+  for (int i = 0; i < 3; ++i) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  press(app, hog::Key::kStart);
+  press(app, hog::Key::kLap);
+  for (int i = 0; i < 19; ++i) press(app, hog::Key::kStart);
+  CHECK(ed->value(hog::TimeEditScreen::kHour) == 15);
+  CHECK(ed->value(hog::TimeEditScreen::kMinute) == 5);
+  press(app, hog::Key::kLap);  // Save
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kDateTime);
+  CHECK(engine.snapshot().utc_s == hog::unix_from_utc(2026, 12, 15, 20, 5, 0));
+  REQUIRE_FALSE(saved.empty());
+  CHECK_FALSE(saved.back().time_auto);
+  CHECK(saved.back().clock_adjust_s == 79 * 60);
+  CHECK(app.date_time_screen()->value(0) == "Off");
+
+  // GPS time is ignored while the time is set by hand...
+  hog::GnssFix fix;
+  fix.valid = true;
+  fix.t = 1000;
+  fix.utc_s = hog::unix_from_utc(2026, 12, 15, 20, 10, 0);
+  engine.on_gnss(fix);
+  engine.tick(1000);
+  CHECK(engine.snapshot().utc_s == hog::unix_from_utc(2026, 12, 15, 20, 5, 1));
+  // ...and wins again with automatic time, which also corrects the unit clock from it.
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart, hog::Press::kShort, 1000);  // Automatic time on
+  engine.tick(1000);
+  CHECK(engine.snapshot().utc_s == fix.utc_s);
+  app.tick(1000);
+  CHECK(saved.back().time_auto);
+  CHECK(saved.back().clock_adjust_s == hog::unix_from_utc(2026, 12, 15, 20, 10, 0) - rtc - 1);
+}
+
+TEST_CASE("ui: tapping - and + and Save on the time page") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_clock(hog::unix_from_utc(2027, 1, 31, 10, 0, 0), 0);
+  engine.tick(0);
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.open_date_time();
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kSetTime);
+  lv_refr_now(nullptr);
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+  // Month row (second, y 58 + 40): + makes 31 January into 28 February.
+  tap(indev, finger, 240 - 12 - 20, 58 + 40 + 18);
+  CHECK(app.time_edit_screen()->value(hog::TimeEditScreen::kMonth) == 2);
+  CHECK(app.time_edit_screen()->value(hog::TimeEditScreen::kDay) == 28);
+  tap(indev, finger, 12 + 64 + 20, 58 + 18);  // Day -
+  CHECK(app.time_edit_screen()->value(hog::TimeEditScreen::kDay) == 27);
+  tap(indev, finger, 180, 58 + 5 * 40 + 4 + 20);  // Save
+  CHECK(app.mode() == hog::AppMode::kDateTime);
+  CHECK(engine.snapshot().utc_s == hog::unix_from_utc(2027, 2, 27, 10, 0, 0));
+  lv_indev_delete(indev);
 }
