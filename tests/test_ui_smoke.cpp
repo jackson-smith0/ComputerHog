@@ -20,9 +20,12 @@
 #include "ui/app.hpp"
 #include "ui/field_view.hpp"
 #include "ui/layout.hpp"
+#include "ui/map_layer.hpp"
 #include "ui/status_bar.hpp"
 
 #include <string>
+#include <memory>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -1042,7 +1045,7 @@ TEST_CASE("ui: settings change brightness and theme and report them") {
   app.open_settings();
   REQUIRE(app.mode() == hog::AppMode::kSettings);
   const hog::SettingsScreen* s = app.settings_screen();
-  REQUIRE(s->row_count() == 10);
+  REQUIRE(s->row_count() == 11);
   CHECK(s->label(0) == "Brightness");
   CHECK(s->value(0) == "80%");
   CHECK(s->value(1) == "Dark");
@@ -1056,7 +1059,9 @@ TEST_CASE("ui: settings change brightness and theme and report them") {
   CHECK(s->label(7) == "Wi-Fi");
   CHECK(s->value(7) == "Not available");
   CHECK(s->label(8) == "Updates");
-  CHECK(s->label(9) == "Turn off");
+  CHECK(s->label(9) == "USB drive");
+  CHECK(s->value(9) == "Not here");  // no USB drive mode in tests
+  CHECK(s->label(10) == "Turn off");
   lv_refr_now(nullptr);
 
   press(app, hog::Key::kStart);  // 80 -> 100
@@ -2079,6 +2084,132 @@ TEST_CASE("ui: tapping - and + and Save on the time page") {
   CHECK(app.mode() == hog::AppMode::kDateTime);
   CHECK(engine.snapshot().utc_s == hog::unix_from_utc(2027, 2, 27, 10, 0, 0));
   lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: USB drive mode from settings, then Done gives the storage back") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  int entered = 0, left = 0;
+  bool ok = false;
+  app.set_usb_drive([&] { ++entered; return ok; }, [&] { ++left; });
+  app.show_home();
+  app.open_settings();
+  const int row = static_cast<int>(hog::SettingsItem::kUsbDrive);
+  CHECK(app.settings_screen()->value(row) == "Copy maps");
+  for (int i = 0; i < row; ++i) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // the USB storage could not start
+  CHECK(entered == 1);
+  CHECK(app.mode() == hog::AppMode::kSettings);
+  CHECK(app.settings_screen()->value(row) == "Failed");
+  ok = true;
+  press(app, hog::Key::kStart);
+  CHECK(entered == 2);
+  REQUIRE(app.mode() == hog::AppMode::kUsbDrive);
+  REQUIRE(app.choice_screen() != nullptr);
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kStart);  // Done
+  CHECK(left == 1);
+}
+
+namespace {
+
+// Runs each drawing on a thread of its own, joined by finish().
+struct ThreadWorker final : hog::MapWorker {
+  std::thread t;
+  int jobs = 0;
+  bool run(void (*job)(void*), void* ctx) override {
+    ++jobs;
+    t = std::thread(job, ctx);
+    return true;
+  }
+  void finish() {
+    if (t.joinable()) t.join();
+  }
+};
+
+hog::MemoryMapSource& street_map() {
+  static hog::MemoryMapSource m;
+  if (m.size() == 0) {
+    m.add(hog::MapFeature::kResidential, "Main Street", {{42.355, -71.06}, {42.365, -71.06}});
+    m.add(hog::MapFeature::kResidential, "Cross Street", {{42.36, -71.07}, {42.36, -71.05}});
+  }
+  return m;
+}
+
+}  // namespace
+
+TEST_CASE("ui: streets are drawn on the map worker and shown when ready") {
+  make_display();
+  hog::set_map_source(&street_map());
+  lv_obj_t* parent = lv_obj_create(lv_screen_active());
+  lv_obj_set_size(parent, 240, 260);
+  lv_obj_t* credit = lv_label_create(parent);
+  const hog::LatLon rider{42.36, -71.06};
+  const double ppm = 0.5;
+
+  // Without a worker the streets are drawn in place.
+  {
+    hog::MapLayer layer(parent, 240, 230);
+    layer.set_credit(credit);
+    CHECK(layer.show(rider, 0, ppm, 120, 170, true));
+    CHECK(layer.renders() == 1);
+    CHECK(!lv_obj_is_hidden(credit));
+  }
+
+  ThreadWorker worker;
+  hog::set_map_worker(&worker);
+  {
+    hog::MapLayer layer(parent, 240, 230);
+    layer.set_credit(credit);
+    CHECK(!layer.show(rider, 0, ppm, 120, 170, true));  // nothing to show until it is drawn
+    CHECK(worker.jobs == 1);
+    CHECK(layer.renders() == 0);
+    CHECK(lv_obj_is_hidden(credit));
+    // Asking again while it draws starts nothing new.
+    layer.show(rider, 0, ppm, 120, 170, true);
+    CHECK(worker.jobs == 1);
+    worker.finish();
+    hog::map_wait_idle();
+    lv_tick_inc(50);
+    lv_timer_handler();  // the layer's timer puts the drawing on screen
+    CHECK(layer.renders() == 1);
+    CHECK(!lv_obj_is_hidden(credit));
+
+    // Riding on 20 m (10 px): the old image moves with the rider while the next one draws.
+    const hog::LatLon on{42.36 + 20 / 111195.0, -71.06};
+    CHECK(layer.show(on, 0, ppm, 120, 170, true));
+    CHECK(worker.jobs == 2);
+    worker.finish();
+    lv_tick_inc(50);
+    lv_timer_handler();
+    CHECK(layer.renders() == 2);
+    // A small move reuses the image without drawing.
+    CHECK(layer.show({on.lat_deg + 4 / 111195.0, on.lon_deg}, 0, ppm, 120, 170, true));
+    CHECK(worker.jobs == 2);
+
+    // A new scale is not shown stretched: hidden until drawn again.
+    CHECK(!layer.show(on, 0, ppm * 2, 120, 170, true));
+    CHECK(worker.jobs == 3);
+    worker.finish();
+  }  // the layer waits for its drawing before it goes
+  hog::set_map_worker(nullptr);
+
+  // A layer whose screen went first, then a new one in its place.
+  {
+    auto layer = std::make_unique<hog::MapLayer>(parent, 240, 230);
+    layer->show(rider, 0, ppm, 120, 170, true);
+    lv_refr_now(nullptr);
+    lv_obj_delete(parent);
+    layer.reset();
+    parent = lv_obj_create(lv_screen_active());
+    lv_obj_set_size(parent, 240, 260);
+    hog::MapLayer again(parent, 240, 230);
+    CHECK(again.show(rider, 0, ppm, 120, 170, true));
+    lv_refr_now(nullptr);
+  }
+  hog::set_map_source(nullptr);
+  lv_obj_delete(parent);
 }
 
 TEST_CASE("ui: the sensors page shows a symbol per sensor, and taps work") {

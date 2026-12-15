@@ -15,3 +15,7 @@ idf_component_register(
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Wpedantic -Werror)
 # ESP_LOGx in the C reader uses ##__VA_ARGS__, which -Wpedantic rejects.
 set_source_files_properties(${mapfile_src} PROPERTIES COMPILE_OPTIONS "-Wno-pedantic")
+# The street map is drawn per point and per pixel row, so its code is built for speed rather
+# than size (the rest of the image stays -Os).
+file(GLOB map_srcs "${root}/core/map/*.cpp")
+set_property(SOURCE ${map_srcs} ${mapfile_src} APPEND PROPERTY COMPILE_OPTIONS "-O2")

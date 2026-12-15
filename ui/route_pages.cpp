@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "core/map/map_reuse.hpp"
 #include "core/nav/climbs.hpp"
 #include "core/nav/route_geometry.hpp"
 #include "core/ride/fields.hpp"
@@ -166,6 +167,7 @@ MapView::MapView(lv_obj_t* parent, int w, int h) : RouteView(parent, w, h) {
   map_ = plain_box(root_);
   lv_obj_set_pos(map_, 0, kMapStripH);
   lv_obj_set_size(map_, w, h - kMapStripH);
+  streets_ = std::make_unique<MapLayer>(map_, w, h - kMapStripH);
   ridden_ = lv_line_create(map_);
   ahead_ = lv_line_create(map_);
   for (lv_obj_t* l : {ridden_, ahead_}) lv_obj_set_style_line_rounded(l, true, 0);
@@ -185,6 +187,12 @@ MapView::MapView(lv_obj_t* parent, int w, int h) : RouteView(parent, w, h) {
   lv_line_set_points(rider_, rider_pts_.data(), static_cast<std::uint32_t>(rider_pts_.size()));
   lv_obj_set_style_line_width(rider_, 5, 0);
   lv_obj_set_style_line_rounded(rider_, true, 0);
+
+  credit_ = text(map_, hog_text_12);
+  lv_label_set_text(credit_, "\xC2\xA9 OpenStreetMap");
+  lv_obj_align(credit_, LV_ALIGN_BOTTOM_RIGHT, -4, -2);
+  streets_->set_credit(credit_);  // shown with the streets, also when a drawing lands later
+  lv_obj_set_hidden(credit_, true);
 }
 
 void MapView::update(const RideSnapshot& s, const Navigator* nav, const Palette& p, Units u) {
@@ -221,8 +229,16 @@ void MapView::update(const RideSnapshot& s, const Navigator* nav, const Palette&
   lv_obj_set_style_bg_color(map_, p.bg, 0);
   lv_obj_set_style_bg_opa(map_, LV_OPA_COVER, 0);
   const double ahead = choose_map_span(s.turn_distance_m, s.speed_mps);
-  const MapGeometry g = map_geometry(nav->course(), *s.rider_pos, s.heading_deg.value_or(0),
-                                     s.route_along_m, ahead, w_, mh);
+  // Heading up, held steady against GNSS course wobble so the streets are not redrawn on every
+  // fix (core/map/map_reuse.hpp).
+  const float heading = steady_heading(view_heading_, s.heading_deg.value_or(0), kHeadingHoldDeg);
+  view_heading_ = heading;
+  const MapGeometry g = map_geometry(nav->course(), *s.rider_pos, heading, s.route_along_m, ahead, w_, mh);
+  // Streets under the route, with the same projection as map_geometry().
+  const double rider_y = 3.0 * mh / 4.0;
+  const bool dark = lv_color_eq(p.bg, palette(ThemeMode::kDark).bg);
+  streets_->show(*s.rider_pos, heading, rider_y / ahead, w_ / 2.0, rider_y, dark);
+  lv_obj_set_style_text_color(credit_, p.text_muted, 0);
   for (const ScreenPoint& q : g.ridden) ridden_pts_.push_back({q.x, q.y});
   for (const ScreenPoint& q : g.ahead) ahead_pts_.push_back({q.x, q.y});
   lv_line_set_points(ridden_, ridden_pts_.data(), static_cast<std::uint32_t>(ridden_pts_.size()));

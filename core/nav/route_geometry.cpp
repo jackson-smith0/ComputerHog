@@ -107,7 +107,14 @@ MapGeometry map_geometry(const Course& c, LatLon rider, float heading_deg, doubl
 double choose_map_span(std::optional<double> turn_distance_m, std::optional<float> speed_mps) {
   if (turn_distance_m && *turn_distance_m <= kNearTurnM) return kMinSpanM;
   if (!speed_mps) return kMinSpanM;
-  return std::clamp(static_cast<double>(*speed_mps) * 60.0, kMinSpanM, kMaxSpanM);
+  // Fixed steps, so the street map under the route redraws only when the step changes.
+  constexpr double kSteps[] = {300, 400, 500, 600, 800, 1000, 1250, 1600, 2000};
+  const double want = std::clamp(static_cast<double>(*speed_mps) * 60.0, kMinSpanM, kMaxSpanM);
+  double best = kSteps[0];
+  for (double s : kSteps) {
+    if (std::abs(s - want) < std::abs(best - want)) best = s;
+  }
+  return best;
 }
 
 std::vector<float> sample_profile(const Course& c, double from_m, double to_m, int columns) {

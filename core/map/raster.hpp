@@ -38,10 +38,15 @@ class Canvas565 {
   std::uint16_t* px_;
   int w_, h_, stride_;
   std::vector<float> xs_;
+  // Polygon edges for the scanline fill: x at the centre of row y0, its step per row, and the
+  // rows [y0, y1) it crosses. Sorted by y0 and walked with an active list, so each row only
+  // looks at the edges that cross it (a coastline can have tens of thousands).
   struct Edge {
-    float x0, y0, x1, y1;
+    float x, dxdy;
+    int y0, y1;
   };
   std::vector<Edge> edges_;
+  std::vector<std::uint32_t> active_;
 };
 
 }  // namespace hog

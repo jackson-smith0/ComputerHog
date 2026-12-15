@@ -3,11 +3,14 @@
 // ComputerHog's ride engine, recorder and screens on them, the way platform/sim/main.cpp runs
 // them on SDL.
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
+
+#include <sys/stat.h>
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -29,9 +32,13 @@ extern "C" {
 #include "nrf_link.h"
 #include "sdcard.h"
 #include "touch.h"
+#include "usb_msc.h"
 #include "ui_port.h"
 }
 
+#include "core/map/map_bench.hpp"
+#include "core/map/map_library.hpp"
+#include "core/map/map_memory.hpp"
 #include "core/nav/route_library.hpp"
 #include "core/net/wifi_manager.hpp"
 #include "core/record/recorder.hpp"
@@ -48,6 +55,7 @@ extern "C" {
 #include "platform/cc700pro/main/wifi_esp.hpp"
 #include "ui/app.hpp"
 #include "ui/layout.hpp"
+#include "ui/map_layer.hpp"
 #include "ui/pages_file.hpp"
 
 namespace {
@@ -138,6 +146,70 @@ void switch_off() {
   for (;;) vTaskDelay(portMAX_DELAY);
 }
 
+// Every street redraw on the map page, with how long it took (the PR 21 timing check).
+// Draws the street map on a task of its own, so the screen, keys and ride logic never wait for
+// it (ui/map_layer.hpp). Below the LVGL task's priority, on either core.
+class MapTask final : public hog::MapWorker {
+ public:
+  bool start() {
+    jobs_ = xQueueCreate(1, sizeof(Job));
+    return jobs_ != nullptr &&
+           xTaskCreatePinnedToCore(&MapTask::loop, "map", kStack, this, 1, &task_, tskNO_AFFINITY) == pdPASS;
+  }
+  bool run(void (*job)(void*), void* ctx) override {
+    const Job j{job, ctx};
+    return task_ != nullptr && xQueueSend(jobs_, &j, 0) == pdTRUE;
+  }
+  // Bytes of stack never used so far, to check kStack against real maps.
+  unsigned stack_left() const { return task_ ? uxTaskGetStackHighWaterMark(task_) : 0; }
+
+ private:
+  static constexpr std::uint32_t kStack = 12 * 1024;
+  struct Job {
+    void (*fn)(void*);
+    void* ctx;
+  };
+  static void loop(void* self) {
+    auto* t = static_cast<MapTask*>(self);
+    Job j;
+    for (;;) {
+      if (xQueueReceive(t->jobs_, &j, portMAX_DELAY) == pdTRUE) j.fn(j.ctx);
+    }
+  }
+  QueueHandle_t jobs_ = nullptr;
+  TaskHandle_t task_ = nullptr;
+};
+MapTask g_map_task;
+
+void log_map_render(const hog::MapRenderStats& st, std::uint32_t us) {
+  ESP_LOGI("map", "redraw %lu ms: %lu ways, %lu drawn, %lu points; map task stack left %u B",
+           static_cast<unsigned long>(us / 1000), static_cast<unsigned long>(st.ways),
+           static_cast<unsigned long>(st.drawn), static_cast<unsigned long>(st.points),
+           g_map_task.stack_left());
+}
+
+// With a file named "benchmark" in computerhog/maps, times the street map on fixed
+// Massachusetts views at boot and logs the results (core/map/map_bench.hpp).
+void run_map_benchmark_if_asked(hog::MapLibrary& maps, const std::string& maps_dir) {
+  struct stat st{};
+  if (maps.size() == 0 || stat((maps_dir + "/benchmark").c_str(), &st) != 0) return;
+  ESP_LOGI("map", "benchmark: %u map(s), first %s", static_cast<unsigned>(maps.size()), maps.name(0).c_str());
+  std::uint32_t worst = 0;
+  hog::run_map_bench(
+      maps, hog::map_bench_views(), [] { return static_cast<std::uint64_t>(esp_timer_get_time()); },
+      [&worst](const hog::MapBenchResult& r) {
+        worst = std::max({worst, r.cold_us, r.warm_us});
+        ESP_LOGI("map", "benchmark %-24s cold %4lu ms, warm %4lu ms: %lu ways, %lu drawn, %lu points",
+                 r.view->name, static_cast<unsigned long>(r.cold_us / 1000),
+                 static_cast<unsigned long>(r.warm_us / 1000), static_cast<unsigned long>(r.stats.ways),
+                 static_cast<unsigned long>(r.stats.drawn), static_cast<unsigned long>(r.stats.points));
+      });
+  ESP_LOGI("map", "benchmark done: worst %lu ms; free PSRAM %u KB, internal %u KB",
+           static_cast<unsigned long>(worst / 1000),
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+}
+
 }  // namespace
 
 extern "C" void app_main(void) {
@@ -153,6 +225,9 @@ extern "C" void app_main(void) {
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 
+  // After a crash in USB drive mode the USB port may still be routed to TinyUSB: give it back
+  // to the USB serial console (c606-oss does the same at boot).
+  usb_phy_route_to_serial_jtag();
   ESP_ERROR_CHECK(backlight_init());
   ESP_ERROR_CHECK(lcd_init());
   touch_init();  // optional: logs and carries on without touch
@@ -163,8 +238,25 @@ extern "C" void app_main(void) {
   ESP_ERROR_CHECK(gps_init(nullptr, nullptr));
 
   std::unique_ptr<hog::Storage> storage;
-  if (sdcard_mount() == ESP_OK) {
+  static hog::MapLibrary maps;
+  const bool emmc = sdcard_mount() == ESP_OK;
+  if (emmc) {
     storage = std::make_unique<hog::FatStorage>(kDataDir);
+    // Street maps: Mapsforge .map files in computerhog/maps, drawn under the route.
+    // Decoded map tiles live in PSRAM, keeping internal RAM for Wi-Fi and Bluetooth.
+    hog::set_map_memory({[](std::size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); },
+                         [](void* p) { heap_caps_free(p); }});
+    const std::string maps_dir = std::string(kDataDir) + "/" + hog::MapLibrary::kDir;
+    const std::size_t n = maps.open_dir(maps_dir);
+    ESP_LOGI(TAG, "%u street map(s) in %s", static_cast<unsigned>(n), maps_dir.c_str());
+    if (n > 0) hog::set_map_source(&maps);
+    hog::set_map_render_log(&log_map_render);
+    run_map_benchmark_if_asked(maps, maps_dir);
+    if (g_map_task.start()) {
+      hog::set_map_worker(&g_map_task);
+    } else {
+      ESP_LOGW(TAG, "map task not started: streets are drawn in the UI loop");
+    }
   } else {
     ESP_LOGW(TAG, "no eMMC: rides are kept in memory only");
     storage = std::make_unique<hog::MemStorage>();
@@ -230,6 +322,20 @@ extern "C" void app_main(void) {
   hog::cc700::OtaUpdater updater;
   ESP_LOGI(TAG, "firmware %s", updater.running_version().c_str());
   app.set_wireless(&wifi, &updater);
+  if (emmc) {
+    // Settings > USB drive: the eMMC becomes a USB disk for copying maps; Done restarts.
+    app.set_usb_drive(
+        [] {
+          hog::map_wait_idle();  // no drawing may be reading the maps (the UI lock keeps new ones out)
+          maps.close_files();    // nothing may stay open on the FAT that the computer takes over
+          const esp_err_t err = usb_msc_enter();
+          if (err == ESP_OK) return true;
+          ESP_LOGW(TAG, "USB drive mode failed: %s", esp_err_to_name(err));
+          if (sdcard_mount() != ESP_OK) ESP_LOGE(TAG, "eMMC not mounted again after the failed USB drive mode");
+          return false;
+        },
+        [] { usb_msc_leave_and_restart(); });
+  }
   app.show_home();
   ui_unlock();
   vTaskDelay(pdMS_TO_TICKS(100));  // let the first frame reach the panel before the light comes on

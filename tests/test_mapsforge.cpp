@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -11,6 +12,7 @@
 #include "core/map/map_camera.hpp"
 #include "core/map/map_renderer.hpp"
 #include "core/map/map_style.hpp"
+#include "core/map/map_library.hpp"
 #include "core/map/mapsforge_source.hpp"
 #include "tests/alloc_counter.hpp"
 #include "tests/map_fixtures.hpp"
@@ -34,14 +36,13 @@ class Collect final : public MapWayVisitor {
   // Tiles the writer marks as all sea come as a kSea square; counted apart.
   int sea = 0;
   void way(const MapWay& w) override {
-    if (w.feature == MapFeature::kSea && w.name.empty() && w.pts.size() == 5) {
+    if (w.feature == MapFeature::kSea && w.name.empty() && w.size() == 5) {
       ++sea;
       return;
     }
-    ways.push_back({w.feature,
-                    std::string(w.name),
-                    {w.pts.begin(), w.pts.end()},
-                    {w.rings.begin(), w.rings.end()}});
+    std::vector<LatLon> pts;
+    for (std::size_t i = 0; i < w.size(); ++i) pts.push_back(w.point(i));
+    ways.push_back({w.feature, std::string(w.name), std::move(pts), {w.rings.begin(), w.rings.end()}});
   }
 };
 
@@ -294,4 +295,146 @@ TEST_CASE("mapsforge: one bad byte anywhere never makes a read spin") {
   std::filesystem::remove(path);
   INFO("slowest: byte " << worst_at << " took " << worst_ms << " ms");
   CHECK(worst_ms < 100);
+}
+
+TEST_CASE("mapsforge: a folder of maps") {
+  MapLibrary lib;
+  CHECK(lib.open_dir(std::string(HOG_FIXTURE_DIR) + "/maps") >= 6);  // the .xml files are left out
+  CHECK(lib.covers(mapfix::at(0, 0)));                                // town.map
+  CHECK(lib.covers({45.52, -122.62}));                               // nav_area.map
+  CHECK_FALSE(lib.covers({10, 10}));
+  Collect c;
+  lib.ways_in(around(mapfix::at(0, 200), 0.004), 2.6, c);
+  bool main_st = false;
+  for (const Got& w : c.ways) main_st = main_st || w.name == "Main St";
+  CHECK(main_st);
+  CHECK(lib.open_files() <= MapLibrary::kMaxOpen);
+  CHECK(lib.open_dir("/no/such/folder") == 0);
+  CHECK(lib.size() == 0);
+}
+
+TEST_CASE("mapsforge: a folder of many maps keeps only a few files open") {
+  // The eMMC mount allows 8 open files for everything, so maps must not hold one each.
+  MapLibrary lib;
+  REQUIRE(lib.open_dir(std::string(HOG_FIXTURE_DIR) + "/maps") >= 6);
+  CHECK(lib.open_files() == 0);  // listing a folder leaves nothing open
+  auto main_st_at = [&lib](LatLon p) {
+    Collect c;
+    lib.ways_in(around(p, 0.004), 2.6, c);
+    bool found = false;
+    for (const Got& w : c.ways) found = found || w.name == "Main St";
+    return found;
+  };
+  int nav_ways = 0;
+  for (int round = 0; round < 3; ++round) {
+    // Visit every map in turn, then the town again: the least recently used one is closed.
+    for (std::size_t i = 0; i < lib.size(); ++i) {
+      const GeoBox& b = lib.bounds(i);
+      Collect c;
+      lib.ways_in(b, 20, c);
+      CHECK(lib.open_files() <= MapLibrary::kMaxOpen);
+      if (lib.name(i) == "nav_area.map") nav_ways += static_cast<int>(c.ways.size());
+    }
+    CHECK(main_st_at(mapfix::at(0, 200)));
+    CHECK(lib.open_files() <= MapLibrary::kMaxOpen);
+  }
+  CHECK(nav_ways > 0);
+}
+
+TEST_CASE("mapsforge: decoded tiles are kept, so a redraw reads nothing from the file") {
+  MapsforgeSource m;
+  REQUIRE(m.open(fixture("nav_area.map")));
+  const GeoBox near = around({45.52, -122.62}, 0.002);
+  Collect a, b;
+  m.ways_in(near, 2.6, a);
+  CHECK(m.stats().tiles_read > 0);
+  m.ways_in(near, 2.6, b);
+  CHECK(m.stats().tiles_read == 0);
+  REQUIRE(a.ways.size() == b.ways.size());
+  CHECK(!a.ways.empty());
+  for (std::size_t i = 0; i < a.ways.size(); ++i) {
+    REQUIRE(a.ways[i].pts.size() == b.ways[i].pts.size());
+    CHECK(a.ways[i].name == b.ways[i].name);
+    for (std::size_t k = 0; k < a.ways[i].pts.size(); ++k) {
+      CHECK(a.ways[i].pts[k].lat_deg == b.ways[i].pts[k].lat_deg);
+      CHECK(a.ways[i].pts[k].lon_deg == b.ways[i].pts[k].lon_deg);
+    }
+  }
+
+  // Moving on reads only the sub-tiles not read yet, and never hands a way over twice.
+  Collect wide;
+  m.ways_in(around({45.52, -122.62}, 0.01), 2.6, wide);
+  Collect fresh_wide;
+  MapsforgeSource fresh;
+  REQUIRE(fresh.open(fixture("nav_area.map")));
+  fresh.ways_in(around({45.52, -122.62}, 0.01), 2.6, fresh_wide);
+  CHECK(wide.ways.size() == fresh_wide.ways.size());
+
+  m.drop_cache();
+  Collect c;
+  m.ways_in(near, 2.6, c);
+  CHECK(m.stats().tiles_read > 0);
+  CHECK(c.ways.size() == a.ways.size());
+}
+
+TEST_CASE("mapsforge: a cached tile holds every way drawn at any scale that uses its zoom") {
+  // 10 m a pixel uses zoom 13 here, as do scales up to about 19 m. Streets are drawn up to 12 m a
+  // pixel, so the tile decoded for zoom 13 must keep them, whichever scale read it first.
+  MapsforgeSource m;
+  REQUIRE(m.open(fixture("nav_area.map")));
+  const GeoBox box{45.50, -122.66, 45.54, -122.58};
+  REQUIRE(m.zoom_for(18.0, 45.52) == 13);
+  REQUIRE(m.zoom_for(10.0, 45.52) == 13);
+  const double streets_mpp = feature_style(MapFeature::kResidential, true).max_m_per_px;
+  REQUIRE(streets_mpp > 10.0);
+  REQUIRE(streets_mpp < 18.0);
+  auto streets = [](const Collect& c) {
+    int n = 0;
+    for (const Got& g : c.ways) n += g.feature == MapFeature::kResidential;
+    return n;
+  };
+  Collect out, in;
+  m.ways_in(box, 18.0, out);
+  m.ways_in(box, 10.0, in);
+  CHECK(m.stats().tiles_read == 0);
+  CHECK(streets(in) > 0);
+  MapsforgeSource fresh;
+  REQUIRE(fresh.open(fixture("nav_area.map")));
+  Collect f;
+  fresh.ways_in(box, 10.0, f);
+  CHECK(streets(in) == streets(f));
+}
+
+TEST_CASE("mapsforge: the tile cache stays within its budget") {
+  MapsforgeSource m;
+  REQUIRE(m.open(fixture("nav_area.map")));
+  for (int i = 0; i < 40; ++i) {
+    Collect c;
+    m.ways_in(around({45.50 + 0.002 * i, -122.64 + 0.002 * i}, 0.003), 1.2, c);
+    m.ways_in(around({45.50 + 0.002 * i, -122.64 + 0.002 * i}, 0.02), 8.0, c);
+  }
+  CHECK(m.cache_bytes() <= MapsforgeSource::kCacheBytes + 256 * 1024);
+  CHECK(m.cached_tiles() <= MapsforgeSource::kMaxTiles);
+}
+
+namespace {
+std::size_t g_map_blocks = 0;
+}
+
+TEST_CASE("mapsforge: decoded tiles use the map memory (PSRAM on the device)") {
+  g_map_blocks = 0;
+  set_map_memory({[](std::size_t n) {
+                    ++g_map_blocks;
+                    return std::malloc(n);
+                  },
+                  [](void* p) { std::free(p); }});
+  {
+    MapsforgeSource m;
+    REQUIRE(m.open(fixture("nav_area.map")));
+    Collect c;
+    m.ways_in(around({45.52, -122.62}, 0.002), 2.6, c);
+    CHECK(!c.ways.empty());
+  }
+  CHECK(g_map_blocks > 0);
+  set_map_memory({});
 }
