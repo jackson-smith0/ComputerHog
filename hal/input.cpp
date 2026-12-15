@@ -39,9 +39,9 @@ Action map_button(ButtonEvent e, RideTimer::State state) {
   const bool in_ride = state == S::kRunning || state == S::kAutoPaused || state == S::kPaused;
   switch (e.key) {
     case Key::kPower:
-      return e.press == Press::kShort ? Action::kNextPage : Action::kMenu;
+      return e.press == Press::kShort ? Action::kNone : Action::kPowerMenu;
     case Key::kLap:
-      if (e.press == Press::kLong) return Action::kToggleTheme;
+      if (e.press == Press::kLong) return in_ride ? Action::kNextPage : Action::kHome;
       return in_ride ? Action::kLap : Action::kPrevPage;
     case Key::kStart:
       if (e.press == Press::kShort) return Action::kStartPause;

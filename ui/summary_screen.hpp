@@ -12,7 +12,8 @@
 
 namespace hog {
 
-// After a ride: totals in a grid, then a lap table. Power and Lap scroll, Start closes it.
+// After a ride: totals in a grid, then a lap table. It scrolls by dragging or with Lap (from the
+// end back to the top); Start closes it.
 // A line above the hint says how the ride reaches Strava, and when it has.
 class SummaryScreen {
  public:
@@ -34,6 +35,8 @@ class SummaryScreen {
   const std::string& title() const { return title_; }
   // Scrolls by about half a screen: +1 down, -1 up.
   void scroll(int direction);
+  // Scrolls down half a screen, or back to the top from the end.
+  void page_down();
   void set_note(const std::string& note);
   std::string note() const;
 

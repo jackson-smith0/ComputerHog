@@ -17,6 +17,16 @@ The check compares PNG bytes, which depend on the floating-point maths of the ma
 regenerate them on x86-64 Linux, as CI uses. Images made on macOS or an ARM machine can differ by a
 pixel and fail the check.
 
+Home, settings and switching off. The device starts on home: tap **Ride** or **Settings** (or move with
+**Lap** and choose with **Start**). Settings sets the brightness and theme, opens the route list and turns
+the device off. Holding **Power** anywhere asks before switching off, and saves a ride that is open.
+
+| Home | Home, dark | Settings | Turn off? |
+|---|---|---|---|
+| <img src="docs/screens/HOME-light.png" width="180" alt="Home screen with Ride and Settings"> | <img src="docs/screens/HOME-dark.png" width="180" alt="Home screen, dark theme"> | <img src="docs/screens/SETTINGS-dark.png" width="180" alt="Settings list"> | <img src="docs/screens/TURNOFF-dark.png" width="180" alt="Turn off question"> |
+
+Ride pages (swipe left or right to change page):
+
 | RIDE | POWER | CLIMB | TIME |
 |---|---|---|---|
 | <img src="docs/screens/RIDE-light-900s.png" width="180" alt="Ride page, light theme"> | <img src="docs/screens/POWER-light-900s.png" width="180" alt="Power page, light theme"> | <img src="docs/screens/CLIMB-light-900s.png" width="180" alt="Climb page, light theme"> | <img src="docs/screens/TIME-light-900s.png" width="180" alt="Time page, light theme"> |
@@ -44,7 +54,8 @@ Navigation, riding the test route (a turn, off course, a climb, the route list a
 ## Navigation
 
 Export a route from Strava or RideWithGPS as GPX, TCX or FIT and put it in the `routes/` folder (or send it
-from your phone, below). Hold **Power** to open the route list, then pick a route with **Start**. The list
+from your phone, below). Open **Settings**, then **Routes**, and tap a route (or move with **Lap** and pick
+with **Start**). The list
 shows each route's distance and climbing; "Stop navigation" ends the current one.
 
 - **Turns.** TCX and FIT courses and RideWithGPS GPX files with cues carry their own turn list. Strava GPX
@@ -113,8 +124,8 @@ the device side included, is built and tested on a computer.
 The same page sends a route file to the bike computer over Bluetooth. Download the route from the Strava
 or RideWithGPS app to Files, open the page's **Routes** tab, choose the file, check the preview and tap
 **Send to device**. The device saves it and asks whether to navigate it now. During a ride the
-question keeps out of the way: a short **Start** or **Lap** closes it and pauses or laps as usual, **Power**
-moves between Navigate and Later and holding **Start** chooses. To end the ride, close the question first,
+question keeps out of the way: a short **Start** or **Lap** closes it and pauses or laps as usual; tap
+Navigate or hold **Start** to follow the route. To end the ride, close the question first,
 then hold **Start**. It closes by itself after 10 seconds.
 
 <img src="docs/phone-routes.png" width="300" alt="The Routes tab after sending a route">
@@ -156,7 +167,8 @@ current settings, and uses the new ones from its next start.
 |---|---|---|
 | `version` | `1` | File format version |
 | `units` | `"metric"` | `"metric"` or `"imperial"` |
-| `theme` | `"light"` | `"light"` or `"dark"`; a long press of Lap switches it and saves it |
+| `theme` | `"light"` | `"light"` or `"dark"`; Settings on the device switches it and saves it |
+| `brightness_pct` | `60` | Screen brightness, 10 to 100; Settings on the device steps it 20, 40, 60, 80, 100 and saves it |
 | `utc_offset_min` | `0` | Local time offset from UTC in minutes, -720 to 840 |
 | `ftp_w` | `250` | Functional threshold power in watts, 50 to 600 |
 | `max_hr` | `190` | Maximum heart rate, 100 to 230 |
@@ -234,7 +246,7 @@ a stretch the wrong way) are in `tests/fixtures/`; beeps print as `[beep]`:
 ./build/platform/sim/hog_sim --route tests/fixtures/nav_route.gpx --replay tests/fixtures/nav_ride.gpx --rate 10
 ```
 
-Routes in the data folder's `routes/` appear in the route list (hold `1`). To check navigation without a
+Routes in the data folder's `routes/` appear in the route list (Settings, then Routes). To check navigation without a
 window, `--nav-check` prints every announcement and alert and fails if a turn was missed:
 
 ```bash
@@ -255,11 +267,12 @@ Keys stand in for the three buttons:
 
 | Key | Button | Short press | Long press (hold 1 s) |
 |---|---|---|---|
-| `1` | Power | Next page | Route list |
-| `2` | Lap | Lap during a ride, previous page otherwise | Light or dark theme |
+| `1` | Power | Nothing | Turn off? (hold again to confirm) |
+| `2` | Lap | Lap during a ride, previous page otherwise; next option in lists | Next page during a ride, home otherwise |
 | `3` | Start | Start, pause or resume | End the ride: Save, Discard or Resume |
 
-Swiping left or right with the mouse also changes pages. `Esc` quits.
+Swiping left or right with the mouse changes pages, and clicking taps. The simulator starts on home.
+`Esc` quits.
 
 Headless mode writes PNG screenshots of every page in both themes at the given ride seconds
 (`--flow` adds the lap, end of ride and summary screens, and with `--route` and `--nav-replay` the

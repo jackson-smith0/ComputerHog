@@ -37,9 +37,12 @@ class ButtonDecoder {
   std::array<KeyState, 3> keys_{};
 };
 
-enum class Action { kNone, kNextPage, kPrevPage, kStartPause, kLap, kStopRide, kToggleTheme, kMenu };
+enum class Action { kNone, kNextPage, kPrevPage, kStartPause, kLap, kStopRide, kHome, kPowerMenu };
 
-// Default key map for the ride screens.
+// Key map for the ride screens. Power is only the power key: holding it asks to switch off.
+// Pages change by swiping; the keys still do it for when touch is not available: Lap before a
+// ride (previous page), holding Lap during one (next page). Before or after a ride holding Lap
+// goes back to the home screen.
 Action map_button(ButtonEvent e, RideTimer::State state);
 
 }  // namespace hog

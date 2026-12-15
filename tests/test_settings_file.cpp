@@ -35,6 +35,7 @@ TEST_CASE("settings: round trip") {
   s.profile.auto_pause.enabled = false;
   s.profile.auto_pause.pause_below_mps = 5.0f / 3.6f;
   s.dark_theme = true;
+  s.brightness_pct = 40;
   s.utc_offset_min = -300;
   const auto l = parse_settings_json(write_settings_json(s));
   CHECK(l.errors.empty());
@@ -49,6 +50,7 @@ TEST_CASE("settings: round trip") {
   CHECK(p.auto_pause.pause_below_mps * 3.6f == doctest::Approx(5.0f));
   CHECK(p.auto_pause.resume_above_mps == doctest::Approx(p.auto_pause.pause_below_mps * 1.5f));
   CHECK(l.settings.dark_theme);
+  CHECK(l.settings.brightness_pct == 40);
   CHECK(l.settings.utc_offset_min == -300);
 }
 
@@ -100,8 +102,8 @@ TEST_CASE("settings: a partial file keeps defaults for the rest") {
 }
 
 TEST_CASE("settings: saving the theme keeps everything else in the file") {
-  const auto out = set_theme_in_settings_json(
-      R"({"version": 1, "ftp_w": "abc", "colour": "red", "max_hr": 180, "theme": "light"})", true);
+  const auto out = set_display_in_settings_json(
+      R"({"version": 1, "ftp_w": "abc", "colour": "red", "max_hr": 180, "theme": "light"})", true, 80);
   REQUIRE(out.has_value());
   const auto l = parse_settings_json(*out);
   CHECK(l.settings.dark_theme);
@@ -113,13 +115,13 @@ TEST_CASE("settings: saving the theme keeps everything else in the file") {
 }
 
 TEST_CASE("settings: the theme is not saved over a file that cannot be read") {
-  CHECK_FALSE(set_theme_in_settings_json("{ftp_w: 250", true).has_value());
-  CHECK_FALSE(set_theme_in_settings_json(R"({"version": 2, "ftp_w": 300})", true).has_value());
-  CHECK_FALSE(set_theme_in_settings_json("[1, 2]", true).has_value());
+  CHECK_FALSE(set_display_in_settings_json("{ftp_w: 250", true, 80).has_value());
+  CHECK_FALSE(set_display_in_settings_json(R"({"version": 2, "ftp_w": 300})", true, 80).has_value());
+  CHECK_FALSE(set_display_in_settings_json("[1, 2]", true, 80).has_value());
 }
 
 TEST_CASE("settings: saving the theme with no file writes the defaults") {
-  const auto out = set_theme_in_settings_json("", true);
+  const auto out = set_display_in_settings_json("", true, 80);
   REQUIRE(out.has_value());
   const auto l = parse_settings_json(*out);
   CHECK(l.errors.empty());
@@ -128,15 +130,31 @@ TEST_CASE("settings: saving the theme with no file writes the defaults") {
 }
 
 TEST_CASE("settings: saving the theme beside a key that differs only in case") {
-  const auto out = set_theme_in_settings_json(R"({"version": 1, "Theme": "light"})", true);
+  const auto out = set_display_in_settings_json(R"({"version": 1, "Theme": "light"})", true, 80);
   REQUIRE(out.has_value());
   const auto l = parse_settings_json(*out);
   CHECK(l.settings.dark_theme);
   CHECK(out->find("\"Theme\"") != std::string::npos);  // the rider's own key is left alone
 
-  const auto again = set_theme_in_settings_json(*out, false);
+  const auto again = set_display_in_settings_json(*out, false, 80);
   REQUIRE(again.has_value());
   CHECK_FALSE(parse_settings_json(*again).settings.dark_theme);
+}
+
+TEST_CASE("settings: saving the display sets the brightness too") {
+  const auto out = set_display_in_settings_json(R"({"version": 1, "brightness_pct": 20})", false, 100);
+  REQUIRE(out.has_value());
+  const auto l = parse_settings_json(*out);
+  CHECK(l.errors.empty());
+  CHECK(l.settings.brightness_pct == 100);
+  CHECK_FALSE(l.settings.dark_theme);
+}
+
+TEST_CASE("settings: brightness defaults to 60 and refuses values out of range") {
+  CHECK(parse_settings_json(R"({"version": 1})").settings.brightness_pct == 60);
+  const auto l = parse_settings_json(R"({"version": 1, "brightness_pct": 5})");
+  CHECK(l.settings.brightness_pct == 60);
+  CHECK(has_error(l, "brightness_pct: 5 is outside 10 to 100, using 60"));
 }
 
 TEST_CASE("settings: whole-number settings refuse fractions") {

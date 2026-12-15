@@ -50,7 +50,6 @@ const char* const TAG = "hog";
 // Everything ComputerHog writes lives in this folder of the eMMC; the vendor's files stay as
 // they are.
 constexpr const char* kDataDir = SD_MOUNT_POINT "/computerhog";
-constexpr std::uint8_t kBacklightPct = 60;
 
 hog::Millis now_ms() { return esp_timer_get_time() / 1000; }
 
@@ -95,6 +94,11 @@ std::string text_of(hog::Storage& st, const char* path) {
   const auto bytes = st.read(path);
   return bytes ? std::string(bytes->begin(), bytes->end()) : std::string();
 }
+
+class PanelBacklight : public hog::Backlight {
+ public:
+  void set_pct(int pct) override { backlight_set(static_cast<std::uint8_t>(pct)); }
+};
 
 void switch_off() {
   ESP_LOGI(TAG, "switching off");
@@ -157,9 +161,22 @@ extern "C" void app_main(void) {
                &recorder,
                &buzzer,
                &routes};
+  app.set_on_display_changed([&storage](hog::ThemeMode mode, int brightness_pct) {
+    const std::string original = text_of(*storage, "settings.json");
+    if (const auto text = hog::set_display_in_settings_json(original, mode == hog::ThemeMode::kDark,
+                                                            brightness_pct)) {
+      storage->write_atomic("settings.json", std::vector<std::uint8_t>(text->begin(), text->end()));
+    } else {
+      ESP_LOGW(TAG, "settings.json has errors: not saving the display settings over it");
+    }
+  });
+  app.show_home();
   ui_unlock();
   vTaskDelay(pdMS_TO_TICKS(100));  // let the first frame reach the panel before the light comes on
-  backlight_set(kBacklightPct);
+  PanelBacklight backlight;
+  ui_lock();
+  app.set_backlight(&backlight, settings.settings.brightness_pct);
+  ui_unlock();
 
   hog::cc700::KeyTranslator keys;
   bool helper_alive = false;
@@ -222,14 +239,9 @@ extern "C" void app_main(void) {
       }
     }
 
-    // Holding Power switches off before a ride or on the summary after it (saved or
-    // discarded), never while a ride is running or waiting for Save or Discard. The long press
-    // opens the route list first; switching off follows about 4 s later.
-    const bool ride_open = engine.snapshot().state != hog::RideTimer::State::kIdle &&
-                           app.mode() != hog::AppMode::kSummary;
-    if (keys.take_power_off(now) && !ride_open) {
-      switch_off();
-    }
+    // Holding Power asks "Turn off?"; the app says when the rider confirmed (a ride open is
+    // saved first).
+    if (app.power_off_requested()) switch_off();
 
     if (now >= next_tick) {
       next_tick += 1000;

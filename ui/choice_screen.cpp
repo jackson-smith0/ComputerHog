@@ -78,6 +78,9 @@ ChoiceScreen::ChoiceScreen(const std::string& title, const std::string& subtitle
     lv_obj_set_pos(box, kMargin, static_cast<int>(i) * (option_h + kOptionGap));
     lv_obj_set_style_radius(box, 12, 0);
     lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(box, true);
+    lv_obj_set_scroll_on_focus(box, true);
+    lv_obj_add_event_cb(box, on_clicked, LV_EVENT_CLICKED, this);
     lv_obj_t* label = lv_label_create(box);
     lv_obj_set_style_text_font(label, &hog_text_18, 0);
     lv_label_set_text(label, options_[i].text.c_str());
@@ -108,10 +111,42 @@ ChoiceScreen::ChoiceScreen(const std::string& title, const std::string& subtitle
 }
 
 ChoiceScreen::~ChoiceScreen() {
+  if (tap_queued_) lv_async_call_cancel(run_tap, this);
   if (root_ != nullptr) lv_obj_delete(root_);
 }
 
 void ChoiceScreen::move(int delta) { select(selected_ + delta); }
+
+void ChoiceScreen::next() {
+  if (boxes_.empty()) return;
+  select((selected_ + 1) % static_cast<int>(boxes_.size()));
+}
+
+void ChoiceScreen::on_clicked(lv_event_t* e) {
+  auto* self = static_cast<ChoiceScreen*>(lv_event_get_user_data(e));
+  const auto* target = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+  for (std::size_t i = 0; i < self->boxes_.size(); ++i) {
+    if (self->boxes_[i] != target) continue;
+    self->select(static_cast<int>(i));
+    self->tapped_ = static_cast<int>(i);
+    // The handler may close this screen, which must not happen inside LVGL's own event.
+    if (self->on_tap_ && !self->tap_queued_) {
+      self->tap_queued_ = true;
+      lv_async_call(run_tap, self);
+    }
+    return;
+  }
+}
+
+void ChoiceScreen::run_tap(void* p) {
+  auto* self = static_cast<ChoiceScreen*>(p);
+  self->tap_queued_ = false;
+  if (self->on_tap_ && self->tapped_ >= 0) {
+    // Copied first: the call may delete this screen and the function with it.
+    const std::function<void(int)> f = self->on_tap_;
+    f(self->tapped_);
+  }
+}
 
 void ChoiceScreen::select(int i) {
   if (boxes_.empty()) return;

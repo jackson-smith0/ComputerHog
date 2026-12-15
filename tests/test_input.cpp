@@ -77,11 +77,15 @@ TEST_CASE("mapping table") {
   auto m = [](Key k, Press p, State s) { return hog::map_button({k, p}, s); };
   for (State s : {State::kIdle, State::kRunning, State::kAutoPaused, State::kPaused,
                   State::kStopped}) {
-    CHECK(m(Key::kPower, Press::kShort, s) == Action::kNextPage);
-    CHECK(m(Key::kPower, Press::kLong, s) == Action::kMenu);
-    CHECK(m(Key::kLap, Press::kLong, s) == Action::kToggleTheme);
+    CHECK(m(Key::kPower, Press::kShort, s) == Action::kNone);
+    CHECK(m(Key::kPower, Press::kLong, s) == Action::kPowerMenu);
     CHECK(m(Key::kStart, Press::kShort, s) == Action::kStartPause);
   }
+  CHECK(m(Key::kLap, Press::kLong, State::kIdle) == Action::kHome);
+  CHECK(m(Key::kLap, Press::kLong, State::kStopped) == Action::kHome);
+  CHECK(m(Key::kLap, Press::kLong, State::kRunning) == Action::kNextPage);
+  CHECK(m(Key::kLap, Press::kLong, State::kAutoPaused) == Action::kNextPage);
+  CHECK(m(Key::kLap, Press::kLong, State::kPaused) == Action::kNextPage);
   CHECK(m(Key::kLap, Press::kShort, State::kRunning) == Action::kLap);
   CHECK(m(Key::kLap, Press::kShort, State::kAutoPaused) == Action::kLap);
   CHECK(m(Key::kLap, Press::kShort, State::kPaused) == Action::kLap);

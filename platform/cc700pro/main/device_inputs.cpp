@@ -63,37 +63,24 @@ HelperFrame decode_helper_frame(std::span<const std::uint8_t> f) {
   return out;
 }
 
-std::optional<ButtonEvent> KeyTranslator::on_event(int key, int event, Millis now) {
+std::optional<ButtonEvent> KeyTranslator::on_event(int key, int event, Millis /*now*/) {
   const auto k = key_for(key);
   if (!k) return std::nullopt;
   const auto i = static_cast<std::size_t>(key);
   switch (event) {
     case 1:  // click, sent on release
       long_sent_[i] = false;
-      if (*k == Key::kPower) power_long_since_.reset();
       return ButtonEvent{*k, Press::kShort};
     case 4:  // long press, repeated every ~250 ms while held
       if (long_sent_[i]) return std::nullopt;
       long_sent_[i] = true;
-      if (*k == Key::kPower) {
-        power_long_since_ = now;
-        power_off_sent_ = false;
-      }
       return ButtonEvent{*k, Press::kLong};
     case 5:  // release after a long press
       long_sent_[i] = false;
-      if (*k == Key::kPower) power_long_since_.reset();
       return std::nullopt;
     default:
       return std::nullopt;
   }
-}
-
-bool KeyTranslator::take_power_off(Millis now) {
-  if (!power_long_since_ || power_off_sent_) return false;
-  if (now - *power_long_since_ < kPowerOffHoldMs) return false;
-  power_off_sent_ = true;
-  return true;
 }
 
 GnssFix to_gnss_fix(const NmeaState& s, Millis now) {

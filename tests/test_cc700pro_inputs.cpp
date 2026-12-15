@@ -111,23 +111,6 @@ TEST_CASE("cc700: a held key gives one long press") {
   CHECK(e->press == Press::kLong);
 }
 
-TEST_CASE("cc700: holding Power asks to switch off once") {
-  KeyTranslator t;
-  t.on_event(0, 4, 500);
-  CHECK_FALSE(t.take_power_off(4000));
-  CHECK(t.take_power_off(4500));
-  CHECK_FALSE(t.take_power_off(5000));
-  t.on_event(0, 5, 5200);
-  CHECK_FALSE(t.take_power_off(9000));
-}
-
-TEST_CASE("cc700: releasing Power early does not switch off") {
-  KeyTranslator t;
-  t.on_event(0, 4, 500);
-  t.on_event(0, 5, 2000);
-  CHECK_FALSE(t.take_power_off(10000));
-}
-
 TEST_CASE("cc700: nmea state to gnss fix") {
   NmeaState s;
   s.valid = true;

@@ -140,7 +140,7 @@ SummaryScreen::SummaryScreen(const std::string& title, const std::string& subtit
   lv_obj_set_pos(hint_bar, 0, kScreenH - kHintH);
   lv_obj_set_style_bg_opa(hint_bar, LV_OPA_COVER, 0);
   lv_obj_set_style_bg_color(hint_bar, p.surface, 0);
-  lv_obj_t* hint = text(hint_bar, &hog_text_12, p.text_muted, "Power and Lap scroll    Start: done");
+  lv_obj_t* hint = text(hint_bar, &hog_text_12, p.text_muted, "Lap scrolls    Start: done");
   lv_obj_center(hint);
 
   lv_obj_t* note_bar = lv_obj_create(root_);
@@ -167,6 +167,14 @@ std::string SummaryScreen::note() const { return lv_label_get_text(note_); }
 
 SummaryScreen::~SummaryScreen() {
   if (root_ != nullptr) lv_obj_delete(root_);
+}
+
+void SummaryScreen::page_down() {
+  if (lv_obj_get_scroll_bottom(content_) <= 0) {
+    lv_obj_scroll_to_y(content_, 0, LV_ANIM_OFF);
+  } else {
+    scroll(1);
+  }
 }
 
 void SummaryScreen::scroll(int direction) {

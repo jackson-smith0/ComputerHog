@@ -7,7 +7,8 @@ if(HOG_BUILD_SIM)
   add_library(hog_fonts STATIC
     fonts/hog_num_96.c fonts/hog_num_72.c fonts/hog_num_56.c fonts/hog_num_44.c
     fonts/hog_num_32.c fonts/hog_num_24.c
-    fonts/hog_text_18.c fonts/hog_text_14.c fonts/hog_text_12.c)
+    fonts/hog_text_18.c fonts/hog_text_14.c fonts/hog_text_12.c
+    images/sir_loin_badge.c images/bike_icon.c)
   target_link_libraries(hog_fonts PUBLIC lvgl)
 
   add_library(hog_ui STATIC
@@ -21,6 +22,8 @@ if(HOG_BUILD_SIM)
     ride_screen.cpp
     choice_screen.cpp
     summary_screen.cpp
+    home_screen.cpp
+    settings_screen.cpp
     app.cpp)
   target_link_libraries(hog_ui PUBLIC hog_layout hog_core hog_fonts lvgl)
   hog_set_warnings(hog_ui)
