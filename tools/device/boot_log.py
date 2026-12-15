@@ -3,33 +3,62 @@
 """Restart the unit and save its boot log.
 
 The ESP32-S3 console runs over its own USB port, which drops off the bus while the chip
-restarts, so a serial terminal opened after a flash misses the first second of output.
-This script restarts the chip the way esptool does (RTS pulse), then keeps reopening the
-port until it is back and copies every line to the screen and to a log file.
+restarts. This script restarts the chip with an RTS pulse (the line wired to EN on the
+chip's USB serial bridge), keeps reopening the port until it is back, and copies every
+line it receives to the screen and to a log file. Output the chip writes before the port
+is open again (ROM and early bootloader lines) is lost, because the chip drops console
+output while nobody reads; the app's own log lines come later and are kept.
+
+The port is always opened with DTR and RTS both off. A plain open() in pyserial raises
+DTR and then RTS, which on the ESP32-S3 USB bridge is the walk into ROM download mode.
 
   python3 tools/device/boot_log.py -p /dev/cu.usbmodem1101
   python3 tools/device/boot_log.py -p PORT --seconds 120 --no-reset
 
-Stop early with Ctrl+C; the file keeps what was read.
+If the log shows "waiting for download", switch the unit off and on, then run the script
+again with --no-reset. Stop early with Ctrl+C; the file keeps what was read.
 """
 import argparse
 import sys
 import time
 
 
-def reset(port_name, serial_mod, sleep=time.sleep):
-    """esptool's HardReset for chips on their internal USB: hold RTS 0.2 s, release."""
-    p = serial_mod.Serial(port_name)
+def open_port(serial_mod, port_name):
+    """Open with DTR and RTS deasserted, the way esptool does, so opening never sets
+    the chip's download flag."""
+    p = serial_mod.Serial()
+    p.port = port_name
+    p.baudrate = 115200
+    p.timeout = 0.2
+    p.exclusive = True  # a forgotten terminal on the same port fails loudly
+    p.dtr = False
+    p.rts = False
+    p.open()
+    return p
+
+
+def _quiet(fn, serial_mod):
     try:
-        p.dtr = False
+        fn()
+    except (OSError, serial_mod.SerialException):
+        pass  # the port drops off the bus once the reset takes hold
+
+
+def reset(port_name, serial_mod, sleep=time.sleep):
+    """Pulse RTS with DTR held low: EN low for 0.2 s, IO0 high, so the chip runs its app.
+    Only the open may fail; the port can vanish as soon as the reset is asserted."""
+    p = open_port(serial_mod, port_name)
+
+    def assert_reset():
         p.rts = True
-        sleep(0.2)
+
+    def release():
         p.rts = False
-    finally:
-        try:
-            p.close()
-        except Exception:  # the port may already be gone
-            pass
+
+    _quiet(assert_reset, serial_mod)
+    sleep(0.2)
+    _quiet(release, serial_mod)
+    _quiet(p.close, serial_mod)
 
 
 def capture(port_name, serial_mod, out, seconds, clock=time.monotonic, sleep=time.sleep,
@@ -38,30 +67,35 @@ def capture(port_name, serial_mod, out, seconds, clock=time.monotonic, sleep=tim
     Returns the number of lines written."""
     deadline = clock() + seconds
     lines = 0
+    buf = b""
+
+    def emit(raw):
+        nonlocal lines
+        text = raw.decode("utf-8", "replace").rstrip("\r")
+        out.write(text + "\n")
+        out.flush()
+        if echo:
+            echo(text)
+        lines += 1
+
     while clock() < deadline:
         try:
-            p = serial_mod.Serial(port_name, 115200, timeout=0.2)
+            p = open_port(serial_mod, port_name)
         except (OSError, serial_mod.SerialException):
             sleep(0.1)
             continue
         try:
             while clock() < deadline:
-                raw = p.readline()
-                if not raw:
-                    continue
-                text = raw.decode("utf-8", "replace").rstrip("\r\n")
-                out.write(text + "\n")
-                out.flush()
-                if echo:
-                    echo(text)
-                lines += 1
+                buf += p.read(256)
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    emit(line)
         except (OSError, serial_mod.SerialException):
             sleep(0.1)  # the unit restarted or was unplugged: wait and reopen
         finally:
-            try:
-                p.close()
-            except Exception:
-                pass
+            _quiet(p.close, serial_mod)
+    if buf:
+        emit(buf)
     return lines
 
 
@@ -84,7 +118,7 @@ def main():
         except (OSError, serial.SerialException) as e:
             sys.exit(f"cannot open {a.port}: {e}")
     print(f"recording {a.seconds:.0f} s to {path} (Ctrl+C stops early)", flush=True)
-    with open(path, "w") as out:
+    with open(path, "w", encoding="utf-8") as out:
         try:
             n = capture(a.port, serial, out, a.seconds, echo=lambda s: print(s, flush=True))
         except KeyboardInterrupt:
