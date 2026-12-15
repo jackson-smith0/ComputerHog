@@ -1,0 +1,72 @@
+#pragma once
+
+#include <lvgl.h>
+
+#include <functional>
+#include <memory>
+#include <string>
+
+#include "core/ride/snapshot.hpp"
+#include "ui/status_bar.hpp"
+#include "ui/theme.hpp"
+
+namespace hog {
+
+// The first screen after switching on: the ComputerHog name with Sir Loin, a large Ride button
+// and a smaller Settings button. Tapping a button chooses it; with the buttons Lap moves between
+// them and Start chooses. Ride is highlighted at first, so one Start press gets to the ride.
+class HomeScreen {
+ public:
+  enum Option { kRide = 0, kSettings = 1 };
+
+  HomeScreen(ThemeMode mode, int utc_offset_min);
+  ~HomeScreen();
+  HomeScreen(const HomeScreen&) = delete;
+  HomeScreen& operator=(const HomeScreen&) = delete;
+
+  lv_obj_t* root() const { return root_; }
+  void set_theme(ThemeMode mode);
+  // Clock, battery and date from the snapshot; `ride_detail` is the line under "Ride".
+  void update(const RideSnapshot& s, const std::string& ride_detail);
+  void next() { select(selected_ == kRide ? kSettings : kRide); }
+  void select(int option);
+  int selected() const { return selected_; }
+  const std::string& date_text() const { return date_; }
+  const std::string& ride_detail() const { return detail_; }
+  // Called with the option tapped, after LVGL has finished with the tap (it may delete this
+  // screen).
+  void set_on_tap(std::function<void(int)> f) { on_tap_ = std::move(f); }
+
+ private:
+  void paint();
+  static void on_clicked(lv_event_t* e);
+  static void run_tap(void* self);
+
+  ThemeMode mode_;
+  int utc_offset_min_;
+  int selected_ = kRide;
+  std::string date_;
+  std::string detail_;
+  lv_obj_t* root_;
+  std::unique_ptr<StatusBar> status_;
+  lv_obj_t* name_a_;
+  lv_obj_t* name_b_;
+  lv_obj_t* date_label_;
+  lv_obj_t* ride_;
+  lv_obj_t* ride_icon_;
+  lv_obj_t* ride_label_;
+  lv_obj_t* ride_detail_;
+  lv_obj_t* settings_;
+  lv_obj_t* settings_icon_;
+  lv_obj_t* settings_label_;
+  lv_obj_t* settings_arrow_;
+  lv_obj_t* hint_;
+  std::function<void(int)> on_tap_;
+  int tapped_ = -1;
+  bool tap_queued_ = false;
+};
+
+// "Tuesday 15 Dec" for the local day of `unix_s`.
+std::string format_home_date(std::int64_t unix_s, int utc_offset_min);
+
+}  // namespace hog

@@ -333,18 +333,28 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
       if (t == 602000 && !shot("LAP")) return 1;
     }
     const hog::Millis t = end;
+    // The menu a swipe down from the top opens, then a long Lap closes it.
+    app.open_ride_menu();
+    if (!shot("MENU")) return 1;
+    app.handle({hog::Key::kLap, hog::Press::kLong}, t);
     app.handle({hog::Key::kStart, hog::Press::kLong}, t);
     if (!shot("END")) return 1;
     app.handle({hog::Key::kStart, hog::Press::kShort}, t);
     if (!shot("SUMMARY")) return 1;
-    app.handle({hog::Key::kPower, hog::Press::kShort}, t);
-    if (!shot("LAPS")) return 1;
-    // Back to the top, then the phone page uploads the ride.
-    app.handle({hog::Key::kLap, hog::Press::kShort}, t);
+    // The phone page uploads the ride, then Lap scrolls to the laps.
     app.rides_synced({app.summary_ride()}, t);
     if (!shot("SYNCED")) return 1;
+    app.handle({hog::Key::kLap, hog::Press::kShort}, t);
+    if (!shot("LAPS")) return 1;
+    // Home, the settings and the question a long Power press asks.
+    app.show_home();
+    if (!shot("HOME")) return 1;
+    app.open_settings();
+    if (!shot("SETTINGS")) return 1;
+    app.handle({hog::Key::kPower, hog::Press::kLong}, t);
+    if (!shot("TURNOFF")) return 1;
   }
-  std::printf("wrote 10 flow screenshots to %s\n", o.out.c_str());
+  std::printf("wrote 18 flow screenshots to %s\n", o.out.c_str());
   return 0;
 }
 
@@ -486,7 +496,7 @@ int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
 
     app.route_received(std::string(hog::RouteLibrary::kDir) + "/" + main_file);
     if (!shot("RECEIVED")) return 1;
-    app.handle({hog::Key::kLap, hog::Press::kShort}, 0);    // up from "Later" to "Navigate"
+    app.handle({hog::Key::kLap, hog::Press::kShort}, 0);    // from "Later" round to "Navigate"
     app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // Navigate
     app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // start the ride
     if (!engine.navigator()) {
@@ -528,7 +538,7 @@ int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
       std::fprintf(stderr, "the navigation ride never reached a turn, off course and a climb\n");
       return 1;
     }
-    app.handle({hog::Key::kPower, hog::Press::kLong}, 0);
+    app.open_routes();
     if (!shot("ROUTES")) return 1;
   }
   std::printf("wrote 14 navigation screenshots to %s\n", o.out.c_str());
@@ -623,6 +633,22 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   hog::RouteLibrary routes{storage};
   hog::App app{engine, theme, settings.utc_offset_min, rider_pages(o), &recorder, &buzzer, &routes};
   app.set_active_route_name(route_name);
+  app.set_backlight(nullptr, settings.brightness_pct);
+  // Keep the theme and brightness the rider chooses in Settings.
+  app.set_on_display_changed([&](hog::ThemeMode mode, int brightness_pct) {
+    std::printf("theme %s, brightness %d%%\n", theme_name(mode), brightness_pct);
+    std::fflush(stdout);
+    const auto bytes = storage.read("settings.json");
+    const std::string original = bytes ? std::string(bytes->begin(), bytes->end()) : std::string();
+    if (const auto text =
+            hog::set_display_in_settings_json(original, mode == hog::ThemeMode::kDark, brightness_pct)) {
+      storage.write_atomic("settings.json", std::vector<std::uint8_t>(text->begin(), text->end()));
+    } else {
+      std::fprintf(stderr, "%s/settings.json: not saving the display over a file that has errors\n",
+                   o.data_dir.c_str());
+    }
+  });
+  app.show_home();
   hog::ButtonDecoder buttons;
   std::unique_ptr<hog::PhoneBridge> bridge;
   if (o.bridge >= 0) {
@@ -632,7 +658,7 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
 
   const Uint32 wall_start = SDL_GetTicks();
   hog::Millis next_tick = 0;
-  while (!hog::sdl_input_quit_requested()) {
+  while (!hog::sdl_input_quit_requested() && !app.power_off_requested()) {
     const hog::Millis wall = SDL_GetTicks() - wall_start;
     const auto sim = static_cast<hog::Millis>(static_cast<double>(wall) * o.rate);
 
@@ -663,18 +689,7 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
     const std::uint32_t idle = lv_timer_handler();
     SDL_Delay(std::min<std::uint32_t>(idle, 10));
   }
-  // Keep the theme the rider chose with a long press of Lap.
-  const bool dark = app.theme() == hog::ThemeMode::kDark;
-  if (dark != settings.dark_theme) {
-    const auto bytes = storage.read("settings.json");
-    const std::string original = bytes ? std::string(bytes->begin(), bytes->end()) : std::string();
-    if (const auto text = hog::set_theme_in_settings_json(original, dark)) {
-      storage.write_atomic("settings.json", std::vector<std::uint8_t>(text->begin(), text->end()));
-    } else {
-      std::fprintf(stderr, "%s/settings.json: not saving the theme over a file that has errors\n",
-                   o.data_dir.c_str());
-    }
-  }
+  if (app.power_off_requested()) std::printf("switched off\n");
   return 0;
 }
 

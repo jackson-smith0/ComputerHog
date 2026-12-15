@@ -13,6 +13,7 @@ constexpr Millis kStateAlertMs = 2000;
 enum EndOption { kSaveOption, kDiscardOption, kResumeOption };
 enum DiscardOption { kConfirmDiscard, kKeepRide };
 enum ReceivedOption { kNavigate, kLater };
+enum PowerOption { kTurnOffOption, kCancelOption };
 
 constexpr double kMetersPerMile = 1609.344;
 constexpr double kFeetPerMeter = 3.2808399;
@@ -49,18 +50,44 @@ App::App(RideEngine& engine, ThemeMode initial, int utc_offset_min, std::vector<
       routes_(routes),
       screen_(std::move(pages), engine.profile().units, utc_offset_min) {
   screen_.set_nav_source(&engine_);
+  screen_.set_on_pull_down([this] {
+    open_ride_menu();
+    refresh();
+  });
   screen_.set_theme(theme_);
   lv_screen_load(screen_.root());
   refresh();
 }
 
 void App::handle(ButtonEvent e, Millis now) {
+  last_now_ = now;
+  choice_input_at_ = now;
+  if (e.key == Key::kPower) {
+    // Power is only ever power: a hold asks to switch off, a second hold confirms.
+    if (e.press == Press::kLong) {
+      if (mode_ == AppMode::kPowerConfirm) {
+        turn_off(now);
+      } else {
+        open_power_confirm();
+      }
+    }
+    refresh();
+    return;
+  }
   switch (mode_) {
+    case AppMode::kHome:
+      handle_home(e, now);
+      break;
+    case AppMode::kSettings:
+      handle_settings(e, now);
+      break;
     case AppMode::kRide:
       handle_ride(e, now);
       break;
     case AppMode::kEndPrompt:
     case AppMode::kDiscardConfirm:
+    case AppMode::kPowerConfirm:
+    case AppMode::kRideMenu:
       handle_choice(e, now);
       break;
     case AppMode::kRoutePicker:
@@ -69,12 +96,8 @@ void App::handle(ButtonEvent e, Millis now) {
       break;
     case AppMode::kSummary:
       if (e.press != Press::kShort) break;
-      if (e.key == Key::kPower) summary_->scroll(1);
-      if (e.key == Key::kLap) summary_->scroll(-1);
-      if (e.key == Key::kStart) {
-        engine_.reset();
-        back_to_ride();
-      }
+      if (e.key == Key::kLap) summary_->page_down();
+      if (e.key == Key::kStart) after_ride();
       break;
   }
   watch_state(now);
@@ -121,10 +144,6 @@ void App::handle_ride(ButtonEvent e, Millis now) {
     case Action::kPrevPage:
       screen_.prev_page();
       break;
-    case Action::kToggleTheme:
-      theme_ = theme_ == ThemeMode::kDark ? ThemeMode::kLight : ThemeMode::kDark;
-      screen_.set_theme(theme_);
-      break;
     case Action::kLap: {
       engine_.lap(now);
       const RideSnapshot& s = engine_.snapshot();
@@ -133,37 +152,349 @@ void App::handle_ride(ButtonEvent e, Millis now) {
       banner_until_ = now + kBannerMs;
       break;
     }
-    case Action::kMenu:
-      open_route_picker();
+    case Action::kHome:
+      if (home_enabled_) go_home();
+      break;
+    case Action::kPowerMenu:
+      open_power_confirm();
       break;
     case Action::kNone:
       break;
   }
 }
 
-void App::handle_choice(ButtonEvent e, Millis now) {
+void App::handle_home(ButtonEvent e, Millis now) {
   if (e.press != Press::kShort) return;
-  if (e.key == Key::kPower) {
-    choice_->move(1);
+  if (e.key == Key::kLap) home_->next();
+  if (e.key == Key::kStart) choose_home(home_->selected(), now);
+}
+
+void App::choose_home(int option, Millis /*now*/) {
+  if (option == HomeScreen::kSettings) {
+    open_settings();
     return;
   }
-  if (e.key == Key::kLap) {
-    choice_->move(-1);
+  base_ = Base::kRide;
+  show_base();
+}
+
+void App::handle_settings(ButtonEvent e, Millis now) {
+  if (e.key == Key::kLap && e.press == Press::kLong) {
+    go_home();
     return;
   }
-  const int pick = choice_->selected();
-  if (mode_ == AppMode::kEndPrompt) {
-    if (pick == kSaveOption) save(now);
-    if (pick == kDiscardOption) open_discard_confirm();
-    if (pick == kResumeOption) {
-      engine_.resume(now);
-      back_to_ride();
-    }
-  } else {
-    if (pick == kConfirmDiscard) discard(now);
-    if (pick == kKeepRide) open_end_prompt();
+  if (e.press != Press::kShort) return;
+  if (e.key == Key::kLap) settings_->next();
+  if (e.key == Key::kStart) choose_setting(settings_->selected(), now);
+}
+
+void App::choose_setting(int row, Millis /*now*/) {
+  if (row == SettingsScreen::kBack) {
+    go_home();
+    return;
+  }
+  switch (static_cast<SettingsItem>(row)) {
+    case SettingsItem::kBrightness:
+      step_brightness();
+      settings_->set_value(row, std::to_string(brightness_pct_) + "%");
+      break;
+    case SettingsItem::kTheme:
+      toggle_theme();
+      break;
+    case SettingsItem::kRoutes:
+      open_route_picker();
+      break;
+    case SettingsItem::kSensors:
+      break;  // nothing to pair yet
+    case SettingsItem::kTurnOff:
+      open_power_confirm();
+      break;
   }
 }
+
+void App::step_brightness() {
+  // Steps up, and from the brightest back to the dimmest.
+  int next = kBrightnessSteps[0];
+  for (int step : kBrightnessSteps) {
+    if (step > brightness_pct_) {
+      next = step;
+      break;
+    }
+  }
+  brightness_pct_ = next;
+  if (backlight_ != nullptr) backlight_->set_pct(brightness_pct_);
+  if (on_display_changed_) on_display_changed_(theme_, brightness_pct_);
+}
+
+void App::toggle_theme() {
+  set_theme(theme_ == ThemeMode::kDark ? ThemeMode::kLight : ThemeMode::kDark);
+  if (on_display_changed_) on_display_changed_(theme_, brightness_pct_);
+}
+
+void App::open_ride_menu() {
+  if (mode_ != AppMode::kRide && mode_ != AppMode::kRideMenu) return;
+  const int initial = choice_ && mode_ == AppMode::kRideMenu ? choice_->selected() : 0;
+  base_ = Base::kRide;
+  std::vector<ChoiceOption> options{
+      {"Routes", active_route_name_.empty() ? "None" : "Following " + active_route_name_},
+      {"Sensors", "Coming soon"},
+      {"Brightness", std::to_string(brightness_pct_) + "%"},
+      {"Theme", theme_ == ThemeMode::kDark ? "Dark" : "Light"},
+      {"Close", ""},
+  };
+  // The ride keeps going underneath, recording as usual.
+  auto next = std::make_unique<ChoiceScreen>(
+      "Ride menu", "The ride keeps recording.", std::move(options), -1, theme_,
+      ride_open() ? "Tap to choose    Start and Lap work the ride" : "Tap, or Lap moves    hold Lap closes",
+      initial);
+  load_choice(std::move(next), AppMode::kRideMenu);
+}
+
+void App::handle_choice(ButtonEvent e, Millis now) {
+  if (mode_ == AppMode::kRideMenu && ride_open() && e.press == Press::kShort) {
+    // Mid-ride the menu is for touch: a short Start or Lap closes it and pauses or laps as
+    // usual, so a menu opened by accident never costs a lap or a pause.
+    close_choice();
+    handle_ride(e, now);
+    return;
+  }
+  if (mode_ == AppMode::kRideMenu && ride_open() && e.key == Key::kStart) {
+    return;  // a long Start must not end the ride from under the menu
+  }
+  if ((mode_ == AppMode::kPowerConfirm || mode_ == AppMode::kRideMenu) && e.key == Key::kLap &&
+      e.press == Press::kLong) {
+    close_choice();
+    return;
+  }
+  if (e.press != Press::kShort) return;
+  if (e.key == Key::kLap) {
+    choice_->next();
+    return;
+  }
+  choose(choice_->selected(), now);
+}
+
+void App::choose(int pick, Millis now) {
+  switch (mode_) {
+    case AppMode::kEndPrompt:
+      if (pick == kSaveOption) save(now);
+      if (pick == kDiscardOption) open_discard_confirm();
+      if (pick == kResumeOption) {
+        engine_.resume(now);
+        back_to_ride();
+      }
+      break;
+    case AppMode::kDiscardConfirm:
+      if (pick == kConfirmDiscard) discard(now);
+      if (pick == kKeepRide) open_end_prompt();
+      break;
+    case AppMode::kPowerConfirm:
+      if (pick == kTurnOffOption) {
+        turn_off(now);
+      } else {
+        close_choice();
+      }
+      break;
+    case AppMode::kRouteReceived:
+      if (pick == kNavigate) follow(received_path_);
+      close_choice();
+      break;
+    case AppMode::kRideMenu:
+      switch (static_cast<RideMenuItem>(pick)) {
+        case RideMenuItem::kRoutes:
+          open_route_picker();
+          break;
+        case RideMenuItem::kSensors:
+          break;  // nothing to pair yet
+        case RideMenuItem::kBrightness:
+          step_brightness();
+          open_ride_menu();  // shows the new value
+          break;
+        case RideMenuItem::kTheme:
+          toggle_theme();
+          open_ride_menu();  // drawn again in the new theme
+          break;
+        case RideMenuItem::kClose:
+          close_choice();
+          break;
+      }
+      break;
+    case AppMode::kRoutePicker: {
+      if (picker_has_stop_ && pick == 0) {
+        stop_navigation();
+        close_choice();
+        break;
+      }
+      const int index = pick - (picker_has_stop_ ? 1 : 0);
+      if (index < 0 || index >= static_cast<int>(picker_entries_.size())) {
+        close_choice();  // "Close"
+        break;
+      }
+      const RouteEntry& entry = picker_entries_[static_cast<std::size_t>(index)];
+      if (picker_has_stop_ && entry.path == active_route_path_) {
+        close_choice();  // already following it: reloading would reset the progress along it
+        break;
+      }
+      if (!entry.readable || !follow(entry.path)) break;
+      close_choice();
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+void App::load_choice(std::unique_ptr<ChoiceScreen> next, AppMode mode) {
+  choice_input_at_ = last_now_;
+  next->set_on_tap([this](int pick) {
+    choice_input_at_ = last_now_;
+    choose(pick, last_now_);
+    refresh();
+  });
+  lv_screen_load(next->root());
+  choice_ = std::move(next);
+  mode_ = mode;
+}
+
+void App::show_base() {
+  switch (base_) {
+    case Base::kRide:
+      lv_screen_load(screen_.root());
+      mode_ = AppMode::kRide;
+      break;
+    case Base::kHome:
+      if (!home_) {
+        home_ = std::make_unique<HomeScreen>(theme_, utc_offset_min_);
+        home_->set_on_tap([this](int option) {
+          choose_home(option, last_now_);
+          refresh();
+        });
+      }
+      lv_screen_load(home_->root());
+      mode_ = AppMode::kHome;
+      break;
+    case Base::kSettings:
+      settings_->set_value(static_cast<int>(SettingsItem::kRoutes), route_value());
+      lv_screen_load(settings_->root());
+      mode_ = AppMode::kSettings;
+      break;
+    case Base::kSummary:
+      lv_screen_load(summary_->root());
+      mode_ = AppMode::kSummary;
+      break;
+  }
+  choice_.reset();
+}
+
+void App::close_choice() {
+  show_base();
+  if (pending_received_ && mode_ != AppMode::kSummary) {
+    const std::string path = *pending_received_;
+    pending_received_.reset();
+    open_route_received(path);
+  }
+}
+
+void App::show_home() {
+  go_home();
+  refresh();
+}
+
+void App::go_home() {
+  home_enabled_ = true;
+  base_ = Base::kHome;
+  close_choice();
+  // Deleted after home is on screen: LVGL must not be left without a screen.
+  settings_.reset();
+  summary_.reset();
+}
+
+void App::open_settings() {
+  std::vector<SettingsRow> rows{
+      {LV_SYMBOL_EYE_OPEN, "Brightness", std::to_string(brightness_pct_) + "%"},
+      {LV_SYMBOL_TINT, "Theme", theme_ == ThemeMode::kDark ? "Dark" : "Light"},
+      {LV_SYMBOL_GPS, "Routes", route_value()},
+      {LV_SYMBOL_BLUETOOTH, "Sensors", "Coming soon"},
+      {LV_SYMBOL_POWER, "Turn off", ""},
+  };
+  settings_ = std::make_unique<SettingsScreen>(std::move(rows), theme_, utc_offset_min_);
+  settings_->set_on_tap([this](int row) {
+    choose_setting(row, last_now_);
+    refresh();
+  });
+  base_ = Base::kSettings;
+  close_choice();
+  refresh();
+}
+
+void App::open_routes() { open_route_picker(); }
+
+void App::set_backlight(Backlight* backlight, int brightness_pct) {
+  backlight_ = backlight;
+  brightness_pct_ = brightness_pct;
+  if (backlight_ != nullptr) backlight_->set_pct(brightness_pct_);
+}
+
+void App::set_theme(ThemeMode mode) {
+  theme_ = mode;
+  screen_.set_theme(theme_);
+  if (home_) home_->set_theme(theme_);
+  if (settings_) {
+    settings_->set_theme(theme_);
+    settings_->set_value(static_cast<int>(SettingsItem::kTheme), theme_ == ThemeMode::kDark ? "Dark" : "Light");
+  }
+}
+
+bool App::ride_open() const {
+  // A stopped ride was already saved or discarded.
+  using S = RideTimer::State;
+  const S state = engine_.snapshot().state;
+  return state == S::kRunning || state == S::kAutoPaused || state == S::kPaused;
+}
+
+void App::open_power_confirm() {
+  // A question or list on screen is closed first; Cancel goes back to the screen under it.
+  if (choice_) show_base();
+  const bool riding = ride_open();
+  auto next = std::make_unique<ChoiceScreen>(
+      "Turn off?", riding ? "The ride is saved first." : "Hold Power again to turn off.",
+      std::vector<ChoiceOption>{{riding ? "Save and turn off" : "Turn off", ""}, {"Cancel", ""}},
+      kTurnOffOption, theme_, ChoiceScreen::kDefaultHint, kCancelOption);
+  load_choice(std::move(next), AppMode::kPowerConfirm);
+}
+
+void App::turn_off(Millis now) {
+  if (ride_open()) {
+    const RideTimer::State state = engine_.snapshot().state;
+    if (state == RideTimer::State::kRunning || state == RideTimer::State::kAutoPaused) {
+      engine_.pause(now);
+    }
+    save(now);
+    // If the file could not be written, stay on the summary saying so; the ride is closed
+    // and recovered on the next start, and holding Power again switches off.
+    if (recorder_ != nullptr && summary_ride_.empty()) return;
+  } else {
+    close_choice();
+  }
+  power_off_requested_ = true;
+}
+
+void App::after_ride() {
+  engine_.reset();
+  if (home_enabled_) {
+    go_home();
+  } else {
+    back_to_ride();
+  }
+}
+
+std::string App::ride_detail() const {
+  std::string out = engine_.snapshot().gps_fix ? "GPS ready" : "Waiting for GPS";
+  if (!active_route_name_.empty()) out += ", " + active_route_name_;
+  return out;
+}
+
+std::string App::route_value() const { return active_route_name_.empty() ? "None" : active_route_name_; }
 
 void App::open_end_prompt() {
   const RideSnapshot& s = engine_.snapshot();
@@ -171,18 +502,14 @@ void App::open_end_prompt() {
   auto next = std::make_unique<ChoiceScreen>(
       "End ride?", format_duration(s.moving_ms) + "  /  " + dist.value + " " + dist.unit,
       std::vector<std::string>{"Save ride", "Discard", "Resume"}, kDiscardOption, theme_);
-  lv_screen_load(next->root());
-  choice_ = std::move(next);
-  mode_ = AppMode::kEndPrompt;
+  load_choice(std::move(next), AppMode::kEndPrompt);
 }
 
 void App::open_discard_confirm() {
   auto next = std::make_unique<ChoiceScreen>("Discard this ride?", "It cannot be recovered.",
                                              std::vector<std::string>{"Discard", "Keep"},
                                              kConfirmDiscard, theme_);
-  lv_screen_load(next->root());
-  choice_ = std::move(next);
-  mode_ = AppMode::kDiscardConfirm;
+  load_choice(std::move(next), AppMode::kDiscardConfirm);
 }
 
 void App::save(Millis now) {
@@ -205,32 +532,24 @@ void App::save(Millis now) {
   } else if (summary_ride_.empty()) {
     summary_->set_note(SummaryScreen::kNotSavedNote);
   }
-  lv_screen_load(summary_->root());
-  choice_.reset();
-  mode_ = AppMode::kSummary;
+  base_ = Base::kSummary;
+  show_base();
 }
 
 void App::discard(Millis now) {
   engine_.stop(now);
   if (recorder_ != nullptr) recorder_->discard();
-  engine_.reset();
-  back_to_ride();
+  after_ride();
 }
 
 void App::back_to_ride() {
-  lv_screen_load(screen_.root());
-  choice_.reset();
-  summary_.reset();
+  base_ = Base::kRide;
   screen_.hide_banner();
   banner_until_.reset();
   screen_.hide_state_alert();
   alert_until_.reset();
-  mode_ = AppMode::kRide;
-  if (pending_received_) {
-    const std::string path = *pending_received_;
-    pending_received_.reset();
-    open_route_received(path);
-  }
+  close_choice();
+  summary_.reset();
 }
 
 void App::open_route_picker() {
@@ -278,14 +597,13 @@ void App::open_route_picker() {
   }
   auto next = std::make_unique<ChoiceScreen>("Routes", subtitle, std::move(options),
                                              picker_has_stop_ ? 0 : -1, theme_,
-                                             "Start chooses    hold Lap to close", initial);
-  lv_screen_load(next->root());
-  choice_ = std::move(next);
-  mode_ = AppMode::kRoutePicker;
+                                             "Tap, or Lap moves    hold Lap closes", initial);
+  load_choice(std::move(next), AppMode::kRoutePicker);
 }
 
 void App::route_received(const std::string& path) {
-  if (mode_ != AppMode::kRide && mode_ != AppMode::kRoutePicker) {
+  if (mode_ != AppMode::kRide && mode_ != AppMode::kRoutePicker && mode_ != AppMode::kHome &&
+      mode_ != AppMode::kSettings) {
     pending_received_ = path;
     return;
   }
@@ -302,10 +620,8 @@ void App::open_route_received(const std::string& path) {
   const bool riding = engine_.snapshot().state != RideTimer::State::kIdle;
   auto next = std::make_unique<ChoiceScreen>(
       "Route received", subtitle, std::vector<ChoiceOption>{{"Navigate", ""}, {"Later", ""}}, -1, theme_,
-      riding ? "Power moves    hold Start chooses" : ChoiceScreen::kDefaultHint, kLater);
-  lv_screen_load(next->root());
-  choice_ = std::move(next);
-  mode_ = AppMode::kRouteReceived;
+      riding ? "Tap, or hold Start to navigate" : ChoiceScreen::kDefaultHint, kLater);
+  load_choice(std::move(next), AppMode::kRouteReceived);
 }
 
 bool App::follow(const std::string& path) {
@@ -329,57 +645,25 @@ void App::handle_route_choice(ButtonEvent e, Millis now) {
   const bool riding = engine_.snapshot().state != RideTimer::State::kIdle;
   if (mode_ == AppMode::kRouteReceived && riding) {
     // Mid-ride the question must not take over the ride buttons: a short Start or Lap closes
-    // it as "Later" and pauses or laps as usual. Power moves, a long Start chooses.
-    if (e.press == Press::kShort && (e.key == Key::kStart || e.key == Key::kLap)) {
-      back_to_ride();
+    // it as "Later" and pauses or laps as usual. A long Start navigates, a long Lap closes.
+    if (e.press == Press::kShort) {
+      close_choice();
       handle_ride(e, now);
       return;
     }
-    if (e.press == Press::kShort) {  // Power
-      choice_->select((choice_->selected() + 1) % choice_->option_count());
-      return;
-    }
-    if (e.key == Key::kStart) {
-      if (choice_->selected() == kNavigate) follow(received_path_);
-    }
-    back_to_ride();  // long Start chose; long Lap or Power closes
+    if (e.key == Key::kStart) follow(received_path_);
+    close_choice();
     return;
   }
   if (e.press == Press::kLong) {
-    if (e.key == Key::kLap || e.key == Key::kPower) back_to_ride();
-    return;
-  }
-  if (e.key == Key::kPower) {
-    choice_->move(1);
+    if (e.key == Key::kLap) close_choice();
     return;
   }
   if (e.key == Key::kLap) {
-    choice_->move(-1);
+    choice_->next();
     return;
   }
-  const int pick = choice_->selected();
-  if (mode_ == AppMode::kRouteReceived) {
-    if (pick == kNavigate) follow(received_path_);
-    back_to_ride();
-    return;
-  }
-  if (picker_has_stop_ && pick == 0) {
-    stop_navigation();
-    back_to_ride();
-    return;
-  }
-  const int index = pick - (picker_has_stop_ ? 1 : 0);
-  if (index < 0 || index >= static_cast<int>(picker_entries_.size())) {
-    back_to_ride();  // "Close"
-    return;
-  }
-  const RouteEntry& entry = picker_entries_[static_cast<std::size_t>(index)];
-  if (picker_has_stop_ && entry.path == active_route_path_) {
-    back_to_ride();  // already following it: reloading would reset the progress along it
-    return;
-  }
-  if (!entry.readable || !follow(entry.path)) return;
-  back_to_ride();
+  choose(choice_->selected(), now);
 }
 
 void App::rides_synced(const std::vector<std::string>& names, Millis now) {
@@ -399,6 +683,7 @@ void App::config_received(const std::string& file, Millis now) {
 }
 
 void App::tick(Millis now) {
+  last_now_ = now;
   if (recorder_ != nullptr && mode_ != AppMode::kSummary) recorder_->on_tick(engine_, now);
   if (banner_until_ && now >= *banner_until_) {
     screen_.hide_banner();
@@ -409,11 +694,15 @@ void App::tick(Millis now) {
     screen_.hide_state_alert();
     alert_until_.reset();
   }
+  if ((mode_ == AppMode::kRideMenu || mode_ == AppMode::kPowerConfirm) &&
+      now - choice_input_at_ >= kIdleCloseMs) {
+    close_choice();  // left open by a stray touch or press: back to what was there
+  }
   // During a ride a route sent from a phone must not cover the data for long: after 10 s
   // the question closes as "Later" (the route stays in the list).
   if (mode_ == AppMode::kRouteReceived && engine_.snapshot().state != RideTimer::State::kIdle) {
     if (!received_since_) received_since_ = now;
-    if (now - *received_since_ >= kReceivedTimeoutMs) back_to_ride();
+    if (now - *received_since_ >= kReceivedTimeoutMs) close_choice();
   } else {
     received_since_.reset();
   }
@@ -425,7 +714,10 @@ void App::tick(Millis now) {
 
 void App::refresh() {
   screen_.set_route_loaded(engine_.navigator() != nullptr);
-  if (mode_ == AppMode::kRide) screen_.update(engine_.snapshot());
+  const RideSnapshot& s = engine_.snapshot();
+  if (mode_ == AppMode::kRide) screen_.update(s);
+  if (mode_ == AppMode::kHome) home_->update(s, ride_detail());
+  if (mode_ == AppMode::kSettings) settings_->update(s);
 }
 
 }  // namespace hog

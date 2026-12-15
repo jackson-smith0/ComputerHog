@@ -2,6 +2,7 @@
 
 #include <lvgl.h>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -40,6 +41,10 @@ class RideScreen {
   // Where route pages find the route being followed (the engine's navigator, read each time
   // they draw, so a route swapped in the engine never leaves a stale pointer here).
   void set_nav_source(const RideEngine* engine) { engine_ = engine; }
+  // Called when a finger swipes down from the top of the screen (the status bar or just below).
+  void set_on_pull_down(std::function<void()> f) { on_pull_down_ = std::move(f); }
+  // Swipes down that start lower than this are ignored.
+  static constexpr int kPullDownZoneH = 60;
   // With a route loaded and no map page among the rider's pages, a default MAP page is added
   // first and shown; it goes again when the route is unloaded.
   void set_route_loaded(bool loaded);
@@ -77,10 +82,14 @@ class RideScreen {
   void build_pages(const std::vector<PageLayout>& layouts);
 
   static void on_gesture(lv_event_t* e);
+  static void on_pressed(lv_event_t* e);
   static void draw_alert_icon(lv_event_t* e);
   void show_page(int index);
   void apply_chip(RideTimer::State state);
   void apply_theme_to_frame();
+  std::function<void()> on_pull_down_;
+  static constexpr int kNoPress = 1000;
+  int press_y_ = kNoPress;  // where the touch started, until its gesture
 
   std::vector<PageLayout> layouts_;  // the rider's pages
   bool auto_map_ = false;            // a default MAP page is shown before them

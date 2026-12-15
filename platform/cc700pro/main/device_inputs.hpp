@@ -41,19 +41,13 @@ HelperFrame decode_helper_frame(std::span<const std::uint8_t> frame);
 // Key events as the helper chip sends them. Unlike the simulator's key edges, the chip already
 // tells click from long press, so this only maps keys and drops the repeats of a held key.
 // Key 0 is Power, 1 Lap, 2 Start (c606-oss key roles for this board; to confirm on the device).
+// Holding Power gives one long press like any key; the app then asks before switching off.
 class KeyTranslator {
  public:
-  // Holding Power this long past the first long-press event asks to switch off.
-  static constexpr Millis kPowerOffHoldMs = 4000;
-
   std::optional<ButtonEvent> on_event(int key, int event, Millis now);
-  // True once per hold when Power has been held long enough to switch off.
-  bool take_power_off(Millis now);
 
  private:
   bool long_sent_[3] = {false, false, false};
-  std::optional<Millis> power_long_since_;
-  bool power_off_sent_ = false;
 };
 
 // The fields of the GNSS driver's state that the ride engine needs (mirrors gps_fix_t).

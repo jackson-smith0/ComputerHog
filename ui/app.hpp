@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -9,17 +10,38 @@
 #include "core/nav/route_library.hpp"
 #include "core/record/recorder.hpp"
 #include "core/ride/ride_engine.hpp"
+#include "core/settings/settings_file.hpp"
+#include "hal/backlight.hpp"
 #include "hal/buzzer.hpp"
 #include "hal/input.hpp"
 #include "ui/choice_screen.hpp"
+#include "ui/home_screen.hpp"
 #include "ui/layout.hpp"
 #include "ui/ride_screen.hpp"
+#include "ui/settings_screen.hpp"
 #include "ui/summary_screen.hpp"
 #include "ui/theme.hpp"
 
 namespace hog {
 
-enum class AppMode { kRide, kEndPrompt, kDiscardConfirm, kSummary, kRoutePicker, kRouteReceived };
+enum class AppMode {
+  kHome,
+  kSettings,
+  kRide,
+  kEndPrompt,
+  kDiscardConfirm,
+  kSummary,
+  kRoutePicker,
+  kRouteReceived,
+  kPowerConfirm,
+  kRideMenu
+};
+
+// Options of the ride menu, in order.
+enum class RideMenuItem { kRoutes, kSensors, kBrightness, kTheme, kClose };
+
+// Rows of the settings list, in order.
+enum class SettingsItem { kBrightness, kTheme, kRoutes, kSensors, kTurnOff };
 
 // Glue between buttons, the ride engine, the recorder and the screens.
 class App {
@@ -32,12 +54,36 @@ class App {
   App(const App&) = delete;
   App& operator=(const App&) = delete;
 
+  // Shows the home screen (Ride or Settings), where a finished or discarded ride also returns
+  // to. Without it the app starts on the ride screen, as tests and screenshots expect.
+  void show_home();
+  // Opens the settings list (from home, or directly for tests and screenshots).
+  void open_settings();
+  // Opens the route list over the current screen.
+  void open_routes();
+  // The menu a swipe down from the top of a ride page opens: routes, sensors, brightness and
+  // theme without leaving the ride.
+  void open_ride_menu();
+  // The backlight (may be null) and its level, one of kBrightnessSteps, set at once.
+  void set_backlight(Backlight* backlight, int brightness_pct);
+  int brightness_pct() const { return brightness_pct_; }
+  // Called after the rider changes the theme or brightness, to keep it in settings.json.
+  void set_on_display_changed(std::function<void(ThemeMode, int)> f) {
+    on_display_changed_ = std::move(f);
+  }
+  // True once the rider confirmed switching off (a ride open was saved first).
+  bool power_off_requested() const { return power_off_requested_; }
+
+  // A long Power press asks to switch off, from any screen; holding it again on that question
+  // confirms. Everything else goes to the screen showing.
   void handle(ButtonEvent e, Millis now);
   // Call once per second after RideEngine::tick: records, expires the lap banner, redraws.
   void tick(Millis now);
   void refresh();
 
   RideScreen& ride_screen() { return screen_; }
+  const HomeScreen* home_screen() const { return home_.get(); }
+  const SettingsScreen* settings_screen() const { return settings_.get(); }
   ThemeMode theme() const { return theme_; }
   AppMode mode() const { return mode_; }
   std::string summary_title() const { return summary_ ? summary_->title() : std::string(); }
@@ -54,8 +100,7 @@ class App {
   // A route file just arrived (from the phone): asks "Navigate" or "Later", with "Later"
   // highlighted. Waits while another question is up. During a ride it is shown at once (it
   // keeps recording underneath) and closed as "Later" after 10 s; there short Start and Lap
-  // still pause and lap (and close it), Power moves the highlight and only a long Start
-  // chooses.
+  // still pause and lap (and close it), tapping chooses and a long Start navigates.
   void route_received(const std::string& path);
   // Routes listed in the picker at most (three LVGL objects each); the one being followed is
   // always among them.
@@ -65,8 +110,29 @@ class App {
   void set_active_route_name(std::string name) { active_route_name_ = std::move(name); }
 
  private:
+  // The screen under a question or list, shown again when it closes.
+  enum class Base { kRide, kHome, kSettings, kSummary };
+
   void handle_ride(ButtonEvent e, Millis now);
+  void handle_home(ButtonEvent e, Millis now);
+  void handle_settings(ButtonEvent e, Millis now);
   void handle_choice(ButtonEvent e, Millis now);
+  void choose(int pick, Millis now);
+  void choose_home(int option, Millis now);
+  void choose_setting(int row, Millis now);
+  void load_choice(std::unique_ptr<ChoiceScreen> next, AppMode mode);
+  void show_base();
+  void close_choice();
+  void after_ride();
+  void go_home();
+  void open_power_confirm();
+  void turn_off(Millis now);
+  bool ride_open() const;
+  void set_theme(ThemeMode mode);
+  void step_brightness();
+  void toggle_theme();
+  std::string ride_detail() const;
+  std::string route_value() const;
   void open_end_prompt();
   void open_discard_confirm();
   void save(Millis now);
@@ -94,7 +160,16 @@ class App {
   std::string active_route_name_;
   std::string active_route_path_;  // empty when the route did not come from the list
   RideScreen screen_;
+  std::unique_ptr<HomeScreen> home_;
+  std::unique_ptr<SettingsScreen> settings_;
+  bool home_enabled_ = false;
+  Base base_ = Base::kRide;
   AppMode mode_ = AppMode::kRide;
+  Backlight* backlight_ = nullptr;
+  int brightness_pct_ = kDefaultBrightnessPct;
+  std::function<void(ThemeMode, int)> on_display_changed_;
+  bool power_off_requested_ = false;
+  Millis last_now_ = 0;  // for taps, which come without a time
   std::unique_ptr<ChoiceScreen> choice_;
   std::unique_ptr<SummaryScreen> summary_;
   std::string summary_ride_;  // the file name (no folder) of the ride on the summary, if saved
@@ -102,6 +177,9 @@ class App {
   std::optional<RideTimer::State> seen_state_;
   std::optional<Millis> alert_until_;
   static constexpr Millis kReceivedTimeoutMs = 10000;
+  // The ride menu and "Turn off?" close by themselves after this long without input.
+  static constexpr Millis kIdleCloseMs = 10000;
+  Millis choice_input_at_ = 0;
   std::optional<Millis> received_since_;
 };
 

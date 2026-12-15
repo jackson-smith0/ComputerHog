@@ -2,7 +2,8 @@
 # files as the host build and with the same warning flags.
 get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/../../../.." ABSOLUTE)
 file(GLOB_RECURSE core_srcs "${root}/core/*.cpp")
-file(GLOB ui_srcs "${root}/ui/*.cpp" "${root}/ui/fonts/*.cpp" "${root}/ui/fonts/*.c")
+file(GLOB ui_srcs "${root}/ui/*.cpp" "${root}/ui/fonts/*.cpp" "${root}/ui/fonts/*.c"
+     "${root}/ui/images/*.c")
 idf_component_register(
   SRCS ${core_srcs} ${ui_srcs} "${root}/hal/input.cpp" "${root}/hal/mem_storage.cpp"
   INCLUDE_DIRS "${root}"
