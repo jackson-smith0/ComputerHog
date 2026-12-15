@@ -8,6 +8,7 @@ namespace hog {
 namespace {
 
 constexpr Millis kBannerMs = 3000;
+constexpr Millis kStateAlertMs = 2000;
 
 enum EndOption { kSaveOption, kDiscardOption, kResumeOption };
 enum DiscardOption { kConfirmDiscard, kKeepRide };
@@ -76,7 +77,24 @@ void App::handle(ButtonEvent e, Millis now) {
       }
       break;
   }
+  watch_state(now);
   refresh();
+}
+
+void App::watch_state(Millis now) {
+  using S = RideTimer::State;
+  const S st = engine_.snapshot().state;
+  const std::optional<S> before = seen_state_;
+  seen_state_ = st;
+  if (!before || *before == st || mode_ != AppMode::kRide) return;
+  const bool was_paused = *before == S::kPaused || *before == S::kAutoPaused;
+  std::optional<RideScreen::StateAlert> alert;
+  if (*before == S::kRunning && st == S::kPaused) alert = RideScreen::StateAlert::kPaused;
+  if (*before == S::kRunning && st == S::kAutoPaused) alert = RideScreen::StateAlert::kAutoPaused;
+  if (was_paused && st == S::kRunning) alert = RideScreen::StateAlert::kResumed;
+  if (!alert) return;
+  screen_.show_state_alert(*alert);
+  alert_until_ = now + kStateAlertMs;
 }
 
 void App::handle_ride(ButtonEvent e, Millis now) {
@@ -205,6 +223,8 @@ void App::back_to_ride() {
   summary_.reset();
   screen_.hide_banner();
   banner_until_.reset();
+  screen_.hide_state_alert();
+  alert_until_.reset();
   mode_ = AppMode::kRide;
   if (pending_received_) {
     const std::string path = *pending_received_;
@@ -383,6 +403,11 @@ void App::tick(Millis now) {
   if (banner_until_ && now >= *banner_until_) {
     screen_.hide_banner();
     banner_until_.reset();
+  }
+  watch_state(now);  // auto-pause and auto-resume happen in the engine's tick
+  if (alert_until_ && now >= *alert_until_) {
+    screen_.hide_state_alert();
+    alert_until_.reset();
   }
   // During a ride a route sent from a phone must not cover the data for long: after 10 s
   // the question closes as "Later" (the route stays in the list).

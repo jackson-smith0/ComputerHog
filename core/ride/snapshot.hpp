@@ -54,6 +54,7 @@ struct RideSnapshot {
   bool speed_connected = false;
   bool cadence_connected = false;
   std::optional<int> battery_pct;
+  bool charging = false;  // a charger is connected
 
   // Current lap (0 before the ride starts). Lap time is timer time, like the ride's moving time.
   int lap_number = 0;

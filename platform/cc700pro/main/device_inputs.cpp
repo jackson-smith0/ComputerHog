@@ -37,6 +37,9 @@ HelperFrame decode_helper_frame(std::span<const std::uint8_t> f) {
     out.kind = HelperFrame::Kind::kKey;
     out.key = p[1];
     out.key_event = p[6];
+  } else if (cmd == kCmdSys && p[0] == 0xF0 && n >= 3 && p[1] == 0x02) {
+    out.kind = HelperFrame::Kind::kChargeStatus;
+    out.charge_status = p[2];
   } else if (cmd == kCmdSys && p[0] == 0xE2 && n >= 2 && p[1] == 0x02) {
     out.kind = HelperFrame::Kind::kPowerAck;
   } else if (cmd == 0x00 && p[0] == 0x52 && n >= 7) {
