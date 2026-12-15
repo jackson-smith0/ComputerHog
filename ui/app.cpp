@@ -357,11 +357,22 @@ void App::open_time_zones() {
       std::snprintf(buf, sizeof buf, "UTC%+d:%02d", off / 60, std::abs(off % 60));
     }
     options.push_back({zones[i].label, off == 0 ? "UTC" : buf});
-    if (local_.zone() == &zones[i] ||
-        (local_.zone() == nullptr && off == local_.offset_min(at) && zones[i].dst == DstRule::kNone &&
-         initial == 0)) {
-      initial = static_cast<int>(i);
+    if (local_.zone() == &zones[i]) initial = static_cast<int>(i);
+  }
+  // With a fixed offset and no zone picked yet, start on a zone that matches it: one without summer
+  // time first, then one whose standard (winter) offset matches, such as New York for -300.
+  if (local_.zone() == nullptr) {
+    const int fixed = local_.offset_min(at);
+    int winter = -1;
+    for (std::size_t i = 0; i < zones.size(); ++i) {
+      if (zones[i].std_offset_min != fixed) continue;
+      if (zones[i].dst == DstRule::kNone) {
+        winter = static_cast<int>(i);
+        break;
+      }
+      if (winter < 0) winter = static_cast<int>(i);
     }
+    if (winter >= 0) initial = winter;
   }
   auto next = std::make_unique<ChoiceScreen>("Time zone", "Summer time is automatic", std::move(options),
                                              -1, theme_, "Tap, or Lap moves    hold Lap closes", initial);

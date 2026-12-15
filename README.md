@@ -179,7 +179,7 @@ current settings, and uses the new ones from its next start.
 | `units` | `"metric"` | `"metric"` or `"imperial"` |
 | `theme` | `"light"` | `"light"` or `"dark"`; Settings on the device switches it and saves it |
 | `brightness_pct` | `60` | Screen brightness, 10 to 100; Settings on the device steps it 20, 40, 60, 80, 100 and saves it |
-| `utc_offset_min` | `0` | Local time offset from UTC in minutes, -720 to 840; used when `time_zone` is not set |
+| `utc_offset_min` | `0` | Local time offset from UTC in minutes, -720 to 840; used when `time_zone` is not set. A fixed offset never changes for summer time, so pick the zone under Settings, Date and time |
 | `time_zone` | not set | Time zone such as `"America/New_York"`, with summer time; Settings on the device picks from 16 zones and saves it |
 | `clock_24h` | `true` | `false` shows a 12-hour clock such as 7:15 PM |
 | `time_auto` | `true` | Take the time from GPS; when the unit's clock is off by more than 30 s it learns the difference |

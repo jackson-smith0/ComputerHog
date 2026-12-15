@@ -104,6 +104,8 @@ void RideEngine::reset() {
   fresh_engine.battery_pct_ = battery_pct_;
   fresh_engine.charging_ = charging_;
   fresh_engine.clock_ref_ = clock_ref_;
+  fresh_engine.clock_adjust_s_ = clock_adjust_s_;
+  fresh_engine.gps_time_ = gps_time_;
   fresh_engine.snap_ = RideSnapshot{};
   // The route stays loaded, but the next ride starts it afresh: progress, finished and the
   // distance ridden belong to the ride that ended.

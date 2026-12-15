@@ -1458,6 +1458,21 @@ TEST_CASE("time: summer time in New York and Paris") {
   CHECK(hog::find_time_zone("Nowhere") == nullptr);
 }
 
+TEST_CASE("ui: time zone list starts on the zone a fixed offset matches") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_clock(hog::unix_from_utc(2026, 12, 15, 20, 5, 0), 0);
+  engine.tick(0);
+  hog::App app{engine, hog::ThemeMode::kDark, -300};  // what the phone writes for New York in winter
+  app.show_home();
+  app.open_date_time();
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Time zone
+  REQUIRE(app.mode() == hog::AppMode::kTimeZone);
+  CHECK(app.choice_screen()->selected() == 6);  // New York
+}
+
 TEST_CASE("ui: date and time page sets zone, 12/24 hours and automatic time") {
   make_display();
   hog::RideEngine engine{hog::UserProfile{}};
