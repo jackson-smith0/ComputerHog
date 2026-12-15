@@ -17,6 +17,7 @@ Each file starts with a header naming its source file and whether it was changed
 | `nrf_link.c/.h` | UART link to the nRF helper chip: frames, CRC, keys, power, GPS power | no |
 | `gps.c/.h`, `gps_aid_protocol.c/.h`, `epo.c/.h` | Airoha GNSS on UART0: baud probe, NMEA parser, time and EPO assistance | no |
 | `sdcard.c/.h` | eMMC on SDMMC slot 1, FAT mount at `/sdcard` | no |
+| `usb_msc.c/.h` | USB drive mode: the eMMC as a USB disk through TinyUSB (esp_tinyusb 1.7.6), and the USB port given back to the serial console | the caller closes its files first (c606-oss's track log, map view and debug log calls removed); USB strings say ComputerHog |
 | `ui_port.c/.h` | LVGL 9 display and touch glue, render task, UI lock | developer console mirror and Cyrillic fonts removed |
 
 Everything above this layer (ride engine, pages, navigation, recording, phone sync) is ComputerHog's

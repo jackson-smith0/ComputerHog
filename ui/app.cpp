@@ -120,6 +120,7 @@ void App::handle(ButtonEvent e, Millis now) {
     case AppMode::kSensors:
     case AppMode::kSensorSearch:
     case AppMode::kSensorForget:
+    case AppMode::kUsbDrive:
       handle_choice(e, now);
       break;
     case AppMode::kRoutePicker:
@@ -254,6 +255,9 @@ void App::choose_setting(int row, Millis /*now*/) {
       break;
     case SettingsItem::kUpdates:
       open_updates();
+      break;
+    case SettingsItem::kUsbDrive:
+      open_usb_drive();
       break;
     case SettingsItem::kTurnOff:
       open_power_confirm();
@@ -568,6 +572,11 @@ void App::choose(int pick, Millis now) {
         close_choice();
       }
       break;
+    case AppMode::kUsbDrive:
+      // Done: the computer gives the storage back and the unit restarts.
+      if (usb_leave_) usb_leave_();
+      close_choice();
+      break;
     case AppMode::kRouteReceived:
       if (pick == kNavigate) follow(received_path_);
       close_choice();
@@ -730,6 +739,7 @@ void App::open_settings() {
       {LV_SYMBOL_BLUETOOTH, "Sensors", sensors_value(true)},
       {LV_SYMBOL_WIFI, "Wi-Fi", wifi_value()},
       {LV_SYMBOL_DOWNLOAD, "Updates", updater_ != nullptr ? updater_->running_version() : "Not available"},
+      {LV_SYMBOL_USB, "USB drive", usb_enter_ ? "Copy maps" : "Not here"},
       {LV_SYMBOL_POWER, "Turn off", ""},
   };
   settings_ = std::make_unique<SettingsScreen>("Settings", std::move(rows), theme_, &local_);
@@ -808,6 +818,19 @@ void App::open_power_confirm() {
       std::vector<ChoiceOption>{{riding ? "Save and turn off" : "Turn off", ""}, {"Cancel", ""}},
       kTurnOffOption, theme_, ChoiceScreen::kDefaultHint, kCancelOption);
   load_choice(std::move(next), AppMode::kPowerConfirm);
+}
+
+void App::open_usb_drive() {
+  const int row = static_cast<int>(SettingsItem::kUsbDrive);
+  if (!usb_enter_ || ride_open()) return;
+  if (!usb_enter_()) {
+    if (settings_) settings_->set_value(row, "Failed");
+    return;
+  }
+  auto next = std::make_unique<ChoiceScreen>(
+      "USB drive", "Copy .map files into computerhog/maps, eject the drive, then choose Done.",
+      std::vector<ChoiceOption>{{"Done", "Restarts the unit"}}, -1, theme_);
+  load_choice(std::move(next), AppMode::kUsbDrive);
 }
 
 void App::turn_off(Millis now) {

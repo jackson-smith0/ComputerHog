@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <string_view>
+
+#include "core/map/map_style.hpp"
 
 namespace hog {
 namespace {
@@ -30,6 +33,7 @@ MapsforgeSource::~MapsforgeSource() { close(); }
 
 bool MapsforgeSource::open(const std::string& path) {
   close();
+  tiles_.clear();
   mf_ = mapfile_t{};
   if (mapfile_open(&mf_, path.c_str()) != ESP_OK) return false;
   open_ = true;
@@ -85,8 +89,13 @@ MapFeature MapsforgeSource::feature_of(const std::uint16_t* tags, int ntags) con
   return road != MapFeature::kNone ? road : other;
 }
 
+// Ways that are not drawn at this scale are skipped by the reader before their points are read.
 bool MapsforgeSource::filter(const std::uint16_t* tags, int ntags, void* ctx) {
-  return static_cast<MapsforgeSource*>(ctx)->feature_of(tags, ntags) != MapFeature::kNone;
+  const auto* self = static_cast<const MapsforgeSource*>(ctx);
+  const MapFeature f = self->feature_of(tags, ntags);
+  if (f == MapFeature::kNone) return false;
+  const double max_mpp = feature_style(f, true).max_m_per_px;
+  return max_mpp <= 0 || self->m_per_px_ <= max_mpp;
 }
 
 bool MapsforgeSource::seen_before(std::uint64_t h) {
@@ -110,33 +119,82 @@ bool MapsforgeSource::seen_before(std::uint64_t h) {
   return false;
 }
 
+// Adds each way the reader hands over to the tile being filled. Integers only: the device
+// has no hardware for doubles.
 void MapsforgeSource::on_way(const mapfile_way_t* w, void* ctx) {
   auto* self = static_cast<MapsforgeSource*>(ctx);
+  Tile& t = *self->filling_;
   if (w->block == 0) {
-    self->pts_.clear();
-    self->rings_.clear();
+    self->first_e6_ = static_cast<std::uint32_t>(t.e6.size());
+    self->first_ring_ = static_cast<std::uint32_t>(t.rings.size());
+    self->lat_lo_ = self->lon_lo_ = INT32_MAX;
+    self->lat_hi_ = self->lon_hi_ = INT32_MIN;
   }
-  for (std::uint16_t i = 0; i < w->n_points; ++i)
-    self->pts_.push_back({e6(w->lat[i]), e6(w->lon[i])});
-  self->rings_.push_back(w->n_points);
+  for (std::uint16_t i = 0; i < w->n_points; ++i) {
+    const std::int32_t lat = w->lat[i], lon = w->lon[i];
+    t.e6.push_back(lat);
+    t.e6.push_back(lon);
+    self->lat_lo_ = std::min(self->lat_lo_, lat);
+    self->lat_hi_ = std::max(self->lat_hi_, lat);
+    self->lon_lo_ = std::min(self->lon_lo_, lon);
+    self->lon_hi_ = std::max(self->lon_hi_, lon);
+  }
+  t.rings.push_back(w->n_points);
   if (w->block + 1 < w->n_blocks) return;
-  const MapFeature feature = self->feature_of(w->tags, w->tag_count);
+  CachedWay c{};
+  c.feature = self->feature_of(w->tags, w->tag_count);
+  c.e6_at = self->first_e6_;
+  c.n_pts = static_cast<std::uint32_t>(t.e6.size() - self->first_e6_) / 2;
+  c.ring_at = self->first_ring_;
+  c.n_rings = static_cast<std::uint32_t>(t.rings.size() - self->first_ring_);
+  c.name_at = static_cast<std::uint32_t>(t.names.size());
+  if (w->name) t.names.append(w->name);
+  c.name_len = static_cast<std::uint32_t>(t.names.size() - c.name_at);
+  c.lat_lo = self->lat_lo_;
+  c.lat_hi = self->lat_hi_;
+  c.lon_lo = self->lon_lo_;
+  c.lon_hi = self->lon_hi_;
   std::uint64_t h = 1469598103934665603ull;
-  h = fnv(h, &feature, sizeof feature);
-  h = fnv(h, self->pts_.data(), self->pts_.size() * sizeof(LatLon));
-  h = fnv(h, self->rings_.data(), self->rings_.size() * sizeof(std::uint32_t));
-  if (w->name) h = fnv(h, w->name, std::strlen(w->name));
-  if (self->seen_before(h)) {
-    ++self->stats_.duplicates;
-    return;
+  h = fnv(h, &c.feature, sizeof c.feature);
+  h = fnv(h, t.e6.data() + c.e6_at, c.n_pts * 2 * sizeof(std::int32_t));
+  h = fnv(h, t.rings.data() + c.ring_at, c.n_rings * sizeof(std::uint32_t));
+  h = fnv(h, t.names.data() + c.name_at, c.name_len);
+  c.hash = h;
+  t.ways.push_back(c);
+}
+
+std::size_t MapsforgeSource::cache_bytes() const {
+  std::size_t n = 0;
+  for (const auto& t : tiles_) n += t->bytes();
+  return n;
+}
+
+// The cached tile, or a new empty one; tiles not used by the current view are dropped, least
+// recently used first, to stay within kCacheBytes.
+MapsforgeSource::Tile& MapsforgeSource::tile(std::uint32_t btx, std::uint32_t bty, int zoom) {
+  for (auto& t : tiles_) {
+    if (t->btx == btx && t->bty == bty && t->zoom == zoom) {
+      t->used = uses_;
+      return *t;
+    }
   }
-  ++self->stats_.ways;
-  MapWay way;
-  way.feature = feature;
-  if (w->name) way.name = w->name;
-  way.pts = self->pts_;
-  if (self->rings_.size() > 1) way.rings = self->rings_;
-  self->visitor_->way(way);
+  std::size_t total = cache_bytes();
+  while (total > kCacheBytes || tiles_.size() >= kMaxTiles) {
+    auto lru = tiles_.end();
+    for (auto it = tiles_.begin(); it != tiles_.end(); ++it) {
+      if ((*it)->used != uses_ && (lru == tiles_.end() || (*it)->used < (*lru)->used)) lru = it;
+    }
+    if (lru == tiles_.end()) break;  // every tile is on screen
+    total -= (*lru)->bytes();
+    tiles_.erase(lru);
+  }
+  auto t = std::make_unique<Tile>();
+  t->btx = btx;
+  t->bty = bty;
+  t->zoom = zoom;
+  t->used = uses_;
+  tiles_.push_back(std::move(t));
+  return *tiles_.back();
 }
 
 void MapsforgeSource::emit_water_tile(std::uint32_t btx, std::uint32_t bty, int base_zoom,
@@ -157,35 +215,90 @@ void MapsforgeSource::emit_water_tile(std::uint32_t btx, std::uint32_t bty, int 
 void MapsforgeSource::ways_in(const GeoBox& box, double m_per_px, MapWayVisitor& v) {
   stats_ = {};
   if (!open_ || !box.intersects(bounds())) return;
-  const int zoom = zoom_for(m_per_px, (box.min_lat + box.max_lat) / 2);
+  const double lat = (box.min_lat + box.max_lat) / 2;
+  const int zoom = zoom_for(m_per_px, lat);
   const mapfile_zoom_interval_t* zi = mapfile_interval(&mf_, static_cast<std::uint8_t>(zoom));
   if (!zi || zi->tw == 0 || zi->th == 0) return;
   const auto bz = zi->base_zoom;
-  const auto tile = [](double px) { return static_cast<std::int64_t>(std::floor(px / 256.0)); };
-  std::int64_t tx0 = tile(mapfile_lon_to_px(box.min_lon, bz)),
-               tx1 = tile(mapfile_lon_to_px(box.max_lon, bz));
-  std::int64_t ty0 = tile(mapfile_lat_to_py(box.max_lat, bz)),
-               ty1 = tile(mapfile_lat_to_py(box.min_lat, bz));
+  const auto tile_of = [](double px) { return static_cast<std::int64_t>(std::floor(px / 256.0)); };
+  std::int64_t tx0 = tile_of(mapfile_lon_to_px(box.min_lon, bz)),
+               tx1 = tile_of(mapfile_lon_to_px(box.max_lon, bz));
+  std::int64_t ty0 = tile_of(mapfile_lat_to_py(box.max_lat, bz)),
+               ty1 = tile_of(mapfile_lat_to_py(box.min_lat, bz));
   tx0 = std::max<std::int64_t>(tx0, zi->tx0);
   ty0 = std::max<std::int64_t>(ty0, zi->ty0);
   tx1 = std::min<std::int64_t>({tx1, zi->tx0 + zi->tw - 1, tx0 + kMaxTilesPerSide - 1});
   ty1 = std::min<std::int64_t>({ty1, zi->ty0 + zi->th - 1, ty0 + kMaxTilesPerSide - 1});
-  visitor_ = &v;
+  // A cached tile serves every scale that uses its zoom, so the tag filter keeps what the most
+  // zoomed in of those draws (zoom_for() rounds, so up to half a zoom level in; past the top zoom,
+  // any scale). The renderer still drops what is too small for the actual scale.
+  const int top_zoom = mf_.zoom[mf_.n_zoom - 1].max_zoom;
+  m_per_px_ = zoom >= top_zoom ? 0.0 : kZoom0MPerPx * std::cos(lat * kDeg) / std::pow(2.0, zoom) / 1.42;
+  auto e6i = [](double deg, int dir) {
+    return static_cast<std::int32_t>(dir < 0 ? std::floor(deg * 1e6) : std::ceil(deg * 1e6));
+  };
+  const std::int32_t q_lat_lo = e6i(box.min_lat, -1), q_lat_hi = e6i(box.max_lat, 1);
+  const std::int32_t q_lon_lo = e6i(box.min_lon, -1), q_lon_hi = e6i(box.max_lon, 1);
   std::fill(seen_.begin(), seen_.end(), 0);
   seen_count_ = 0;
+  ++uses_;
+  // The view in base zoom pixels, to pick the 4 x 4 sub-tiles of each tile it covers: only
+  // those are read, and only once for each cached tile.
+  const double vx0 = mapfile_lon_to_px(box.min_lon, bz), vx1 = mapfile_lon_to_px(box.max_lon, bz);
+  const double vy0 = mapfile_lat_to_py(box.max_lat, bz), vy1 = mapfile_lat_to_py(box.min_lat, bz);
   for (std::int64_t ty = ty0; ty <= ty1; ++ty) {
     for (std::int64_t tx = tx0; tx <= tx1; ++tx) {
-      bool water = false;
       ++stats_.tiles;
       const auto btx = static_cast<std::uint32_t>(tx), bty = static_cast<std::uint32_t>(ty);
-      const esp_err_t err =
-          mapfile_read_base_tile(&mf_, zi, btx, bty, static_cast<std::uint8_t>(zoom), &water,
-                                 &MapsforgeSource::on_way, this);
-      if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) ++stats_.errors;
-      if (err == ESP_OK && water) emit_water_tile(btx, bty, bz, v);
+      std::uint16_t mask = 0;
+      for (int row = 0; row < 4; ++row) {
+        const double sy0 = ty * 256.0 + row * 64.0;
+        if (sy0 > vy1 || sy0 + 64 < vy0) continue;
+        for (int col = 0; col < 4; ++col) {
+          const double sx0 = tx * 256.0 + col * 64.0;
+          if (sx0 > vx1 || sx0 + 64 < vx0) continue;
+          mask |= static_cast<std::uint16_t>(0x8000u >> (row * 4 + col));
+        }
+      }
+      if (mask == 0) mask = 0xFFFF;
+      Tile& t = tile(btx, bty, zoom);
+      const std::uint16_t need = static_cast<std::uint16_t>(mask & ~t.done);
+      if (need != 0) {
+        bool water = false;
+        mf_.subtile_mask = need;
+        mf_.subtile_done = t.done;
+        filling_ = &t;
+        const esp_err_t err = mapfile_read_base_tile(&mf_, zi, btx, bty, static_cast<std::uint8_t>(zoom), &water,
+                                                     &MapsforgeSource::on_way, this);
+        filling_ = nullptr;
+        mf_.subtile_mask = 0;
+        mf_.subtile_done = 0;
+        ++stats_.tiles_read;
+        if (err != ESP_OK && err != ESP_ERR_NOT_FOUND) ++stats_.errors;
+        // A tile that failed is read again next time; one outside the map never is.
+        if (err == ESP_OK || err == ESP_ERR_NOT_FOUND) t.done |= need;
+        t.water = t.water || (err == ESP_OK && water);
+      }
+      if (t.water) emit_water_tile(btx, bty, bz, v);
+      for (const CachedWay& c : t.ways) {
+        if (c.lat_hi < q_lat_lo || c.lat_lo > q_lat_hi || c.lon_hi < q_lon_lo || c.lon_lo > q_lon_hi) {
+          ++stats_.outside;  // the tile holds it, but it is off screen
+          continue;
+        }
+        if (seen_before(c.hash)) {
+          ++stats_.duplicates;
+          continue;
+        }
+        ++stats_.ways;
+        MapWay way;
+        way.feature = c.feature;
+        way.name = std::string_view(t.names).substr(c.name_at, c.name_len);
+        way.e6 = std::span<const std::int32_t>(t.e6).subspan(c.e6_at, 2 * std::size_t{c.n_pts});
+        if (c.n_rings > 1) way.rings = std::span<const std::uint32_t>(t.rings).subspan(c.ring_at, c.n_rings);
+        v.way(way);
+      }
     }
   }
-  visitor_ = nullptr;
 }
 
 }  // namespace hog

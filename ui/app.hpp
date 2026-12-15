@@ -50,14 +50,15 @@ enum class AppMode {
   kWifi,         // the networks in range
   kWifiNetwork,  // join or forget one
   kPassword,     // typing its password
-  kUpdates
+  kUpdates,
+  kUsbDrive
 };
 
 // Options of the ride menu, in order.
 enum class RideMenuItem { kRoutes, kSensors, kBrightness, kTheme, kClose };
 
 // Rows of the settings list, in order.
-enum class SettingsItem { kBrightness, kTheme, kDateTime, kRoutes, kSensors, kWifi, kUpdates, kTurnOff };
+enum class SettingsItem { kBrightness, kTheme, kDateTime, kRoutes, kSensors, kWifi, kUpdates, kUsbDrive, kTurnOff };
 
 // Rows of the date and time page, in order.
 enum class DateTimeItem { kAuto, kSetTime, kZone, kClock };
@@ -120,6 +121,13 @@ class App {
   void open_date_time();
   const LocalTime& local_time() const { return local_; }
   const TimeEditScreen* time_edit_screen() const { return time_edit_.get(); }
+  // USB drive mode (Settings > USB drive), for copying maps: `enter` hands the storage to a
+  // computer over USB and returns false if it could not; `leave` takes it back (the unit
+  // restarts). Without them the row says the mode is not available here.
+  void set_usb_drive(std::function<bool()> enter, std::function<void()> leave) {
+    usb_enter_ = std::move(enter);
+    usb_leave_ = std::move(leave);
+  }
   // True once the rider confirmed switching off (a ride open was saved first).
   bool power_off_requested() const { return power_off_requested_; }
   // Display sleep: a short Power press turns the backlight off and stops touch; the next button
@@ -187,6 +195,7 @@ class App {
   void after_ride();
   void go_home();
   void open_power_confirm();
+  void open_usb_drive();
   void turn_off(Millis now);
   bool ride_open() const;
   void set_theme(ThemeMode mode);
@@ -281,6 +290,8 @@ class App {
   std::unique_ptr<TimeEditScreen> time_edit_;
   bool time_auto_ = true;
   std::int64_t clock_adjust_s_ = 0;
+  std::function<bool()> usb_enter_;
+  std::function<void()> usb_leave_;
   bool power_off_requested_ = false;
   bool asleep_ = false;
   std::optional<Millis> cue_wake_until_;

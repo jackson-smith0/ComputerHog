@@ -23,8 +23,9 @@ struct MapGeometry {
 MapGeometry map_geometry(const Course& c, LatLon rider, float heading_deg, double along_m,
                          double ahead_m, int w, int h);
 
-// How far ahead the map shows: 300 m within 300 m of a turn, otherwise a minute of riding,
-// clamp(speed * 60, 300, 2000).
+// How far ahead the map shows: 300 m within 300 m of a turn, otherwise about a minute of
+// riding, clamp(speed * 60, 300, 2000) rounded to the nearest of 300, 400, 500, 600, 800, 1000,
+// 1250, 1600 and 2000 m.
 double choose_map_span(std::optional<double> turn_distance_m, std::optional<float> speed_mps);
 
 // The profile sampled to `columns` heights evenly from `from_m` to `to_m`; empty without

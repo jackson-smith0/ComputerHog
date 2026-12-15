@@ -108,6 +108,9 @@ TEST_CASE("geometry: span is 300 m near a turn, up to 2 km when fast") {
   CHECK(choose_map_span(std::nullopt, 2.0f) == 300);
   CHECK(choose_map_span(5000.0, 10.0f) == doctest::Approx(600));
   CHECK(choose_map_span(5000.0, 50.0f) == 2000);
+  CHECK(choose_map_span(5000.0, 8.0f) == 500);    // 480 m: the nearest step
+  CHECK(choose_map_span(5000.0, 12.5f) == 800);   // 750 m
+  CHECK(choose_map_span(5000.0, 19.0f) == 1250);  // 1140 m
 }
 
 TEST_CASE("geometry: profile sampling and no-elevation empty") {

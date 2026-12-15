@@ -57,7 +57,6 @@ void Canvas565::span(int y, float x0, float x1, std::uint16_t c) {
 void Canvas565::fill_polygon(std::span<const MapPoint> pts, std::span<const std::uint32_t> rings,
                              std::uint16_t c) {
   edges_.clear();
-  float ymin = std::numeric_limits<float>::max(), ymax = std::numeric_limits<float>::lowest();
   std::size_t start = 0;
   const std::size_t nrings = rings.empty() ? 1 : rings.size();
   for (std::size_t r = 0; r < nrings; ++r) {
@@ -68,26 +67,37 @@ void Canvas565::fill_polygon(std::span<const MapPoint> pts, std::span<const std:
         MapPoint a = pts[start + i], b = pts[start + (i + 1) % n];
         if (a.y == b.y) continue;
         if (a.y > b.y) std::swap(a, b);
-        edges_.push_back({a.x, a.y, b.x, b.y});
-        ymin = std::min(ymin, a.y);
-        ymax = std::max(ymax, b.y);
+        // Rows whose centres lie in [a.y, b.y), kept to the canvas: edges above or below it
+        // never cross a row drawn.
+        const int y0 = std::max(0, static_cast<int>(std::ceil(a.y - 0.5f)));
+        const int y1 = std::min(h_, static_cast<int>(std::ceil(b.y - 0.5f)));
+        if (y0 >= y1) continue;
+        const float dxdy = (b.x - a.x) / (b.y - a.y);
+        edges_.push_back({a.x + (y0 + 0.5f - a.y) * dxdy, dxdy, y0, y1});
       }
     }
     start += n;
     if (start >= pts.size()) break;
   }
-  if (edges_.empty()) return;
-  const int y0 = std::max(0, static_cast<int>(std::ceil(ymin - 0.5f)));
-  const int y1 = std::min(h_ - 1, static_cast<int>(std::ceil(ymax - 0.5f)) - 1);
-  for (int y = y0; y <= y1; ++y) {
-    const float yc = y + 0.5f;
+  if (edges_.size() < 2) return;
+  std::sort(edges_.begin(), edges_.end(), [](const Edge& a, const Edge& b) { return a.y0 < b.y0; });
+  active_.clear();
+  std::size_t next = 0;
+  for (int y = edges_[0].y0; y < h_; ++y) {
+    while (next < edges_.size() && edges_[next].y0 == y) active_.push_back(static_cast<std::uint32_t>(next++));
     xs_.clear();
-    for (const Edge& e : edges_) {
-      if (yc < e.y0 || yc >= e.y1) continue;
-      xs_.push_back(e.x0 + (yc - e.y0) * (e.x1 - e.x0) / (e.y1 - e.y0));
+    std::size_t keep = 0;
+    for (std::uint32_t i : active_) {
+      Edge& e = edges_[i];
+      if (e.y1 <= y) continue;
+      active_[keep++] = i;
+      xs_.push_back(e.x);
+      e.x += e.dxdy;
     }
+    active_.resize(keep);
     std::sort(xs_.begin(), xs_.end());
     for (std::size_t i = 0; i + 1 < xs_.size(); i += 2) span(y, xs_[i], xs_[i + 1], c);
+    if (active_.empty() && next >= edges_.size()) break;
   }
 }
 
@@ -162,9 +172,9 @@ void Canvas565::stroke(std::span<const MapPoint> pts, float width, std::uint16_t
       if (period == 0) {
         const MapPoint p = lerp(a, b, t0), q = lerp(a, b, t1);
         segment(p, q, r, c);
-        // Round joins for thick lines; thin ones still get their end pixels.
+        // Round joins for thick lines, one disc per point; thin ones still get their end pixels.
         const bool first = i == 0, last = i + 2 == pts.size();
-        if (t0 == 0 && (round || first)) disc(a, r, c);
+        if (t0 == 0 && first) disc(a, r, c);
         if (t1 == 1 && (round || last)) disc(b, r, c);
       } else if (len > 0) {
         // Walk the visible part dash by dash, starting at the right point of the period.

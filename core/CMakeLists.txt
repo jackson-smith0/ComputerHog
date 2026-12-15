@@ -46,6 +46,10 @@ add_library(hog_core STATIC
   map/raster.cpp
   map/map_renderer.cpp
   map/mapsforge_source.cpp
+  map/map_reuse.cpp
+  map/map_memory.cpp
+  map/map_bench.cpp
+  map/map_library.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp
   ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp
   ${PROJECT_SOURCE_DIR}/hal/fake_wireless.cpp

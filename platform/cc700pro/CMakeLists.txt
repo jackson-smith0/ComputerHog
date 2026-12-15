@@ -22,8 +22,24 @@ FetchContent_Declare(tinyxml2_fw
   GIT_SHALLOW TRUE
   SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/tinyxml2-src"
   SOURCE_SUBDIR do-not-add)
+# USB drive mode (board/usb_msc.c): Espressif's TinyUSB and its esp_tinyusb glue, the versions
+# c606-oss used it with (esp_tinyusb 1.x), from git like the others rather than the registry.
+FetchContent_Declare(tinyusb_fw
+  GIT_REPOSITORY https://github.com/espressif/tinyusb.git
+  GIT_TAG v0.18.0.6
+  GIT_SHALLOW TRUE
+  SOURCE_DIR "${CMAKE_BINARY_DIR}/components/tinyusb"
+  SOURCE_SUBDIR do-not-add)
+FetchContent_Declare(esp_usb_fw
+  GIT_REPOSITORY https://github.com/espressif/esp-usb.git
+  GIT_TAG 402c2cd1bf3befd23d6e62d1c5164cb84df2d6fb  # esp_tinyusb 1.7.6~1
+  # Without the component manager nothing says esp_tinyusb needs tinyusb, so ESP-IDF would set
+  # it up before tinyusb exists: name it in its REQUIRES.
+  PATCH_COMMAND sed -i "s/REQUIRES fatfs vfs$/REQUIRES fatfs vfs tinyusb/" device/esp_tinyusb/CMakeLists.txt
+  SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/esp-usb-src"
+  SOURCE_SUBDIR do-not-add)
 # SOURCE_SUBDIR names a folder that does not exist, so this only downloads: ESP-IDF builds them.
-FetchContent_MakeAvailable(lvgl_fw tinyxml2_fw)
+FetchContent_MakeAvailable(lvgl_fw tinyxml2_fw tinyusb_fw esp_usb_fw)
 set(lvgl_SOURCE_DIR "${lvgl_fw_SOURCE_DIR}")
 set(tinyxml2_SOURCE_DIR "${tinyxml2_fw_SOURCE_DIR}")
 hog_check_pin(lvgl)
@@ -33,7 +49,9 @@ set(HOG_TINYXML2_DIR "${tinyxml2_fw_SOURCE_DIR}" CACHE INTERNAL "")
 set(EXTRA_COMPONENT_DIRS
   "${CMAKE_CURRENT_LIST_DIR}/board"
   "${CMAKE_CURRENT_LIST_DIR}/components"
-  "${CMAKE_BINARY_DIR}/components/lvgl")
+  "${CMAKE_BINARY_DIR}/components/lvgl"
+  "${CMAKE_BINARY_DIR}/components/tinyusb"
+  "${esp_usb_fw_SOURCE_DIR}/device/esp_tinyusb")
 
 # The version the firmware reports (Settings > Updates) and compares with GitHub releases:
 # HOG_VERSION when set (the release workflow sets the tag), otherwise git describe.
@@ -51,6 +69,10 @@ else()
   endif()
 endif()
 
+# Every component comes from ESP-IDF or from git above, so the component manager is off: it
+# would otherwise look up esp_tinyusb's tinyusb dependency in the registry instead of using the
+# pinned copy.
+set(ENV{IDF_COMPONENT_MANAGER} "0")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 # LVGL takes its settings from ui/lv_conf.h, through lv_conf/lv_conf.h, exactly as the simulator

@@ -114,7 +114,8 @@ endif()
 
 if(HOG_BUILD_SIM)
   add_executable(hog_ui_smoke test_ui_smoke.cpp)
-  target_link_libraries(hog_ui_smoke PRIVATE hog_ui doctest::doctest)
+  find_package(Threads REQUIRED)
+  target_link_libraries(hog_ui_smoke PRIVATE hog_ui doctest::doctest Threads::Threads)
   target_compile_definitions(hog_ui_smoke PRIVATE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS
     HOG_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
   hog_set_warnings(hog_ui_smoke)

@@ -8,6 +8,8 @@
 #include "core/map/map_camera.hpp"
 #include "core/map/map_feature.hpp"
 #include "core/map/map_renderer.hpp"
+#include "core/map/map_bench.hpp"
+#include "core/map/map_reuse.hpp"
 #include "core/map/map_style.hpp"
 #include "core/map/raster.hpp"
 #include "core/nav/course.hpp"
@@ -311,5 +313,69 @@ TEST_CASE("map: sea under land, lakes on land (coastal maps)") {
     CHECK(pixel_at(c, cam, 200, 0) == col(MapFeature::kSea, dark));
     CHECK(pixel_at(c, cam, -60, 0) == col(MapFeature::kLand, dark));
     CHECK(pixel_at(c, cam, -150, 0) == col(MapFeature::kWater, dark));
+  }
+}
+
+TEST_CASE("map: the last image moves with the rider until it must be drawn again") {
+  const MapFrame a{mapfix::at(0, 0), 0, 0.5, true};
+  CHECK(map_reuse(std::nullopt, a, 120, 100, 12, 3).redraw);
+  MapReuse r = map_reuse(a, a, 120, 100, 12, 3);
+  CHECK_FALSE(r.redraw);
+  CHECK(r.dx == doctest::Approx(0).epsilon(1e-3));
+  // 10 m north at 0.5 px/m: the old image's centre is now 5 px below the rider.
+  r = map_reuse(a, MapFrame{mapfix::at(0, 10), 0, 0.5, true}, 120, 100, 12, 3);
+  CHECK_FALSE(r.redraw);
+  CHECK(r.dx == doctest::Approx(0).epsilon(1e-3));
+  CHECK(r.dy == doctest::Approx(5).epsilon(1e-3));
+  CHECK(map_reuse(a, MapFrame{mapfix::at(0, 30), 0, 0.5, true}, 120, 100, 12, 3).redraw);  // 15 px
+  CHECK(map_reuse(a, MapFrame{mapfix::at(0, 0), 5, 0.5, true}, 120, 100, 12, 3).redraw);   // turned
+  CHECK_FALSE(map_reuse(MapFrame{mapfix::at(0, 0), 359, 0.5, true}, MapFrame{mapfix::at(0, 0), 1, 0.5, true}, 120, 100, 12, 3).redraw);
+  CHECK(map_reuse(a, MapFrame{mapfix::at(0, 0), 0, 0.6, true}, 120, 100, 12, 3).redraw);   // zoom
+  CHECK(map_reuse(a, MapFrame{mapfix::at(0, 0), 0, 0.5, false}, 120, 100, 12, 3).redraw);  // theme
+}
+
+TEST_CASE("map: the map heading holds through GNSS course wobble") {
+  CHECK(steady_heading(std::nullopt, 42, 8) == 42);
+  CHECK(steady_heading(40.0f, 47, 8) == 40);    // wobble: keep the shown heading
+  CHECK(steady_heading(40.0f, 33, 8) == 40);
+  CHECK(steady_heading(40.0f, 49, 8) == 49);    // a real turn: follow it
+  CHECK(steady_heading(356.0f, 3, 8) == 356);   // across north
+  CHECK(steady_heading(356.0f, 6, 8) == 6);
+  // A 1 Hz course wobbling +-5 degrees around 90 never moves the map.
+  float shown = 90;
+  int changes = 0;
+  for (int i = 0; i < 60; ++i) {
+    const float next = steady_heading(shown, 90 + ((i % 2) ? 5.0f : -5.0f) * (i % 3 == 0 ? 0.5f : 1.0f), 8);
+    changes += next != shown;
+    shown = next;
+  }
+  CHECK(changes == 0);
+}
+
+TEST_CASE("map: the device benchmark draws every view") {
+  // The test town sits in Boston, so the Boston views have streets in them.
+  MemoryMapSource src;
+  mapfix::build_town(src);
+  std::vector<MapBenchResult> got;
+  std::uint64_t t = 0;
+  run_map_bench(src, map_bench_views(), [&t] { return t += 1000; },
+                [&got](const MapBenchResult& r) { got.push_back(r); });
+  REQUIRE(got.size() == map_bench_views().size());
+  CHECK(got[0].cold_us == 1000);
+  CHECK(got[0].stats.drawn > 0);  // Boston core 300 m
+}
+
+TEST_CASE("map: the float projection of map file points matches the exact one") {
+  for (float heading : {0.0f, 37.0f, 200.0f}) {
+    const MapCamera cam({42.3555123, -71.0605987}, heading, 0.75, 136, 188);
+    for (int dy = -3000; dy <= 3000; dy += 750) {
+      for (int dx = -3000; dx <= 3000; dx += 750) {
+        const std::int32_t lat = 42355512 + dy, lon = -71060599 + dx;
+        const MapPoint a = cam.project({lat / 1e6, lon / 1e6});
+        const MapPoint b = cam.project_e6(lat, lon);
+        CHECK(std::abs(a.x - b.x) < 0.05f);
+        CHECK(std::abs(a.y - b.y) < 0.05f);
+      }
+    }
   }
 }
