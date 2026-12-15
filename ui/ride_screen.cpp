@@ -139,6 +139,7 @@ void RideScreen::build_pages(const std::vector<PageLayout>& layouts) {
 }
 
 void RideScreen::set_route_loaded(bool loaded) {
+  route_loaded_ = loaded;
   bool has_map = false;
   for (const PageLayout& l : layouts_) has_map = has_map || l.kind == PageKind::kMap;
   const bool want = loaded && !has_map;
@@ -153,6 +154,10 @@ void RideScreen::set_route_loaded(bool loaded) {
 
 void RideScreen::set_pages(std::vector<PageLayout> pages, int keep_config) {
   layouts_ = std::move(pages);
+  // The automatic MAP page follows the new list: shown with a route only when no map page is.
+  bool has_map = false;
+  for (const PageLayout& l : layouts_) has_map = has_map || l.kind == PageKind::kMap;
+  auto_map_ = route_loaded_ && !has_map;
   std::vector<PageLayout> shown;
   if (auto_map_) shown.push_back(default_map_page());
   shown.insert(shown.end(), layouts_.begin(), layouts_.end());
@@ -171,8 +176,9 @@ int RideScreen::page_config_index() const {
 
 void RideScreen::on_long_pressed(lv_event_t* e) {
   auto* self = static_cast<RideScreen*>(lv_event_get_user_data(e));
-  // A finger that came down to swipe the ride menu open is not a hold on the page.
-  if (self->press_y_ < kPullDownZoneH - kStatusBarH) return;
+  // A finger that came down to swipe the ride menu open is not a hold on the page, and nor is
+  // one still down after a swipe (the gesture cleared press_y_).
+  if (self->press_y_ == kNoPress || self->press_y_ < kPullDownZoneH) return;
   if (self->on_hold_) {
     // Opening the editor loads another screen; this one stays, so it is safe inside the event.
     self->on_hold_(self->page_config_index());

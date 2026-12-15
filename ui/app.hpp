@@ -176,6 +176,9 @@ class App {
   void rides_synced(const std::vector<std::string>& names, Millis now);
   // settings.json or pages.json arrived from the phone; it is used from the next start.
   void config_received(const std::string& file, Millis now);
+  // A pages.json from the phone, already saved: used at once, so an edit on the unit afterwards
+  // starts from it. An editor left open is closed without saving. Ignored if it has no pages.
+  void pages_received(std::vector<PageConfig> configs, Millis now);
   // The question or list on screen, if any.
   const ChoiceScreen* choice_screen() const { return choice_.get(); }
   // The Sensors page, while it is up.

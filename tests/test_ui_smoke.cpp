@@ -716,14 +716,46 @@ TEST_CASE("ui: synced banner shows the count and goes away") {
   CHECK(app.ride_screen().banner_text() == "SYNCED 3 rides");
 }
 
-TEST_CASE("ui: settings or pages from the phone say they apply after a restart") {
+TEST_CASE("ui: settings from the phone say they apply after a restart") {
   make_display();
   hog::RideEngine engine{hog::UserProfile{}};
   hog::App app{engine, hog::ThemeMode::kDark};
   app.config_received("settings.json", 0);
   CHECK(app.ride_screen().banner_text() == "SETTINGS SAVED Restart to use");
-  app.config_received("pages.json", 0);
-  CHECK(app.ride_screen().banner_text() == "PAGES SAVED Restart to use");
+}
+
+TEST_CASE("ui: pages from the phone are used at once, and an edit on the unit starts from them") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  std::vector<std::vector<hog::PageConfig>> saved;
+  app.set_on_pages_changed([&](const std::vector<hog::PageConfig>& c) { saved.push_back(c); });
+  // The phone sends one page; the editor is open with an unsaved change, which the file replaces.
+  app.open_page_editor(0);
+  app.page_editor()->toggle_visible();
+  auto load = hog::parse_pages_json(R"({"version": 1, "pages": [
+    {"name": "PHONE", "layout": "grid_4", "fields": ["heart_rate", "power_3s", "speed", "cadence"]}]})");
+  REQUIRE(load.errors.empty());
+  app.pages_received(load.configs, 0);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(app.page_editor() == nullptr);
+  CHECK(app.ride_screen().banner_text() == "PAGES SAVED Now in use");
+  REQUIRE(app.page_configs().size() == 1);
+  CHECK(app.ride_screen().page_count() == 1);
+  CHECK(saved.empty());  // nothing written over the phone's file
+  lv_refr_now(nullptr);
+
+  // Now an edit on the unit keeps the phone's page and changes one field.
+  app.open_page_editor(0);
+  app.page_editor()->open_field(3);
+  app.page_editor()->pick_field(hog::FieldId::kDistance);
+  app.page_editor()->done();
+  REQUIRE(saved.size() == 1);
+  REQUIRE(saved[0].size() == 1);
+  CHECK(saved[0][0].name == "PHONE");
+  CHECK(saved[0][0].fields ==
+        std::vector<hog::FieldId>{hog::FieldId::kHeartRate, hog::FieldId::kPower3s, hog::FieldId::kSpeed,
+                                  hog::FieldId::kDistance});
 }
 
 TEST_CASE("ui: a route received mid-ride does not take over Start and Lap") {
@@ -2396,4 +2428,66 @@ TEST_CASE("ui: Settings > Zones sets FTP and max heart rate, and saves them") {
   CHECK(saved[0].ftp_w == 55.0f);
   CHECK(saved[0].max_hr == hr - 1);
   CHECK(app.settings_screen()->value(static_cast<int>(hog::SettingsItem::kZones)) == "FTP 55 W");
+}
+
+TEST_CASE("ui: a hold after a slow swipe, or near the top, does not open the editor") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.refresh();
+  lv_refr_now(nullptr);
+  FakeFinger f;
+  lv_indev_t* indev = make_finger(f);
+  // Slow swipe left, the finger kept down well past the long-press time.
+  f.x = 200;
+  f.y = 160;
+  f.down = true;
+  lv_indev_read(indev);
+  for (int32_t x = 200; x > 40; x -= 20) {
+    f.x = x - 20;
+    lv_tick_inc(50);
+    lv_indev_read(indev);
+  }
+  for (int i = 0; i < 12; ++i) {
+    lv_tick_inc(50);
+    lv_indev_read(indev);
+  }
+  f.down = false;
+  lv_indev_read(indev);
+  lv_tick_inc(10);
+  lv_timer_handler();
+  CHECK(app.ride_screen().page_index() == 1);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  // A finger resting in the pull-down zone, under the status bar.
+  hold(indev, f, 120, 40);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  // Lower down it is a hold on the page.
+  hold(indev, f, 120, 200);
+  CHECK(app.mode() == hog::AppMode::kPageEdit);
+  lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: with a route loaded, the automatic map page follows the pages edited") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  hog::RideScreen& rs = app.ride_screen();
+  std::vector<hog::PageLayout> pages = hog::default_pages();
+  rs.set_route_loaded(true);
+  rs.set_pages(pages, -1);
+  CHECK(rs.page_count() == 5);  // the automatic MAP page first
+  CHECK(rs.page_kind() == hog::PageKind::kMap);
+  // A map page of the rider's own: no automatic one.
+  pages.push_back(hog::default_map_page());
+  rs.set_pages(pages, -1);
+  CHECK(rs.page_count() == 5);
+  // Hidden again: the automatic one is back.
+  pages.pop_back();
+  rs.set_pages(pages, -1);
+  CHECK(rs.page_count() == 5);
+  CHECK(rs.page_kind() == hog::PageKind::kMap);
+  // No route: no automatic map.
+  rs.set_route_loaded(false);
+  rs.set_pages(pages, -1);
+  CHECK(rs.page_count() == 4);
 }

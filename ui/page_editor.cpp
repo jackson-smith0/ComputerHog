@@ -701,7 +701,8 @@ class ZoneStyleView {
     const bool all_on = selected_ == static_cast<int>(styles_.size());
     lv_obj_set_style_bg_color(all_, all_on ? p.accent : p.surface, 0);
     lv_obj_set_style_text_color(all_label_, all_on ? kWhite : p.text, 0);
-    const std::string text = std::string("Use ") + style_name(last_tile_) + " on all heart rate and power fields";
+    const char* which = last_tile_ == ZoneStyle::kGauge ? " on all heart rate fields" : " on all heart rate and power fields";
+    const std::string text = std::string("Use ") + style_name(last_tile_) + which;
     lv_label_set_text(all_label_, text.c_str());
   }
   static void on_tile(lv_event_t* e) {

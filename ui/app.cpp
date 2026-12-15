@@ -1289,6 +1289,18 @@ void App::rides_synced(const std::vector<std::string>& names, Millis now) {
   if (summary_ && this_ride) summary_->set_note(SummaryScreen::kUploadedNote);
 }
 
+void App::pages_received(std::vector<PageConfig> configs, Millis now) {
+  if (configs.empty()) return;
+  if (page_editor_) {
+    page_editor_->set_on_done({});
+    if (mode_ == AppMode::kPageEdit) show_base();  // drops the edits: the phone's file wins
+    page_editor_.reset();
+  }
+  set_page_configs(std::move(configs));
+  screen_.show_banner("PAGES SAVED", "Now in use");
+  banner_until_ = now + kBannerMs;
+}
+
 void App::config_received(const std::string& file, Millis now) {
   screen_.show_banner(file == "pages.json" ? "PAGES SAVED" : "SETTINGS SAVED", "Restart to use");
   banner_until_ = now + kBannerMs;

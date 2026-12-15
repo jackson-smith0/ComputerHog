@@ -261,7 +261,9 @@ Load the file in the simulator to try it:
 If a page in the file has a problem (an unknown field, the wrong number of fields for its layout), that
 page is skipped and the reason is printed. If no usable page is left, the default pages are shown.
 A page may also carry `zone_styles`, one per field (`auto`, `off`, `bar`, `number`, `fill`, or `gauge`
-for heart rate); the unit writes them when you set zone colours there, and the page editor keeps them.
+for heart rate); the unit writes them when you set zone colours there, and the page editor keeps them. A page the unit
+skipped (an unknown field, say) is left out when you next save on the unit. A `pages.json` sent from
+the phone is used at once.
 **Send to device** in the editor sends the pages straight to the bike computer over Bluetooth (on iPhone,
 in Bluefy); the phone page's Device tab can also send a saved `pages.json`.
 

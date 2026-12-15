@@ -107,6 +107,7 @@ class RideScreen {
 
   std::vector<PageLayout> layouts_;  // the rider's pages
   bool auto_map_ = false;            // a default MAP page is shown before them
+  bool route_loaded_ = false;
   Units units_;
   const LocalTime* local_;
   ThemeMode mode_ = ThemeMode::kDark;

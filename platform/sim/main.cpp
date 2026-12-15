@@ -804,7 +804,9 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
       const hog::PhoneBridge::Result r = bridge->poll(0);
       report(r);
       if (r.received) {
-        if (*r.received == "settings.json" || *r.received == "pages.json") {
+        if (*r.received == "pages.json") {
+          app.pages_received(load_pages_file((std::filesystem::path(o.data_dir) / "pages.json").string()).configs, sim);
+        } else if (*r.received == "settings.json") {
           app.config_received(*r.received, sim);
         } else {
           app.route_received(*r.received);
