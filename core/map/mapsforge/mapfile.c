@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * From c606-oss (https://github.com/HighwayStar/c606-oss), main/mapfile.c at commit
  * ec9f1ee6ef88bda847091ef94180399831e63f87. Changed: in debug files the way signature is read
- * before the way's size, as the Mapsforge reader does, not inside the way record.
- * See core/map/mapsforge/README.md. */
+ * before the way's size, as the Mapsforge reader does, not inside the way record; corrupt zoom
+ * intervals and point counts are rejected instead of looping for a very long time. See core/map/mapsforge/README.md. */
 /* Mapsforge binary map reader, see mapfile.h. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +17,9 @@
 #include "mapfile.h"
 
 static const char *TAG = "mapfile";
+
+/* ComputerHog: no real map goes past this zoom (Mapsforge's own maps stop at 21 or 22) */
+#define MAPFILE_MAX_ZOOM 25
 
 #define MAGIC "mapsforge binary OSM"
 #define MAGIC_LEN 20
@@ -324,7 +327,9 @@ esp_err_t mapfile_open(mapfile_t *mf, const char *path)
         z->max_zoom = pb_u8(&b);
         z->start = pb_u64(&b);
         z->size = pb_u64(&b);
-        if (b.err || z->base_zoom > 20) goto corrupt;
+        /* ComputerHog: zooms are checked so a corrupt header cannot loop forever below */
+        if (b.err || z->base_zoom > 20 || z->min_zoom > z->base_zoom || z->base_zoom > z->max_zoom ||
+            z->max_zoom > MAPFILE_MAX_ZOOM) goto corrupt;
         z->tx0 = lon_to_tx(mf->min_lon / 1e6, z->base_zoom);
         uint32_t tx1 = lon_to_tx(mf->max_lon / 1e6, z->base_zoom);
         z->ty0 = lat_to_ty(mf->max_lat / 1e6, z->base_zoom);
@@ -474,7 +479,8 @@ static esp_err_t parse_way(mapfile_t *mf, uint8_t *rec, size_t len, int32_t olat
         if (b.err || n_blocks > 0xFFFF) return ESP_ERR_INVALID_SIZE;
         for (uint32_t k = 0; k < n_blocks; k++) {
             uint32_t n = pb_vu(&b);
-            if (b.err || n == 0) return ESP_ERR_INVALID_SIZE;
+            /* ComputerHog: each point takes at least 2 bytes, so a corrupt count cannot spin */
+            if (b.err || n == 0 || n > (size_t)(b.end - b.p) / 2) return ESP_ERR_INVALID_SIZE;
             int32_t lat = olat + pb_vs(&b);
             int32_t lon = olon + pb_vs(&b);
             int32_t dlat = 0, dlon = 0;
@@ -552,7 +558,7 @@ esp_err_t mapfile_read_base_tile(mapfile_t *mf, const mapfile_zoom_interval_t *z
     if (mf->debug) rd_bytes(&r, NULL, DEBUG_TILE_SIG);
     /* zoom table: POI and way counts per zoom level of the interval */
     uint32_t n_ways = 0;
-    for (uint8_t lz = z->min_zoom; lz <= z->max_zoom; lz++) {
+    for (int lz = z->min_zoom; lz <= z->max_zoom && !r.err; lz++) {
         uint32_t pois = rd_vu(&r);
         uint32_t ways = rd_vu(&r);
         (void)pois;

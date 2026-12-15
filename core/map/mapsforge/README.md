@@ -13,6 +13,7 @@ ComputerHog's own code in `core/map/` and `ui/`; `core/map/mapsforge_source.cpp`
 | File | Changed |
 |---|---|
 | `mapfile.c` | debug files: the 32-byte way signature is read before the way's size (where the Mapsforge spec and Java reader have it), not skipped inside the way record. Found with the upstream `with_data` test file. Only debug files are affected; Geoid's and official maps have no debug info. |
+| `mapfile.c` | corrupt files: a zoom interval whose zooms are out of order or above 25 is rejected at open (a max zoom of 255 looped forever in `mapfile_read_base_tile`, whose loop now uses an `int`), and a way block whose point count needs more bytes than the record has left is rejected (a flipped byte gave 137 million points). Found by fuzzing in the PR 18 review. |
 | `mapfile.h` | no (a source header was added) |
 | `host/esp_err.h`, `host/esp_log.h` | ComputerHog's own: host stand-ins for the two ESP-IDF headers the reader includes |
 

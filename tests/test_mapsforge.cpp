@@ -1,6 +1,10 @@
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -219,4 +223,75 @@ TEST_CASE("mapsforge: a warmed-up read and render does not allocate") {
   const std::size_t before = alloc::count();
   r.render(m, cam, c, true);
   CHECK(alloc::count() == before);
+}
+
+namespace {
+
+std::vector<char> read_file(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+void write_file(const std::string& path, const std::vector<char>& bytes) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+std::string temp_map(const char* name) {
+  return (std::filesystem::temp_directory_path() / name).string();
+}
+
+}  // namespace
+
+TEST_CASE("mapsforge: a header max zoom of 255 is refused, not looped on") {
+  std::vector<char> bytes = read_file(fixture("mapsforge_with_data.map"));
+  // Zoom interval 0 (base 5, min 0, max 7) starts at byte 144 of the header.
+  REQUIRE(bytes.size() > 147);
+  REQUIRE(bytes[144] == 5);
+  REQUIRE(bytes[145] == 0);
+  REQUIRE(bytes[146] == 7);
+  bytes[146] = static_cast<char>(255);
+  const std::string path = temp_map("hog_max_zoom_255.map");
+  write_file(path, bytes);
+  MapsforgeSource m;
+  CHECK_FALSE(m.open(path));
+  Collect c;
+  m.ways_in(around({0.04, 0.04}, 0.04), mpp_for_zoom(6, 0), c);
+  CHECK(c.ways.empty());
+  std::filesystem::remove(path);
+}
+
+TEST_CASE("mapsforge: one bad byte anywhere never makes a read spin") {
+  // A half-downloaded or badly copied map must not freeze the unit. Every byte of the file is
+  // set to 0xFF in turn (a long varint, so counts and sizes become huge), and each view must
+  // still come back quickly. Before the point count was checked, one byte gave 137 million
+  // points and a view took seconds.
+  const std::vector<char> good = read_file(fixture("mapsforge_single_delta_encoding.map"));
+  REQUIRE(good.size() > 1000);
+  const std::string path = temp_map("hog_bad_byte.map");
+  double worst_ms = 0;
+  std::size_t worst_at = 0;
+  for (std::size_t i = 0; i < good.size(); ++i) {
+    if (good[i] == static_cast<char>(0xFF)) continue;
+    std::vector<char> bytes = good;
+    bytes[i] = static_cast<char>(0xFF);
+    write_file(path, bytes);
+    const auto t0 = std::chrono::steady_clock::now();
+    MapsforgeSource m;
+    if (m.open(path)) {
+      for (int zoom : {8, 11, 14}) {
+        Collect c;
+        m.ways_in(around({-0.05, 0.05}, 0.06), mpp_for_zoom(zoom, 0), c);
+      }
+    }
+    const double ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (ms > worst_ms) {
+      worst_ms = ms;
+      worst_at = i;
+    }
+  }
+  std::filesystem::remove(path);
+  INFO("slowest: byte " << worst_at << " took " << worst_ms << " ms");
+  CHECK(worst_ms < 100);
 }
