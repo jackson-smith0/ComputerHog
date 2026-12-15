@@ -251,3 +251,15 @@ TEST_CASE("a new ride starts the loaded route afresh") {
   CHECK_FALSE(e.navigator()->tracker().state().finished);
   CHECK_FALSE(e.navigator()->tracker().state().on_route_known);
 }
+
+TEST_CASE("charging passes through and survives reset") {
+  RideEngine e{UserProfile{}};
+  e.tick(0);
+  CHECK_FALSE(e.snapshot().charging);
+  e.set_charging(true);
+  e.tick(1000);
+  CHECK(e.snapshot().charging);
+  e.reset();
+  e.tick(2000);
+  CHECK(e.snapshot().charging);
+}

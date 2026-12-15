@@ -17,6 +17,7 @@
 #include "ui/app.hpp"
 #include "ui/field_view.hpp"
 #include "ui/layout.hpp"
+#include "ui/status_bar.hpp"
 
 #include <string>
 #include <vector>
@@ -898,4 +899,25 @@ TEST_CASE("ui: swiping the screen changes page") {
   CHECK(app.ride_screen().page_index() == 3);
 
   lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: the battery icon turns into a charging bolt while charging") {
+  make_display();
+  lv_obj_t* scr = lv_obj_create(nullptr);
+  hog::StatusBar bar{scr};
+  const hog::Palette& p = hog::palette(hog::ThemeMode::kLight);
+  hog::RideSnapshot s;
+  s.battery_pct = 71;
+  bar.set(s, 0, p);
+  CHECK(std::string(bar.battery_symbol()) == LV_SYMBOL_BATTERY_3);
+  s.charging = true;
+  bar.set(s, 0, p);
+  CHECK(std::string(bar.battery_symbol()) == LV_SYMBOL_CHARGE);
+  s.battery_pct = 5;  // low but charging: still the bolt
+  bar.set(s, 0, p);
+  CHECK(std::string(bar.battery_symbol()) == LV_SYMBOL_CHARGE);
+  s.charging = false;  // unplugged
+  bar.set(s, 0, p);
+  CHECK(std::string(bar.battery_symbol()) == LV_SYMBOL_BATTERY_EMPTY);
+  lv_obj_delete(scr);
 }

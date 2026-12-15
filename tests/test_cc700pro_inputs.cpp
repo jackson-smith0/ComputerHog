@@ -57,6 +57,19 @@ TEST_CASE("cc700: an all-zero rtc frame is still an rtc frame, marked invalid") 
   CHECK(m.rtc_raw[4] == 0x0C);
 }
 
+TEST_CASE("cc700: charge status frame from c606-oss HARDWARE.md") {
+  // A5 0C 6F F1 04 10 F0 02 00 00 00 00 00 00 on battery
+  const HelperFrame off = decode_helper_frame(frame(0x10, {0xF0, 0x02, 0x00, 0, 0, 0, 0, 0}));
+  REQUIRE(off.kind == HelperFrame::Kind::kChargeStatus);
+  CHECK(off.charge_status == 0);
+  const HelperFrame on = decode_helper_frame(frame(0x10, {0xF0, 0x02, 0x01, 0, 0, 0, 0, 0}));
+  REQUIRE(on.kind == HelperFrame::Kind::kChargeStatus);
+  CHECK(on.charge_status == 1);
+  // F0 with another sub byte is something else.
+  CHECK(decode_helper_frame(frame(0x10, {0xF0, 0x03, 0x01, 0, 0, 0, 0, 0})).kind ==
+        HelperFrame::Kind::kOther);
+}
+
 TEST_CASE("cc700: baro frame from c606-oss HARDWARE.md") {
   // F1 03, temperature AD 0B = 29.89 C, pressure BC 2B 92 00 = 957.9 hPa
   const auto f = frame(0x10, {0xF1, 0x03, 0xAD, 0x0B, 0xBC, 0x2B, 0x92, 0x00});

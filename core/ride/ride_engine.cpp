@@ -102,6 +102,7 @@ void RideEngine::reset() {
   fresh_engine.last_speed_ = last_speed_;
   fresh_engine.last_cadence_ = last_cadence_;
   fresh_engine.battery_pct_ = battery_pct_;
+  fresh_engine.charging_ = charging_;
   fresh_engine.clock_ref_ = clock_ref_;
   fresh_engine.snap_ = RideSnapshot{};
   // The route stays loaded, but the next ride starts it afresh: progress, finished and the
@@ -204,6 +205,7 @@ void RideEngine::rebuild(Millis now) {
     s.utc_s = clock_ref_->utc_s + (since >= 0 ? since / 1000 : 0);
   }
   s.battery_pct = battery_pct_;
+  s.charging = charging_;
 
   if (s.state != RideTimer::State::kIdle) {
     const bool open = s.state != RideTimer::State::kStopped;

@@ -17,12 +17,16 @@ namespace hog::cc700 {
 // One frame from the helper chip (the nRF), after the link checked its sync byte and CRC.
 // Layout: A5, N, 6F, dir, type, cmd, payload..., CRC16 (see board/board.h).
 struct HelperFrame {
-  enum class Kind { kOther, kKey, kBattery, kBaro, kRtc, kPowerAck };
+  enum class Kind { kOther, kKey, kBattery, kBaro, kRtc, kPowerAck, kChargeStatus };
   Kind kind = Kind::kOther;
   int key = 0;          // kKey: 0, 1 or 2
   int key_event = 0;    // kKey: 1 click, 4 long press (repeats while held), 5 release after long
   int battery_pct = 0;  // kBattery: 0 to 100
   int battery_mv = 0;
+  // kChargeStatus: the status byte of the 10 F0 02 frame the helper chip sends every 300 ms.
+  // c606-oss saw 0 on battery and thinks it is the charger state; anything else is taken as
+  // a charger being connected until the device shows otherwise.
+  int charge_status = 0;
   float temp_c = 0;     // kBaro
   float pressure_pa = 0;
   // kRtc: the helper chip's clock, UTC. rtc_raw holds the six ss mm hh dd MM yy bytes as
