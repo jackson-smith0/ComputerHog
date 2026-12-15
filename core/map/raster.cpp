@@ -172,9 +172,9 @@ void Canvas565::stroke(std::span<const MapPoint> pts, float width, std::uint16_t
       if (period == 0) {
         const MapPoint p = lerp(a, b, t0), q = lerp(a, b, t1);
         segment(p, q, r, c);
-        // Round joins for thick lines; thin ones still get their end pixels.
+        // Round joins for thick lines, one disc per point; thin ones still get their end pixels.
         const bool first = i == 0, last = i + 2 == pts.size();
-        if (t0 == 0 && (round || first)) disc(a, r, c);
+        if (t0 == 0 && first) disc(a, r, c);
         if (t1 == 1 && (round || last)) disc(b, r, c);
       } else if (len > 0) {
         // Walk the visible part dash by dash, starting at the right point of the period.

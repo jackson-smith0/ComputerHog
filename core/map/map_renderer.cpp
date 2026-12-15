@@ -37,20 +37,39 @@ class MapRenderer::Collector final : public MapWayVisitor {
       const std::size_t outer = w.rings.empty() ? n : std::min<std::size_t>(w.rings[0], n);
       if (!closed(w, outer)) return;
     }
-    Way rec{w.feature, static_cast<std::uint32_t>(r_.pts_.size()), static_cast<std::uint32_t>(n),
-            static_cast<std::uint32_t>(r_.rings_.size()), static_cast<std::uint32_t>(w.rings.size())};
-    if (!w.e6.empty()) {
-      for (std::size_t i = 0; i < n; ++i) r_.pts_.push_back(cam_.project_e6(w.e6[2 * i], w.e6[2 * i + 1]));
-    } else {
-      for (const LatLon& p : w.pts) r_.pts_.push_back(cam_.project(p));
+    const std::size_t first = r_.pts_.size(), first_ring = r_.rings_.size();
+    // Points closer than kMinStepPx to the last one kept add nothing at this scale, so they are
+    // dropped; each ring keeps its first and last point, so rings stay closed.
+    std::size_t start = 0;
+    const std::size_t nrings = w.rings.empty() ? 1 : w.rings.size();
+    for (std::size_t r = 0; r < nrings && start < n; ++r) {
+      const std::size_t len = w.rings.empty() ? n : std::min<std::size_t>(w.rings[r], n - start);
+      const std::size_t ring_at = r_.pts_.size();
+      for (std::size_t i = start; i < start + len; ++i) {
+        const MapPoint p = point(w, i);
+        if (i != start && i + 1 != start + len) {
+          const MapPoint& last = r_.pts_.back();
+          if (std::abs(p.x - last.x) < kMinStepPx && std::abs(p.y - last.y) < kMinStepPx) continue;
+        }
+        r_.pts_.push_back(p);
+      }
+      if (!w.rings.empty()) r_.rings_.push_back(static_cast<std::uint32_t>(r_.pts_.size() - ring_at));
+      start += len;
     }
-    r_.rings_.insert(r_.rings_.end(), w.rings.begin(), w.rings.end());
+    Way rec{w.feature, static_cast<std::uint32_t>(first),
+            static_cast<std::uint32_t>(r_.pts_.size() - first), static_cast<std::uint32_t>(first_ring),
+            static_cast<std::uint32_t>(r_.rings_.size() - first_ring)};
     r_.ways_.push_back(rec);
     ++st_.drawn;
     st_.points += rec.n_pts;
   }
 
  private:
+  static constexpr float kMinStepPx = 0.75f;
+  MapPoint point(const MapWay& w, std::size_t i) const {
+    return w.e6.empty() ? cam_.project(w.pts[i]) : cam_.project_e6(w.e6[2 * i], w.e6[2 * i + 1]);
+  }
+
   MapRenderer& r_;
   const MapCamera& cam_;
   bool dark_;

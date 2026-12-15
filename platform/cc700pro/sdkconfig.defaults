@@ -23,6 +23,8 @@ CONFIG_LOG_DEFAULT_LEVEL_INFO=y
 CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 
 CONFIG_FREERTOS_HZ=1000
+# Full speed: drawing the street map is CPU bound (about 1.5x faster than at 160 MHz).
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 # The app (ride engine, recorder, screens) is built and run from the main task.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384

@@ -191,6 +191,8 @@ MapView::MapView(lv_obj_t* parent, int w, int h) : RouteView(parent, w, h) {
   credit_ = text(map_, hog_text_12);
   lv_label_set_text(credit_, "\xC2\xA9 OpenStreetMap");
   lv_obj_align(credit_, LV_ALIGN_BOTTOM_RIGHT, -4, -2);
+  streets_->set_credit(credit_);  // shown with the streets, also when a drawing lands later
+  lv_obj_set_hidden(credit_, true);
 }
 
 void MapView::update(const RideSnapshot& s, const Navigator* nav, const Palette& p, Units u) {
@@ -235,8 +237,7 @@ void MapView::update(const RideSnapshot& s, const Navigator* nav, const Palette&
   // Streets under the route, with the same projection as map_geometry().
   const double rider_y = 3.0 * mh / 4.0;
   const bool dark = lv_color_eq(p.bg, palette(ThemeMode::kDark).bg);
-  const bool streets = streets_->show(*s.rider_pos, heading, rider_y / ahead, w_ / 2.0, rider_y, dark);
-  lv_obj_set_hidden(credit_, !streets);
+  streets_->show(*s.rider_pos, heading, rider_y / ahead, w_ / 2.0, rider_y, dark);
   lv_obj_set_style_text_color(credit_, p.text_muted, 0);
   for (const ScreenPoint& q : g.ridden) ridden_pts_.push_back({q.x, q.y});
   for (const ScreenPoint& q : g.ahead) ahead_pts_.push_back({q.x, q.y});

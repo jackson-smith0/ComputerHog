@@ -130,10 +130,45 @@ void switch_off() {
 }
 
 // Every street redraw on the map page, with how long it took (the PR 21 timing check).
+// Draws the street map on a task of its own, so the screen, keys and ride logic never wait for
+// it (ui/map_layer.hpp). Below the LVGL task's priority, on either core.
+class MapTask final : public hog::MapWorker {
+ public:
+  bool start() {
+    jobs_ = xQueueCreate(1, sizeof(Job));
+    return jobs_ != nullptr &&
+           xTaskCreatePinnedToCore(&MapTask::loop, "map", kStack, this, 1, &task_, tskNO_AFFINITY) == pdPASS;
+  }
+  bool run(void (*job)(void*), void* ctx) override {
+    const Job j{job, ctx};
+    return task_ != nullptr && xQueueSend(jobs_, &j, 0) == pdTRUE;
+  }
+  // Bytes of stack never used so far, to check kStack against real maps.
+  unsigned stack_left() const { return task_ ? uxTaskGetStackHighWaterMark(task_) : 0; }
+
+ private:
+  static constexpr std::uint32_t kStack = 12 * 1024;
+  struct Job {
+    void (*fn)(void*);
+    void* ctx;
+  };
+  static void loop(void* self) {
+    auto* t = static_cast<MapTask*>(self);
+    Job j;
+    for (;;) {
+      if (xQueueReceive(t->jobs_, &j, portMAX_DELAY) == pdTRUE) j.fn(j.ctx);
+    }
+  }
+  QueueHandle_t jobs_ = nullptr;
+  TaskHandle_t task_ = nullptr;
+};
+MapTask g_map_task;
+
 void log_map_render(const hog::MapRenderStats& st, std::uint32_t us) {
-  ESP_LOGI("map", "redraw %lu ms: %lu ways, %lu drawn, %lu points", static_cast<unsigned long>(us / 1000),
-           static_cast<unsigned long>(st.ways), static_cast<unsigned long>(st.drawn),
-           static_cast<unsigned long>(st.points));
+  ESP_LOGI("map", "redraw %lu ms: %lu ways, %lu drawn, %lu points; map task stack left %u B",
+           static_cast<unsigned long>(us / 1000), static_cast<unsigned long>(st.ways),
+           static_cast<unsigned long>(st.drawn), static_cast<unsigned long>(st.points),
+           g_map_task.stack_left());
 }
 
 // With a file named "benchmark" in computerhog/maps, times the street map on fixed
@@ -200,6 +235,11 @@ extern "C" void app_main(void) {
     if (n > 0) hog::set_map_source(&maps);
     hog::set_map_render_log(&log_map_render);
     run_map_benchmark_if_asked(maps, maps_dir);
+    if (g_map_task.start()) {
+      hog::set_map_worker(&g_map_task);
+    } else {
+      ESP_LOGW(TAG, "map task not started: streets are drawn in the UI loop");
+    }
   } else {
     ESP_LOGW(TAG, "no eMMC: rides are kept in memory only");
     storage = std::make_unique<hog::MemStorage>();
@@ -261,7 +301,8 @@ extern "C" void app_main(void) {
     // Settings > USB drive: the eMMC becomes a USB disk for copying maps; Done restarts.
     app.set_usb_drive(
         [] {
-          maps.close_files();  // nothing may stay open on the FAT that the computer takes over
+          hog::map_wait_idle();  // no drawing may be reading the maps (the UI lock keeps new ones out)
+          maps.close_files();    // nothing may stay open on the FAT that the computer takes over
           const esp_err_t err = usb_msc_enter();
           if (err == ESP_OK) return true;
           ESP_LOGW(TAG, "USB drive mode failed: %s", esp_err_to_name(err));
