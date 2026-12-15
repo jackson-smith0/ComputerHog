@@ -19,6 +19,7 @@
 #include "core/io/gpx.hpp"
 #include "core/nav/prompter.hpp"
 #include "core/nav/route_library.hpp"
+#include "core/net/wifi_manager.hpp"
 #include "core/record/recorder.hpp"
 #include "core/replay/replay.hpp"
 #include "core/sensors/sensor_manager.hpp"
@@ -26,6 +27,7 @@
 #include "core/ride/ride_engine.hpp"
 #include "core/settings/settings_file.hpp"
 #include "hal/buzzer.hpp"
+#include "hal/fake_wireless.hpp"
 #include "hal/input.hpp"
 #include "hal/mem_storage.hpp"
 #include "platform/host/dir_storage.hpp"
@@ -336,6 +338,10 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     hog::RideEngine engine{hog::UserProfile{}};
     hog::Replay replay{track};
     hog::App app{engine, m, 0, hog::default_pages(), &recorder};
+    hog::FakeWifiRadio wifi_radio;
+    hog::WifiManager wifi{wifi_radio, &storage};
+    hog::FakeUpdater updater;
+    app.set_wireless(&wifi, &updater);
     app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
     auto shot = [&](const char* name) {
       display.render();
@@ -371,6 +377,25 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     app.show_home();
     if (!shot("HOME")) return 1;
     app.open_settings();
+    // Wi-Fi: the networks found, typing the password for one, then joined; and Updates
+    // offering a newer release.
+    app.open_wifi();
+    wifi_radio.step();
+    app.tick(t);
+    app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // Hog Barn
+    app.keyboard_screen()->set_text("oinkoink");
+    if (!shot("PASSWORD")) return 1;
+    app.type_password("oinkoink");
+    wifi_radio.step();
+    app.tick(t);
+    if (!shot("WIFI")) return 1;
+    app.open_updates();
+    updater.set_status({hog::UpdateStage::kAvailable, "v0.5.0", 0, "", ""});
+    app.tick(t);
+    if (!shot("UPDATES")) return 1;
+    // Settings, joined to Wi-Fi: its icon is in the status bar.
+    app.open_settings();
+    app.tick(t);
     if (!shot("SETTINGS")) return 1;
     // The date and time page and the page that sets the clock by hand, in New York time.
     hog::DeviceSettings ds = app.device_settings();
@@ -414,7 +439,7 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     if (!shot("SENSORS")) return 1;
     app.set_sensors(nullptr);
   }
-  std::printf("wrote 22 flow screenshots to %s\n", o.out.c_str());
+  std::printf("wrote 26 flow screenshots to %s\n", o.out.c_str());
   return 0;
 }
 
@@ -721,6 +746,13 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
                    o.data_dir.c_str());
     }
   });
+  // Pretend Wi-Fi and updates: networks to join (the password for "Hog Barn" is oinkoink) and a
+  // newer release to install.
+  hog::FakeWifiRadio wifi_radio;
+  hog::WifiManager wifi{wifi_radio, &storage};
+  hog::FakeUpdater updater;
+  updater.running = "v0.4.0-sim";
+  app.set_wireless(&wifi, &updater);
   app.show_home();
   hog::ButtonDecoder buttons;
   std::unique_ptr<hog::PhoneBridge> bridge;
@@ -756,6 +788,8 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
     while (next_tick <= sim) {
       replay.advance_to(next_tick, engine);
       engine.tick(next_tick);
+      wifi_radio.step();
+      updater.step();
       app.tick(next_tick);
       next_tick += 1000;
     }

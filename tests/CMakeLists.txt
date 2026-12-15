@@ -36,6 +36,8 @@ add_executable(hog_tests
   test_transfer_service.cpp
   test_ws.cpp
   test_cc700pro_inputs.cpp
+  test_update.cpp
+  test_wifi_manager.cpp
   test_map_render.cpp
   test_mapsforge.cpp
   map_fixtures.cpp
@@ -104,6 +106,10 @@ if(Python3_FOUND)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/device/test_first_contact.py)
   add_test(NAME boot_log_script
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/device/test_boot_log.py)
+  # Wi-Fi update tools: key, signatures, and a push to a fake unit (skipped without cryptography).
+  add_test(NAME ota_tools
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/device/test_ota_tools.py)
+  set_tests_properties(ota_tools PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 if(HOG_BUILD_SIM)

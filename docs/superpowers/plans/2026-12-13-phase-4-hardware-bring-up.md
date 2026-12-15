@@ -13,6 +13,7 @@
 ## Global Constraints
 
 - Never `idf.py flash` and never write outside `ota_0` and `otadata`. Every device step must be undoable with `tools/device/flash_app.py --restore`.
+  (Since Dec 15, the firmware itself may also write `ota_1`, the empty slot, for updates over Wi-Fi: see `tools/ota/README.md`. `--restore` still brings the stock firmware back, since it rewrites `ota_0` and `otadata`.)
 - Nothing is written to a unit before `tools/device/first_contact.py` has passed on it and its backup folder is stored in two places.
 - Stay on ESP-IDF 5.4.2 (what c606-oss boots on this vendor bootloader) until a device test proves a newer one.
 - Files from c606-oss keep their header naming the source commit and what changed; `platform/cc700pro/board/README.md` stays in step.

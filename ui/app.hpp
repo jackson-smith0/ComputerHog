@@ -10,13 +10,16 @@
 #include "core/nav/route_library.hpp"
 #include "core/record/recorder.hpp"
 #include "core/ride/ride_engine.hpp"
+#include "core/net/wifi_manager.hpp"
 #include "core/sensors/sensor_manager.hpp"
 #include "core/settings/settings_file.hpp"
 #include "hal/backlight.hpp"
 #include "hal/buzzer.hpp"
 #include "hal/input.hpp"
+#include "hal/updater.hpp"
 #include "ui/choice_screen.hpp"
 #include "ui/home_screen.hpp"
+#include "ui/keyboard_screen.hpp"
 #include "ui/layout.hpp"
 #include "ui/ride_screen.hpp"
 #include "ui/settings_screen.hpp"
@@ -42,14 +45,18 @@ enum class AppMode {
   kSensorForget,
   kDateTime,
   kTimeZone,
-  kSetTime
+  kSetTime,
+  kWifi,         // the networks in range
+  kWifiNetwork,  // join or forget one
+  kPassword,     // typing its password
+  kUpdates
 };
 
 // Options of the ride menu, in order.
 enum class RideMenuItem { kRoutes, kSensors, kBrightness, kTheme, kClose };
 
 // Rows of the settings list, in order.
-enum class SettingsItem { kBrightness, kTheme, kDateTime, kRoutes, kSensors, kTurnOff };
+enum class SettingsItem { kBrightness, kTheme, kDateTime, kRoutes, kSensors, kWifi, kUpdates, kTurnOff };
 
 // Rows of the date and time page, in order.
 enum class DateTimeItem { kAuto, kSetTime, kZone, kClock };
@@ -95,6 +102,18 @@ class App {
   void set_on_settings_changed(std::function<void(const DeviceSettings&)> f) {
     on_settings_changed_ = std::move(f);
   }
+  // Wi-Fi and firmware updates, for the Wi-Fi and Updates settings. Either may be null (the
+  // rows then say "Not available").
+  void set_wireless(WifiManager* wifi, Updater* updater) {
+    wifi_ = wifi;
+    updater_ = updater;
+  }
+  // Opens the Wi-Fi networks page or the Updates page (from settings, or directly for tests).
+  void open_wifi();
+  void open_updates();
+  KeyboardScreen* keyboard_screen() { return keyboard_.get(); }
+  // Types into the password page and presses its tick key, as a rider would (for tests).
+  void type_password(const std::string& text);
   // Opens the date and time page (from Settings, or directly for tests and screenshots).
   void open_date_time();
   const LocalTime& local_time() const { return local_; }
@@ -201,6 +220,22 @@ class App {
   void handle_route_choice(ButtonEvent e, Millis now);
   void stop_navigation();
   bool follow(const std::string& path);
+  void handle_wireless(ButtonEvent e, Millis now);
+  void choose_wifi(int pick);
+  void choose_wifi_network(int pick);
+  void choose_update(int pick);
+  void open_wifi_network(const std::string& ssid);
+  void open_password(const std::string& ssid);
+  void close_password(bool join, const std::string& password);
+  // Draws the Wi-Fi or Updates page again when what it shows has changed.
+  void show_wireless_page(bool force);
+  std::vector<ChoiceOption> wifi_options(std::string& subtitle) const;
+  std::vector<ChoiceOption> update_options(std::string& subtitle) const;
+  std::string wifi_value() const;
+  // Wi-Fi is on only from opening the Wi-Fi or Updates page until leaving the settings, or
+  // while an update is being written.
+  void wireless_upkeep();
+  bool on_wireless_page() const;
 
   RideEngine& engine_;
   ThemeMode theme_;
@@ -223,6 +258,16 @@ class App {
   std::unique_ptr<HomeScreen> home_;
   std::unique_ptr<SettingsScreen> settings_;
   bool home_enabled_ = false;
+  WifiManager* wifi_ = nullptr;
+  Updater* updater_ = nullptr;
+  std::unique_ptr<KeyboardScreen> keyboard_;
+  std::string wifi_target_;              // the network on the join/forget page or the keyboard
+  std::vector<std::string> wifi_rows_;   // the network on each row of the Wi-Fi page
+  std::string shown_subtitle_;           // what the Wi-Fi or Updates page shows now
+  std::vector<ChoiceOption> shown_options_;
+  // A choice on Updates made while Wi-Fi was still joining, done once it has joined.
+  enum class PendingUpdate { kNone, kCheck, kListen };
+  PendingUpdate pending_update_ = PendingUpdate::kNone;
   Base base_ = Base::kRide;
   AppMode mode_ = AppMode::kRide;
   Backlight* backlight_ = nullptr;
