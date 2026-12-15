@@ -15,6 +15,7 @@
 #include "nav_fixtures.hpp"
 #include "core/ride/ride_engine.hpp"
 #include "core/util/geo.hpp"
+#include "hal/fake_ble_central.hpp"
 #include "hal/mem_storage.hpp"
 #include "ui/app.hpp"
 #include "ui/field_view.hpp"
@@ -1750,6 +1751,114 @@ TEST_CASE("ui: the status bar shows Wi-Fi only while joined") {
   wireless_second(app, radio, nullptr, t);
   CHECK(app.settings_screen()->status_bar().wifi_shown());
   CHECK(app.ride_screen().status_bar().wifi_shown());
+}
+
+TEST_CASE("ui: sensors pair from settings, connect, and can be forgotten") {
+  make_display();
+  hog::MemStorage st;
+  hog::FakeBleCentral radio;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::SensorManager sensors{radio, &st, engine};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_sensors(&sensors);
+  hog::Millis now = 0;
+  auto run = [&](int seconds) {
+    for (int i = 0; i < seconds * 10; ++i) {
+      now += 100;
+      sensors.poll(now);
+      if (now % 1000 == 0) {
+        engine.tick(now);
+        app.tick(now);
+      }
+    }
+  };
+  app.show_home();
+  app.open_settings();
+  const hog::SettingsScreen* s = app.settings_screen();
+  const int row = static_cast<int>(hog::SettingsItem::kSensors);
+  CHECK(s->value(row) == "None paired");
+  while (app.settings_screen()->selected() != row) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  const hog::ChoiceScreen* c = app.choice_screen();
+  REQUIRE(c->option_count() == 2);
+  CHECK(c->option_text(0) == "Add sensor");
+  CHECK(c->selected() == 0);
+  CHECK(c->subtitle() == "None paired yet.");
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kSensorSearch);
+  CHECK(sensors.searching());
+  CHECK(app.choice_screen()->option_text(0) == "Cancel");
+  run(2);  // the sensors are heard and listed
+  REQUIRE(app.mode() == hog::AppMode::kSensorSearch);
+  c = app.choice_screen();
+  REQUIRE(c->option_count() == 4);
+  CHECK(c->option_text(0) == "HRM-Dual:3F21");
+  CHECK(c->option_detail(0) == "Heart rate, strong signal");
+  CHECK(c->option_detail(1) == "Power, fair signal");
+  CHECK(c->selected() == 3);  // still on Cancel
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kLap);  // round to the strap
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  CHECK_FALSE(sensors.searching());
+  CHECK(app.choice_screen()->option_text(0) == "HRM-Dual:3F21");
+  run(2);
+  c = app.choice_screen();
+  REQUIRE(c != nullptr);
+  CHECK(c->option_detail(0) == "Heart rate, connected, battery 90%");
+  CHECK(c->subtitle() == "1 of 1 connected.");
+  lv_refr_now(nullptr);
+
+  // Forget it: Keep is highlighted first.
+  while (app.choice_screen()->selected() != 0) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kSensorForget);
+  CHECK(app.choice_screen()->selected() == 1);
+  press(app, hog::Key::kStart);  // Keep
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  CHECK(sensors.paired_count() == 1);
+  press(app, hog::Key::kStart);  // the strap again
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Forget
+  CHECK(sensors.paired_count() == 0);
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  press(app, hog::Key::kLap, hog::Press::kLong);  // back to the settings
+  REQUIRE(app.mode() == hog::AppMode::kSettings);
+  CHECK(app.settings_screen()->value(row) == "None paired");
+}
+
+TEST_CASE("ui: the ride menu opens the sensors mid-ride, and the ride buttons still work") {
+  make_display();
+  hog::FakeBleCentral radio;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::SensorManager sensors{radio, nullptr, engine};
+  hog::App app{engine, hog::ThemeMode::kLight};
+  app.set_sensors(&sensors);
+  press(app, hog::Key::kStart);  // start riding
+  app.open_ride_menu();
+  REQUIRE(app.mode() == hog::AppMode::kRideMenu);
+  CHECK(app.choice_screen()->option_detail(static_cast<int>(hog::RideMenuItem::kSensors)) ==
+        "None paired");
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+  lv_refr_now(nullptr);
+  tap(indev, finger, 120, 104 + 58 + 10 + 29);  // the second option, Sensors
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  lv_indev_delete(indev);
+  // A short Start pauses the ride as usual and closes the list.
+  press(app, hog::Key::kStart);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kPaused);
+
+  // Left open, the list closes by itself after 30 s.
+  app.tick(1000);
+  app.open_sensors();
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  app.tick(30000);
+  CHECK(app.mode() == hog::AppMode::kSensors);
+  app.tick(31000);
+  CHECK(app.mode() == hog::AppMode::kRide);
 }
 
 TEST_CASE("time: summer time in New York and Paris") {

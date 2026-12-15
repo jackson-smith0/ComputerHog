@@ -46,3 +46,15 @@ CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 # Marks a new image as on trial until the firmware confirms it (ota_confirm()). The vendor
 # bootloader may or may not act on it; ota_boot_guard() rolls back by itself either way.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Bluetooth LE sensors (NimBLE central). Up to 6 sensors can be paired; 4 links leave room for
+# the phone later. Nothing is kept in the vendor's NVS: pairings are in sensors.json on the eMMC
+# (no bonding) and the radio calibrates each time it starts.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=4
+CONFIG_BT_NIMBLE_NVS_PERSIST=n
+CONFIG_BT_NIMBLE_EXT_ADV=n
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
+# Wi-Fi and Bluetooth share the antenna (on by default with both radios; set so it shows).
+CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
