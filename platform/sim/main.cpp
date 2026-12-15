@@ -415,8 +415,7 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     radio.set_in_range(2, false);
     settle(20);
     app.open_sensors();
-    app.handle({hog::Key::kLap, hog::Press::kShort}, bt);  // from Add sensor round to the strap
-    app.handle({hog::Key::kLap, hog::Press::kShort}, bt);
+    app.handle({hog::Key::kLap, hog::Press::kShort}, bt);  // from the "+" round to the strap
     if (!shot("SENSORS")) return 1;
     app.set_sensors(nullptr);
   }

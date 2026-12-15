@@ -7,4 +7,9 @@ extern "C" {
 extern const lv_image_dsc_t sir_loin_badge_40;
 // A bicycle in white, 28 x 28, to tint with image recolour.
 extern const lv_image_dsc_t bike_icon_28;
+// Sensor kinds for the Sensors page, white, 28 x 28, to tint with image recolour: a heart,
+// a lightning bolt (power) and a chainring with its crank (speed and cadence).
+extern const lv_image_dsc_t heart_icon_28;
+extern const lv_image_dsc_t power_icon_28;
+extern const lv_image_dsc_t speed_cadence_icon_28;
 }

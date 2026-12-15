@@ -1780,18 +1780,19 @@ TEST_CASE("ui: sensors pair from settings, connect, and can be forgotten") {
   while (app.settings_screen()->selected() != row) press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);
   REQUIRE(app.mode() == hog::AppMode::kSensors);
-  const hog::ChoiceScreen* c = app.choice_screen();
-  REQUIRE(c->option_count() == 2);
-  CHECK(c->option_text(0) == "Add sensor");
-  CHECK(c->selected() == 0);
-  CHECK(c->subtitle() == "None paired yet.");
+  const hog::SensorsScreen* page = app.sensors_screen();
+  REQUIRE(page != nullptr);
+  REQUIRE(page->count() == 1);  // only the "+"
+  CHECK(page->name(0) == "Add sensor");
+  CHECK(page->selected() == 0);
+  CHECK(page->subtitle() == "None paired yet.");
   press(app, hog::Key::kStart);
   REQUIRE(app.mode() == hog::AppMode::kSensorSearch);
   CHECK(sensors.searching());
   CHECK(app.choice_screen()->option_text(0) == "Cancel");
   run(2);  // the sensors are heard and listed
   REQUIRE(app.mode() == hog::AppMode::kSensorSearch);
-  c = app.choice_screen();
+  const hog::ChoiceScreen* c = app.choice_screen();
   REQUIRE(c->option_count() == 4);
   CHECK(c->option_text(0) == "HRM-Dual:3F21");
   CHECK(c->option_detail(0) == "Heart rate, strong signal");
@@ -1802,27 +1803,32 @@ TEST_CASE("ui: sensors pair from settings, connect, and can be forgotten") {
   press(app, hog::Key::kStart);
   REQUIRE(app.mode() == hog::AppMode::kSensors);
   CHECK_FALSE(sensors.searching());
-  CHECK(app.choice_screen()->option_text(0) == "HRM-Dual:3F21");
+  REQUIRE(app.sensors_screen()->count() == 2);
+  CHECK(app.sensors_screen()->name(0) == "HRM-Dual:3F21");
+  CHECK(app.sensors_screen()->status(0) == "Searching");
   run(2);
-  c = app.choice_screen();
-  REQUIRE(c != nullptr);
-  CHECK(c->option_detail(0) == "Heart rate, connected, battery 90%");
-  CHECK(c->subtitle() == "1 of 1 connected.");
+  page = app.sensors_screen();
+  REQUIRE(page != nullptr);
+  CHECK(page->status(0) == "90%");
+  CHECK(page->subtitle() == "1 of 1 connected.");
+  CHECK(page->selected() == 1);  // still on the "+" after the redraw
   lv_refr_now(nullptr);
 
   // Forget it: Keep is highlighted first.
-  while (app.choice_screen()->selected() != 0) press(app, hog::Key::kLap);
+  while (app.sensors_screen()->selected() != 0) press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);
   REQUIRE(app.mode() == hog::AppMode::kSensorForget);
   CHECK(app.choice_screen()->selected() == 1);
   press(app, hog::Key::kStart);  // Keep
   REQUIRE(app.mode() == hog::AppMode::kSensors);
   CHECK(sensors.paired_count() == 1);
+  CHECK(app.sensors_screen()->selected() == 0);  // back on the strap
   press(app, hog::Key::kStart);  // the strap again
   press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);  // Forget
   CHECK(sensors.paired_count() == 0);
   REQUIRE(app.mode() == hog::AppMode::kSensors);
+  CHECK(app.sensors_screen()->count() == 1);
   press(app, hog::Key::kLap, hog::Press::kLong);  // back to the settings
   REQUIRE(app.mode() == hog::AppMode::kSettings);
   CHECK(app.settings_screen()->value(row) == "None paired");
@@ -2031,5 +2037,43 @@ TEST_CASE("ui: tapping - and + and Save on the time page") {
   tap(indev, finger, 180, 58 + 5 * 40 + 4 + 20);  // Save
   CHECK(app.mode() == hog::AppMode::kDateTime);
   CHECK(engine.snapshot().utc_s == hog::unix_from_utc(2027, 2, 27, 10, 0, 0));
+  lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: the sensors page shows a symbol per sensor, and taps work") {
+  make_display();
+  hog::MemStorage st;
+  hog::FakeBleCentral radio;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::SensorManager sensors{radio, &st, engine};
+  sensors.start_search();
+  for (hog::Millis t = 100; t <= 300; t += 100) sensors.poll(t);
+  for (std::size_t d = 0; d < 3; ++d) REQUIRE(sensors.pair(radio.devices()[d].address));
+  sensors.stop_search();
+  hog::App app{engine, hog::ThemeMode::kLight};
+  app.set_sensors(&sensors);
+  app.show_home();
+  app.open_settings();
+  app.open_sensors();
+  const hog::SensorsScreen* page = app.sensors_screen();
+  REQUIRE(page != nullptr);
+  REQUIRE(page->count() == 4);
+  CHECK(page->name(1) == "4iiii 77050");
+  CHECK(page->name(3) == "Add sensor");
+  CHECK(page->status(3).empty());
+  CHECK(page->selected() == 3);
+  lv_refr_now(nullptr);
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+  // The second symbol (power): cells are 72 wide from x 12, the disc 6 px into the cell at y 96.
+  tap(indev, finger, 12 + 72 + 36, 96 + 6 + 26);
+  REQUIRE(app.mode() == hog::AppMode::kSensorForget);
+  CHECK(app.choice_screen()->subtitle() == "4iiii 77050");
+  press(app, hog::Key::kStart);  // Keep
+  REQUIRE(app.mode() == hog::AppMode::kSensors);
+  CHECK(app.sensors_screen()->selected() == 1);
+  lv_refr_now(nullptr);
+  tap(indev, finger, 40, 42);  // the arrow by the title
+  CHECK(app.mode() == hog::AppMode::kSettings);
   lv_indev_delete(indev);
 }
