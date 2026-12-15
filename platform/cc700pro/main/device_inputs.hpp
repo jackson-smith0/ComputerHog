@@ -24,8 +24,7 @@ struct HelperFrame {
   int battery_pct = 0;  // kBattery: 0 to 100
   int battery_mv = 0;
   // kChargeStatus: the status byte of the 10 F0 02 frame the helper chip sends every 300 ms.
-  // c606-oss saw 0 on battery and thinks it is the charger state; anything else is taken as
-  // a charger being connected until the device shows otherwise.
+  // See charging_from_status for what it means.
   int charge_status = 0;
   float temp_c = 0;     // kBaro
   float pressure_pa = 0;
@@ -81,6 +80,10 @@ class WallClock {
   std::optional<Ref> gps_;
   std::optional<Ref> rtc_;
 };
+
+// c606-oss guessed the 10 F0 02 status byte was 0 on battery. On Jackson's CC700 Pro
+// (2026-12-15) it is the other way round: 0 while on the charger, nonzero on battery.
+inline bool charging_from_status(int charge_status) { return charge_status == 0; }
 
 // An RTC that was never set (a never-activated unit) reads some date in 2000 or so. Times
 // before 2026-01-01 or from 2100 on (a corrupted frame) are not shown; GNSS time replaces

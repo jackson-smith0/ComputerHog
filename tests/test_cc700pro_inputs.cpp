@@ -58,7 +58,7 @@ TEST_CASE("cc700: an all-zero rtc frame is still an rtc frame, marked invalid") 
 }
 
 TEST_CASE("cc700: charge status frame from c606-oss HARDWARE.md") {
-  // A5 0C 6F F1 04 10 F0 02 00 00 00 00 00 00 on battery
+  // A5 0C 6F F1 04 10 F0 02 00 00 00 00 00 00 (c606-oss example; the decode only, see below)
   const HelperFrame off = decode_helper_frame(frame(0x10, {0xF0, 0x02, 0x00, 0, 0, 0, 0, 0}));
   REQUIRE(off.kind == HelperFrame::Kind::kChargeStatus);
   CHECK(off.charge_status == 0);
@@ -68,6 +68,14 @@ TEST_CASE("cc700: charge status frame from c606-oss HARDWARE.md") {
   // F0 with another sub byte is something else.
   CHECK(decode_helper_frame(frame(0x10, {0xF0, 0x03, 0x01, 0, 0, 0, 0, 0})).kind ==
         HelperFrame::Kind::kOther);
+}
+
+TEST_CASE("cc700: charge status 0 means on the charger") {
+  // Seen on the unit: the bolt showed on battery and the plain battery on the charger while
+  // nonzero was read as charging.
+  CHECK(hog::cc700::charging_from_status(0));
+  CHECK_FALSE(hog::cc700::charging_from_status(1));
+  CHECK_FALSE(hog::cc700::charging_from_status(2));
 }
 
 TEST_CASE("cc700: baro frame from c606-oss HARDWARE.md") {
