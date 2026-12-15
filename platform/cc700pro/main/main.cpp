@@ -163,6 +163,7 @@ extern "C" void app_main(void) {
 
   hog::cc700::KeyTranslator keys;
   bool helper_alive = false;
+  bool rtc_seen = false;
   bool queried = false;
   hog::Millis last_power_on = -1000;
   hog::Millis next_tick = now_ms();
@@ -199,7 +200,17 @@ extern "C" void app_main(void) {
           break;
         case K::kBattery: engine.set_battery_pct(h.battery_pct); break;
         case K::kBaro: engine.on_baro({now, h.pressure_pa, h.temp_c}); break;
-        case K::kRtc: g_clock.set_from_rtc(h.rtc_unix_s, now); break;
+        case K::kRtc:
+          if (!rtc_seen) {
+            ESP_LOGI(TAG, "helper chip RTC: %lld (unix s)%s", static_cast<long long>(h.rtc_unix_s),
+                     hog::cc700::rtc_plausible(h.rtc_unix_s) ? "" : ", not set, ignored");
+            rtc_seen = true;
+          }
+          if (hog::cc700::rtc_plausible(h.rtc_unix_s)) {
+            g_clock.set_from_rtc(h.rtc_unix_s, now);
+            engine.set_clock(h.rtc_unix_s, now);
+          }
+          break;
         case K::kPowerAck:
           if (!helper_alive) ESP_LOGI(TAG, "helper chip answered the power-on command");
           helper_alive = true;

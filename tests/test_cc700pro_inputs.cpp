@@ -179,3 +179,10 @@ TEST_CASE("cc700: unix_from_civil") {
   CHECK_FALSE(unix_from_civil(2026, 13, 1, 0, 0, 0));
   CHECK_FALSE(unix_from_civil(2026, 1, 0, 0, 0, 0));
 }
+
+TEST_CASE("cc700: an RTC that was never set is not trusted") {
+  CHECK_FALSE(hog::cc700::rtc_plausible(*hog::cc700::unix_from_civil(2000, 1, 1, 0, 0, 0)));
+  CHECK_FALSE(hog::cc700::rtc_plausible(*hog::cc700::unix_from_civil(2025, 12, 31, 23, 59, 59)));
+  CHECK(hog::cc700::rtc_plausible(*hog::cc700::unix_from_civil(2026, 1, 1, 0, 0, 0)));
+  CHECK(hog::cc700::rtc_plausible(*hog::cc700::unix_from_civil(2026, 12, 15, 18, 0, 0)));
+}

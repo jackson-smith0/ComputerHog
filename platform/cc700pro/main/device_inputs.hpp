@@ -80,6 +80,11 @@ class WallClock {
   std::optional<Ref> rtc_;
 };
 
+// An RTC that was never set (a never-activated unit) reads some date in 2000 or so. Times
+// before 2026-01-01 are not shown; GNSS time replaces the RTC as soon as there is a fix.
+constexpr std::int64_t kEarliestPlausibleUtc = 1'767'225'600;
+inline bool rtc_plausible(std::int64_t unix_s) { return unix_s >= kEarliestPlausibleUtc; }
+
 // Unix seconds for a UTC calendar date and time (no range checks beyond the obvious).
 std::optional<std::int64_t> unix_from_civil(int year, int month, int day, int hour, int minute,
                                             int second);
