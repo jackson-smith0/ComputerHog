@@ -7,7 +7,7 @@ the CC700 Pro. Status: builds in CI, not yet run on a device. The bring-up steps
 | Folder | What is in it |
 |---|---|
 | `board/` | Board drivers from [c606-oss](https://github.com/HighwayStar/c606-oss) (GPL-3.0-or-later): display, backlight, touch, helper chip link, GNSS, eMMC, LVGL glue. See [board/README.md](board/README.md). |
-| `main/` | `app_main`: starts the drivers and feeds keys, GPS, barometer, battery and clock into the app. `device_inputs` and `fat_storage` have no ESP-IDF code and are unit tested on the host. |
+| `main/` | `app_main`: starts the drivers and feeds keys, GPS, barometer, battery and clock into the app. `device_inputs` and `fat_storage` have no ESP-IDF code and are unit tested on the host. `wifi_esp` (the radio), `https_fetch` (resumable HTTPS downloads to a slot or a file) and `ota_updater` (updates over Wi-Fi and the rollback guard) are the Wi-Fi side. |
 | `components/hog/` | Builds `core/`, `hal/` and `ui/` from the repo as one component, with the host build's warning flags. |
 | `components/tinyxml2/`, LVGL | Fetched at configure time at the commits pinned in `cmake/deps.cmake`, so the device draws with the same LVGL 9.6 as the simulator. |
 | `lv_conf/` | `ui/lv_conf.h` plus the two settings that differ on the device (C malloc into PSRAM, no SDL). |
@@ -40,6 +40,11 @@ stock firmware can always be put back.
 4. Logs: `idf.py -p PORT monitor` (or any serial terminal at the USB-C port).
 
 Back to stock: `python3 tools/device/flash_app.py -p PORT --restore backups/<folder>` (writes the saved `ota_0` and `otadata` back).
+
+Once ComputerHog is on the unit, later versions can also go on over Wi-Fi, into the other app slot
+(`ota_1`, or `ota_0` when running from `ota_1`): see [tools/ota/README.md](../../tools/ota/README.md).
+`flash_app.py` still writes `ota_0` and erases `otadata`, so a USB install always starts from `ota_0`
+whichever slot was running. Wi-Fi keeps nothing in the vendor's NVS.
 
 If the device hangs, hold all three buttons for a few seconds: the helper chip power-cycles the ESP32.
 

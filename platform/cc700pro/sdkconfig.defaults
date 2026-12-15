@@ -31,3 +31,18 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
 CONFIG_FATFS_API_ENCODING_UTF_8=y
+
+# Wi-Fi and updates over Wi-Fi (tools/ota/README.md).
+# The vendor's NVS partition is left alone: Wi-Fi keeps nothing there (the networks are in
+# wifi.json on the eMMC) and calibrates the radio each time it starts.
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n
+# Wi-Fi, lwIP and TLS buffers in PSRAM where they can be, to keep internal RAM for the display.
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+# Marks a new image as on trial until the firmware confirms it (ota_confirm()). The vendor
+# bootloader may or may not act on it; ota_boot_guard() rolls back by itself either way.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

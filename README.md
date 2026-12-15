@@ -18,8 +18,8 @@ regenerate them on x86-64 Linux, as CI uses. Images made on macOS or an ARM mach
 pixel and fail the check.
 
 Home, settings and switching off. The device starts on home: tap **Ride** or **Settings** (or move with
-**Lap** and choose with **Start**). Settings sets the brightness and theme, opens the route list and turns
-the device off. Holding **Power** anywhere asks before switching off, and saves a ride that is open.
+**Lap** and choose with **Start**). Settings sets the brightness and theme, opens the route list, joins
+Wi-Fi networks, installs firmware updates over Wi-Fi and turns the device off. Holding **Power** anywhere asks before switching off, and saves a ride that is open.
 During a ride, swipe down from the top of the screen for the ride menu: routes, sensors, brightness and
 theme, while the ride keeps recording. Start and Lap still pause and lap (and close the menu), and it
 closes by itself after 10 seconds, as "Turn off?" does.
@@ -27,6 +27,15 @@ closes by itself after 10 seconds, as "Turn off?" does.
 | Home | Home, dark | Settings | Turn off? | Ride menu |
 |---|---|---|---|---|
 | <img src="docs/screens/HOME-light.png" width="150" alt="Home screen with Ride and Settings"> | <img src="docs/screens/HOME-dark.png" width="150" alt="Home screen, dark theme"> | <img src="docs/screens/SETTINGS-dark.png" width="150" alt="Settings list"> | <img src="docs/screens/TURNOFF-dark.png" width="150" alt="Turn off question"> | <img src="docs/screens/MENU-dark.png" width="150" alt="Ride menu opened by a swipe down"> |
+
+Wi-Fi and updates ([tools/ota/README.md](tools/ota/README.md)): the radio is on only while these pages
+are open. Updates come from the latest GitHub release or from a computer on the same network
+(`tools/ota/push.py`), must be signed with your key, and roll back by themselves if the new
+firmware does not start.
+
+| Wi-Fi | Password | Updates | Wi-Fi, light |
+|---|---|---|---|
+| <img src="docs/screens/WIFI-dark.png" width="150" alt="Wi-Fi networks, one joined"> | <img src="docs/screens/PASSWORD-dark.png" width="150" alt="On-screen keyboard for a Wi-Fi password"> | <img src="docs/screens/UPDATES-dark.png" width="150" alt="Updates offering a newer release"> | <img src="docs/screens/WIFI-light.png" width="150" alt="Wi-Fi networks, light theme"> |
 
 Ride pages (swipe left or right to change page):
 

@@ -33,8 +33,13 @@ add_library(hog_core STATIC
   nav/navigator.cpp
   nav/prompter.cpp
   replay/replay.cpp
+  update/version.cpp
+  update/release_info.cpp
+  update/boot_guard.cpp
+  net/wifi_manager.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp
-  ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp)
+  ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp
+  ${PROJECT_SOURCE_DIR}/hal/fake_wireless.cpp)
 target_include_directories(hog_core PUBLIC ${PROJECT_SOURCE_DIR})
 hog_set_warnings(hog_core)
 target_link_libraries(hog_core PRIVATE tinyxml2::tinyxml2 cjson)
