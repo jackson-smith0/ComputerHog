@@ -37,6 +37,12 @@ add_library(hog_core STATIC
   update/release_info.cpp
   update/boot_guard.cpp
   net/wifi_manager.cpp
+  map/map_feature.cpp
+  map/map_style.cpp
+  map/map_source.cpp
+  map/map_camera.cpp
+  map/raster.cpp
+  map/map_renderer.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp
   ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp
   ${PROJECT_SOURCE_DIR}/hal/fake_wireless.cpp)

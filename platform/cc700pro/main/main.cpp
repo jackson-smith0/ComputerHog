@@ -256,7 +256,7 @@ extern "C" void app_main(void) {
           if (h.charge_status != charge_status) {
             ESP_LOGI(TAG, "helper chip charge status: %d", h.charge_status);
             charge_status = h.charge_status;
-            engine.set_charging(charge_status != 0);
+            engine.set_charging(hog::cc700::charging_from_status(charge_status));
           }
           break;
         case K::kPowerAck:
