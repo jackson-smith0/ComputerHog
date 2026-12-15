@@ -17,14 +17,9 @@ const char* battery_icon_for(std::optional<int> pct, bool charging) {
   return LV_SYMBOL_BATTERY_EMPTY;
 }
 
-std::string clock_text(const RideSnapshot& s, int utc_offset_min) {
+std::string clock_text(const RideSnapshot& s, const LocalTime& local) {
   if (!s.utc_s) return "--:--";
-  const long long day_s = 86400;
-  long long t = (*s.utc_s + static_cast<long long>(utc_offset_min) * 60) % day_s;
-  if (t < 0) t += day_s;
-  char buf[24];
-  std::snprintf(buf, sizeof buf, "%02lld:%02lld", t / 3600, (t / 60) % 60);
-  return buf;
+  return local.clock(*s.utc_s);
 }
 
 }  // namespace
@@ -69,8 +64,8 @@ StatusBar::StatusBar(lv_obj_t* parent) {
   lv_label_set_text(clock_, "");
 }
 
-void StatusBar::set(const RideSnapshot& s, int utc_offset_min, const Palette& p) {
-  const std::string clock = clock_text(s, utc_offset_min);
+void StatusBar::set(const RideSnapshot& s, const LocalTime& local, const Palette& p) {
+  const std::string clock = clock_text(s, local);
   if (clock != last_clock_) {
     lv_label_set_text(clock_, clock.c_str());
     last_clock_ = clock;

@@ -25,7 +25,7 @@ namespace hog {
 // Holds raw `this` in LVGL callbacks, so it is neither copyable nor movable.
 class RideScreen {
  public:
-  RideScreen(std::vector<PageLayout> pages, Units units, int utc_offset_min);
+  RideScreen(std::vector<PageLayout> pages, Units units, const LocalTime* local);
   ~RideScreen();
   RideScreen(const RideScreen&) = delete;
   RideScreen& operator=(const RideScreen&) = delete;
@@ -94,7 +94,7 @@ class RideScreen {
   std::vector<PageLayout> layouts_;  // the rider's pages
   bool auto_map_ = false;            // a default MAP page is shown before them
   Units units_;
-  int utc_offset_min_;
+  const LocalTime* local_;
   ThemeMode mode_ = ThemeMode::kDark;
   int page_ = 0;
 

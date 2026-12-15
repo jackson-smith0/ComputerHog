@@ -101,8 +101,18 @@ TEST_CASE("settings: a partial file keeps defaults for the rest") {
   CHECK(l.settings.profile.max_hr == 190);
 }
 
+namespace {
+// The device changing only the theme and brightness.
+std::optional<std::string> set_display(std::string_view original, bool dark, int brightness_pct) {
+  DeviceSettings d;
+  d.dark_theme = dark;
+  d.brightness_pct = brightness_pct;
+  return set_device_settings_in_json(original, d);
+}
+}  // namespace
+
 TEST_CASE("settings: saving the theme keeps everything else in the file") {
-  const auto out = set_display_in_settings_json(
+  const auto out = set_display(
       R"({"version": 1, "ftp_w": "abc", "colour": "red", "max_hr": 180, "theme": "light"})", true, 80);
   REQUIRE(out.has_value());
   const auto l = parse_settings_json(*out);
@@ -115,13 +125,13 @@ TEST_CASE("settings: saving the theme keeps everything else in the file") {
 }
 
 TEST_CASE("settings: the theme is not saved over a file that cannot be read") {
-  CHECK_FALSE(set_display_in_settings_json("{ftp_w: 250", true, 80).has_value());
-  CHECK_FALSE(set_display_in_settings_json(R"({"version": 2, "ftp_w": 300})", true, 80).has_value());
-  CHECK_FALSE(set_display_in_settings_json("[1, 2]", true, 80).has_value());
+  CHECK_FALSE(set_display("{ftp_w: 250", true, 80).has_value());
+  CHECK_FALSE(set_display(R"({"version": 2, "ftp_w": 300})", true, 80).has_value());
+  CHECK_FALSE(set_display("[1, 2]", true, 80).has_value());
 }
 
 TEST_CASE("settings: saving the theme with no file writes the defaults") {
-  const auto out = set_display_in_settings_json("", true, 80);
+  const auto out = set_display("", true, 80);
   REQUIRE(out.has_value());
   const auto l = parse_settings_json(*out);
   CHECK(l.errors.empty());
@@ -130,19 +140,19 @@ TEST_CASE("settings: saving the theme with no file writes the defaults") {
 }
 
 TEST_CASE("settings: saving the theme beside a key that differs only in case") {
-  const auto out = set_display_in_settings_json(R"({"version": 1, "Theme": "light"})", true, 80);
+  const auto out = set_display(R"({"version": 1, "Theme": "light"})", true, 80);
   REQUIRE(out.has_value());
   const auto l = parse_settings_json(*out);
   CHECK(l.settings.dark_theme);
   CHECK(out->find("\"Theme\"") != std::string::npos);  // the rider's own key is left alone
 
-  const auto again = set_display_in_settings_json(*out, false, 80);
+  const auto again = set_display(*out, false, 80);
   REQUIRE(again.has_value());
   CHECK_FALSE(parse_settings_json(*again).settings.dark_theme);
 }
 
 TEST_CASE("settings: saving the display sets the brightness too") {
-  const auto out = set_display_in_settings_json(R"({"version": 1, "brightness_pct": 20})", false, 100);
+  const auto out = set_display(R"({"version": 1, "brightness_pct": 20})", false, 100);
   REQUIRE(out.has_value());
   const auto l = parse_settings_json(*out);
   CHECK(l.errors.empty());
@@ -163,4 +173,54 @@ TEST_CASE("settings: whole-number settings refuse fractions") {
   CHECK(l.settings.utc_offset_min == 0);
   CHECK(has_error(l, "max_hr: 180.9 is not a whole number, using 190"));
   CHECK(l.errors.size() == 2);
+}
+
+TEST_CASE("settings: time zone, 12/24 hours, automatic time and the clock adjustment") {
+  const auto l = parse_settings_json(
+      R"({"version": 1, "time_zone": "America/New_York", "clock_24h": false, "time_auto": false,
+          "clock_adjust_s": -4740})");
+  CHECK(l.errors.empty());
+  CHECK(l.settings.time_zone == "America/New_York");
+  CHECK_FALSE(l.settings.clock_24h);
+  CHECK_FALSE(l.settings.time_auto);
+  CHECK(l.settings.clock_adjust_s == -4740);
+
+  const Settings d = parse_settings_json(R"({"version": 1})").settings;
+  CHECK(d.time_zone.empty());
+  CHECK(d.clock_24h);
+  CHECK(d.time_auto);
+  CHECK(d.clock_adjust_s == 0);
+
+  const auto bad = parse_settings_json(R"({"version": 1, "time_zone": "Mars/Olympus"})");
+  CHECK(bad.settings.time_zone.empty());
+  CHECK(has_error(bad, "time_zone: not a zone this device knows, using utc_offset_min"));
+}
+
+TEST_CASE("settings: the device saves its time settings and can drop the zone") {
+  DeviceSettings d;
+  d.time_zone = "Europe/Paris";
+  d.clock_24h = false;
+  d.time_auto = false;
+  d.clock_adjust_s = 120;
+  const auto out = set_device_settings_in_json(R"({"version": 1, "utc_offset_min": 60, "x": 1})", d);
+  REQUIRE(out.has_value());
+  const auto l = parse_settings_json(*out);
+  CHECK(l.settings.time_zone == "Europe/Paris");
+  CHECK_FALSE(l.settings.clock_24h);
+  CHECK_FALSE(l.settings.time_auto);
+  CHECK(l.settings.clock_adjust_s == 120);
+  CHECK(l.settings.utc_offset_min == 60);
+  CHECK(out->find("\"x\"") != std::string::npos);
+
+  d.time_zone.clear();
+  const auto again = set_device_settings_in_json(*out, d);
+  REQUIRE(again.has_value());
+  CHECK(again->find("time_zone") == std::string::npos);
+
+  Settings round;
+  round.time_zone = "Asia/Kolkata";
+  round.clock_adjust_s = -5;
+  const Settings back = parse_settings_json(write_settings_json(round)).settings;
+  CHECK(back.time_zone == "Asia/Kolkata");
+  CHECK(back.clock_adjust_s == -5);
 }

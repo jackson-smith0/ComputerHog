@@ -24,8 +24,9 @@ lv_obj_t* make_label(lv_obj_t* parent, const lv_font_t* font, const char* text) 
 
 }  // namespace
 
-SettingsScreen::SettingsScreen(std::vector<SettingsRow> rows, ThemeMode mode, int utc_offset_min)
-    : mode_(mode), utc_offset_min_(utc_offset_min), rows_(std::move(rows)) {
+SettingsScreen::SettingsScreen(std::string title, std::vector<SettingsRow> rows, ThemeMode mode,
+                               const LocalTime* local)
+    : mode_(mode), local_(local), rows_(std::move(rows)) {
   root_ = lv_obj_create(nullptr);
   lv_obj_remove_style_all(root_);
   lv_obj_set_scrollable(root_, false);
@@ -43,7 +44,7 @@ SettingsScreen::SettingsScreen(std::vector<SettingsRow> rows, ThemeMode mode, in
   lv_obj_add_event_cb(back_, on_clicked, LV_EVENT_CLICKED, this);
   back_icon_ = make_label(back_, &lv_font_montserrat_14, LV_SYMBOL_LEFT);
   lv_obj_align(back_icon_, LV_ALIGN_LEFT_MID, 14, 0);
-  title_ = make_label(back_, &hog_text_18, "Settings");
+  title_ = make_label(back_, &hog_text_18, title.c_str());
   lv_obj_align(title_, LV_ALIGN_LEFT_MID, 34, 0);
 
   list_ = lv_obj_create(root_);
@@ -93,7 +94,7 @@ void SettingsScreen::set_theme(ThemeMode mode) {
   paint();
 }
 
-void SettingsScreen::update(const RideSnapshot& s) { status_->set(s, utc_offset_min_, palette(mode_)); }
+void SettingsScreen::update(const RideSnapshot& s) { status_->set(s, *local_, palette(mode_)); }
 
 void SettingsScreen::set_value(int row, const std::string& value) {
   if (row < 0 || row >= row_count()) return;

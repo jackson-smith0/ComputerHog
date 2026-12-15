@@ -69,13 +69,9 @@ FormattedField short_distance(const char* label, const std::optional<double>& m,
   return f;
 }
 
-std::string clock_value(const std::optional<std::int64_t>& utc_s, int utc_offset_min) {
+std::string clock_value(const std::optional<std::int64_t>& utc_s, const LocalTime& local) {
   if (!utc_s) return kNone;
-  const long long local = *utc_s + static_cast<long long>(utc_offset_min) * 60;
-  const long long day = ((local % 86400) + 86400) % 86400;
-  char buf[8];
-  std::snprintf(buf, sizeof buf, "%02lld:%02lld", day / 3600, (day / 60) % 60);
-  return buf;
+  return local.clock(*utc_s);
 }
 
 FormattedField make(std::string label, std::string value, std::string unit) {
@@ -102,7 +98,7 @@ std::string format_duration(Millis ms) {
 
 FormattedField format_short_distance(double m, Units units) { return short_distance("", m, units); }
 
-FormattedField format_field(FieldId id, const RideSnapshot& s, Units u, int utc_offset_min) {
+FormattedField format_field(FieldId id, const RideSnapshot& s, Units u, const LocalTime& local) {
   FormattedField f;
   auto power = [&](const char* label, const std::optional<int>& v) {
     f.label = label;
@@ -131,7 +127,7 @@ FormattedField format_field(FieldId id, const RideSnapshot& s, Units u, int utc_
       f = make("ELAPSED", format_duration(s.elapsed_ms), "");
       break;
     case FieldId::kTimeOfDay:
-      f = make("CLOCK", clock_value(s.utc_s, utc_offset_min), "");
+      f = make("CLOCK", clock_value(s.utc_s, local), "");
       break;
     case FieldId::kAltitude:
       f = make("ALT", length_value(s.altitude_m, u), length_unit(u));
@@ -240,7 +236,7 @@ FormattedField format_field(FieldId id, const RideSnapshot& s, Units u, int utc_
       f = make("ASC LEFT", length_value(s.route_ascent_remaining_m, u), length_unit(u));
       break;
     case FieldId::kEta:
-      f = make("ARRIVE", clock_value(s.eta_utc_s, utc_offset_min), "");
+      f = make("ARRIVE", clock_value(s.eta_utc_s, local), "");
       break;
     case FieldId::kClimbRemaining:
       f = short_distance("CLIMB LEFT", s.climb_remaining_m, u);
