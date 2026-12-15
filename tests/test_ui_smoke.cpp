@@ -53,8 +53,11 @@ TEST_CASE("app builds and renders the first page") {
   CHECK(app.ride_screen().page_index() == 0);
   CHECK(app.theme() == hog::ThemeMode::kDark);
 
-  app.handle({hog::Key::kPower, hog::Press::kShort}, 0);  // Power is only power
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 0);  // Power is only power: sleep
   CHECK(app.ride_screen().page_index() == 0);
+  CHECK(app.asleep());
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 0);  // and wake
+  CHECK_FALSE(app.asleep());
   app.ride_screen().next_page();  // what a swipe does
   CHECK(app.ride_screen().page_index() == 1);
   app.handle({hog::Key::kLap, hog::Press::kShort}, 0);  // Idle: previous page
@@ -2032,4 +2035,115 @@ TEST_CASE("ui: tapping - and + and Save on the time page") {
   CHECK(app.mode() == hog::AppMode::kDateTime);
   CHECK(engine.snapshot().utc_s == hog::unix_from_utc(2027, 2, 27, 10, 0, 0));
   lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: Power press sleeps the display and the next press only wakes it") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  FakeBacklight light;
+  app.set_backlight(&light, 60);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 1000);  // start a ride
+  REQUIRE(engine.snapshot().state == hog::RideTimer::State::kRunning);
+
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 2000);
+  CHECK(app.asleep());
+  CHECK(light.set.back() == 0);
+
+  // Start on a dark screen wakes it and does not pause the ride.
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 3000);
+  CHECK_FALSE(app.asleep());
+  CHECK(light.set.back() == 60);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+
+  // During a ride the display stays on, however long nothing is pressed.
+  lv_tick_inc(5 * 60000);
+  app.tick(3000 + 5 * 60000);
+  CHECK_FALSE(app.asleep());
+
+  // A Power hold on a dark screen still asks to turn off.
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 400000);
+  REQUIRE(app.asleep());
+  app.handle({hog::Key::kPower, hog::Press::kLong}, 401000);
+  CHECK_FALSE(app.asleep());
+  CHECK(app.mode() == hog::AppMode::kPowerConfirm);
+}
+
+TEST_CASE("ui: display sleeps after a minute without input when no ride is running") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  FakeBacklight light;
+  app.set_backlight(&light, 80);
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+  app.show_home();
+  app.tick(0);
+  lv_tick_inc(59000);
+  app.tick(59000);
+  CHECK_FALSE(app.asleep());
+  app.handle({hog::Key::kLap, hog::Press::kShort}, 59000);  // a press starts the minute again
+  lv_tick_inc(30000);
+  app.tick(89000);
+  CHECK_FALSE(app.asleep());
+  lv_tick_inc(31000);
+  app.tick(120000);
+  CHECK(app.asleep());
+  CHECK(light.set.back() == 0);
+  CHECK(app.mode() == hog::AppMode::kHome);
+
+  // Touch is off while asleep: tapping where Settings is does nothing (twice, as a new finger's
+  // first press is never a click).
+  tap(indev, finger, 120, 244);
+  tap(indev, finger, 120, 244);
+  CHECK(app.mode() == hog::AppMode::kHome);
+  CHECK(app.asleep());
+
+  app.handle({hog::Key::kLap, hog::Press::kShort}, 121000);
+  CHECK_FALSE(app.asleep());
+  CHECK(light.set.back() == 80);
+  CHECK(app.mode() == hog::AppMode::kHome);
+  tap(indev, finger, 120, 244);  // awake, the same tap opens Settings
+  CHECK(app.mode() == hog::AppMode::kSettings);
+  lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: Power tap with Turn off? open, then a hold, asks again and does not turn off") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 1000);  // ride running
+  app.handle({hog::Key::kPower, hog::Press::kLong}, 2000);
+  REQUIRE(app.mode() == hog::AppMode::kPowerConfirm);
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 3000);  // sleep: the question closes
+  CHECK(app.asleep());
+  CHECK(app.mode() == hog::AppMode::kRide);
+  app.handle({hog::Key::kPower, hog::Press::kLong}, 4000);  // wakes and asks again
+  CHECK_FALSE(app.asleep());
+  CHECK(app.mode() == hog::AppMode::kPowerConfirm);
+  CHECK_FALSE(app.power_off_requested());
+  app.handle({hog::Key::kPower, hog::Press::kLong}, 5000);  // the answer, on a lit screen
+  CHECK(app.power_off_requested());
+}
+
+TEST_CASE("ui: a turn cue lights a sleeping display for a while") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(nav_route());
+  hog::App app{engine, hog::ThemeMode::kDark};
+  hog::Replay r = nav_replay();
+  nav_ride(app, engine, r, 0, 0);  // starts the ride
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 500);
+  REQUIRE(app.asleep());
+  int woke_at = -1;
+  for (int s = 1; s <= 560 && woke_at < 0; ++s) {
+    nav_ride(app, engine, r, s, s);
+    if (!app.asleep()) woke_at = s;
+  }
+  REQUIRE(woke_at > 0);  // the first turn cue
+  CHECK(woke_at > 500);   // about 200 m before the first right
+  nav_ride(app, engine, r, woke_at + 1, woke_at + 14);
+  CHECK_FALSE(app.asleep());
+  nav_ride(app, engine, r, woke_at + 15, woke_at + 15);
+  CHECK(app.asleep());  // dark again, as the rider left it
 }
