@@ -47,10 +47,11 @@ HelperFrame decode_helper_frame(std::span<const std::uint8_t> f) {
   } else if (cmd == 0x00 && p[0] == 0x53 && n >= 8) {
     // ss mm hh dd MM yy: the day shares its byte with other bits, the month counts from 0
     // and the year from 1900.
-    const auto t = unix_from_civil(1900 + p[7], p[6] + 1, p[5] & 0x1F, p[4], p[3], p[2]);
-    if (!t) return out;
     out.kind = HelperFrame::Kind::kRtc;
-    out.rtc_unix_s = *t;
+    for (int i = 0; i < 6; ++i) out.rtc_raw[i] = p[2 + i];
+    const auto t = unix_from_civil(1900 + p[7], p[6] + 1, p[5] & 0x1F, p[4], p[3], p[2]);
+    out.rtc_valid = t.has_value();
+    out.rtc_unix_s = t.value_or(0);
   } else if (cmd == kCmdSys && p[0] == 0xF1 && n >= 8 && p[1] == 0x03) {
     const auto raw_temp = static_cast<std::int16_t>(u16(p + 2));
     const std::uint32_t raw_pressure = u32(p + 4);  // 0.01 Pa

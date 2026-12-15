@@ -120,6 +120,18 @@ TEST_CASE("the clock comes from the RTC until GNSS time arrives") {
   CHECK(*e.snapshot().utc_s == 1'800'000'102);
 }
 
+TEST_CASE("an invalid fix with a time does not replace the RTC clock") {
+  // Indoors a receiver sends RMC with status V and a date and time it may not trust yet.
+  RideEngine e{UserProfile{}};
+  e.set_clock(1'800'000'000, 0);
+  GnssFix f = fix_at(1000, 0);
+  f.valid = false;
+  f.utc_s = 1'700'000'000;
+  e.on_gnss(f);
+  e.tick(2000);
+  CHECK(*e.snapshot().utc_s == 1'800'000'002);
+}
+
 TEST_CASE("the RTC clock survives reset") {
   RideEngine e{UserProfile{}};
   e.set_clock(1'800'000'000, 0);
