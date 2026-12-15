@@ -1121,3 +1121,80 @@ TEST_CASE("ui: tapping a choice chooses it") {
   CHECK(engine.navigator() != nullptr);
   lv_indev_delete(indev);
 }
+
+namespace {
+
+// Drags straight down from (120, y0) to (120, y1) in 20 px steps, then lifts the finger.
+void swipe_down(lv_indev_t* indev, FakeFinger& f, int32_t y0, int32_t y1) {
+  f.x = 120;
+  f.y = y0;
+  f.down = true;
+  lv_indev_read(indev);
+  for (int32_t y = y0; y < y1; y += 20) {
+    f.y = y + 20;
+    lv_tick_inc(10);
+    lv_indev_read(indev);
+  }
+  f.down = false;
+  lv_tick_inc(10);
+  lv_indev_read(indev);
+  lv_timer_handler();
+}
+
+}  // namespace
+
+TEST_CASE("ui: a swipe down from the top during a ride opens the ride menu") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  const hog::Millis t = ride_for(app, engine, 10);
+  lv_refr_now(nullptr);
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+
+  swipe_down(indev, finger, 150, 290);  // from the middle: nothing
+  CHECK(app.mode() == hog::AppMode::kRide);
+  swipe_down(indev, finger, 8, 200);  // from the status bar
+  REQUIRE(app.mode() == hog::AppMode::kRideMenu);
+  const hog::ChoiceScreen* menu = app.choice_screen();
+  REQUIRE(menu->option_count() == 5);
+  CHECK(menu->option_text(0) == "Routes");
+  CHECK(menu->option_detail(0) == "None");
+  CHECK(menu->option_text(1) == "Sensors");
+  CHECK(menu->option_detail(2) == "60%");
+  CHECK(menu->option_text(4) == "Close");
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);  // the ride goes on
+  lv_refr_now(nullptr);
+
+  press(app, hog::Key::kLap, hog::Press::kShort, t);
+  press(app, hog::Key::kLap, hog::Press::kShort, t);
+  press(app, hog::Key::kStart, hog::Press::kShort, t);  // Brightness
+  CHECK(app.brightness_pct() == 80);
+  REQUIRE(app.mode() == hog::AppMode::kRideMenu);
+  CHECK(app.choice_screen()->option_detail(2) == "80%");
+  CHECK(app.choice_screen()->selected() == 2);
+  press(app, hog::Key::kLap, hog::Press::kShort, t);
+  press(app, hog::Key::kStart, hog::Press::kShort, t);  // Theme
+  CHECK(app.theme() == hog::ThemeMode::kLight);
+  CHECK(app.choice_screen()->option_detail(3) == "Light");
+
+  // Routes: pick one and the ride page comes back, following it.
+  app.choice_screen();
+  press(app, hog::Key::kLap, hog::Press::kShort, t);
+  press(app, hog::Key::kLap, hog::Press::kShort, t);  // round to Routes
+  press(app, hog::Key::kStart, hog::Press::kShort, t);
+  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
+  press(app, hog::Key::kStart, hog::Press::kShort, t);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() != nullptr);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+
+  app.open_ride_menu();
+  CHECK(app.choice_screen()->option_detail(0) == "Following ComputerHog test route");
+  press(app, hog::Key::kLap, hog::Press::kLong, t);  // closes
+  CHECK(app.mode() == hog::AppMode::kRide);
+  lv_indev_delete(indev);
+}

@@ -35,6 +35,8 @@ StatusBar::StatusBar(lv_obj_t* parent) {
   lv_obj_set_size(bar_, LV_PCT(100), kStatusBarH);
   lv_obj_set_pos(bar_, 0, 0);
   lv_obj_set_style_bg_opa(bar_, LV_OPA_COVER, 0);
+  // Touches pass through to the screen, which may watch for a swipe down from here.
+  lv_obj_set_clickable(bar_, false);
 
   clock_ = lv_label_create(bar_);
   lv_obj_set_style_text_font(clock_, &hog_text_14, 0);
@@ -44,6 +46,7 @@ StatusBar::StatusBar(lv_obj_t* parent) {
   lv_obj_remove_style_all(right);
   lv_obj_set_scrollable(right, false);
   lv_obj_set_size(right, LV_SIZE_CONTENT, kStatusBarH);
+  lv_obj_set_clickable(right, false);
   lv_obj_set_flex_flow(right, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_column(right, 6, 0);

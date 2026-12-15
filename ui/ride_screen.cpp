@@ -12,10 +12,13 @@ constexpr int kScreenH = 320;
 constexpr int kGap = 2;
 constexpr int kDot = 6;
 
+// Not clickable: a touch on it reaches what is under it (a page, or the screen for a swipe down
+// from the top).
 lv_obj_t* plain_box(lv_obj_t* parent) {
   lv_obj_t* o = lv_obj_create(parent);
   lv_obj_remove_style_all(o);
   lv_obj_set_scrollable(o, false);
+  lv_obj_set_clickable(o, false);
   return o;
 }
 
@@ -30,6 +33,9 @@ RideScreen::RideScreen(std::vector<PageLayout> pages, Units units, int utc_offse
   lv_obj_set_style_bg_opa(root_, LV_OPA_COVER, 0);
 
   status_ = std::make_unique<StatusBar>(root_);
+  // A touch on the status bar reaches the screen: a swipe down from there opens the ride menu.
+  lv_obj_add_event_cb(root_, on_gesture, LV_EVENT_GESTURE, this);
+  lv_obj_add_event_cb(root_, on_pressed, LV_EVENT_PRESSED, this);
 
   pages_box_ = plain_box(root_);
   lv_obj_set_pos(pages_box_, 0, kStatusBarH);
@@ -95,6 +101,7 @@ void RideScreen::build_pages(const std::vector<PageLayout>& layouts) {
     // child object is the screen by default. Stop it here so on_gesture sees it.
     lv_obj_set_gesture_bubble(page.container, false);
     lv_obj_add_event_cb(page.container, on_gesture, LV_EVENT_GESTURE, this);
+    lv_obj_add_event_cb(page.container, on_pressed, LV_EVENT_PRESSED, this);
     page.view = make_route_view(layout.kind, page.container, kScreenW, route_view_height(page_h, kGap));
     for (const CellRect& rect : compute_cells(layout, kScreenW, page_h, kGap)) {
       page.fields.push_back(std::make_unique<FieldView>(page.container, rect));
@@ -143,11 +150,22 @@ RideScreen::~RideScreen() {
   if (root_ != nullptr) lv_obj_delete(root_);
 }
 
+void RideScreen::on_pressed(lv_event_t* e) {
+  auto* self = static_cast<RideScreen*>(lv_event_get_user_data(e));
+  lv_point_t p;
+  lv_indev_get_point(lv_indev_active(), &p);
+  self->press_y_ = p.y;
+}
+
 void RideScreen::on_gesture(lv_event_t* e) {
   auto* self = static_cast<RideScreen*>(lv_event_get_user_data(e));
   const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
   if (dir == LV_DIR_LEFT) self->next_page();
   if (dir == LV_DIR_RIGHT) self->prev_page();
+  if (dir == LV_DIR_BOTTOM && self->press_y_ < kPullDownZoneH && self->on_pull_down_) {
+    // Opening the menu loads another screen; this one stays, so it is safe inside the event.
+    self->on_pull_down_();
+  }
 }
 
 void RideScreen::show_page(int index) {

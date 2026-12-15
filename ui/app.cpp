@@ -49,6 +49,10 @@ App::App(RideEngine& engine, ThemeMode initial, int utc_offset_min, std::vector<
       routes_(routes),
       screen_(std::move(pages), engine.profile().units, utc_offset_min) {
   screen_.set_nav_source(&engine_);
+  screen_.set_on_pull_down([this] {
+    open_ride_menu();
+    refresh();
+  });
   screen_.set_theme(theme_);
   lv_screen_load(screen_.root());
   refresh();
@@ -81,6 +85,7 @@ void App::handle(ButtonEvent e, Millis now) {
     case AppMode::kEndPrompt:
     case AppMode::kDiscardConfirm:
     case AppMode::kPowerConfirm:
+    case AppMode::kRideMenu:
       handle_choice(e, now);
       break;
     case AppMode::kRoutePicker:
@@ -170,24 +175,12 @@ void App::choose_setting(int row, Millis /*now*/) {
     return;
   }
   switch (static_cast<SettingsItem>(row)) {
-    case SettingsItem::kBrightness: {
-      // Steps up, and from the brightest back to the dimmest.
-      int next = kBrightnessSteps[0];
-      for (int step : kBrightnessSteps) {
-        if (step > brightness_pct_) {
-          next = step;
-          break;
-        }
-      }
-      brightness_pct_ = next;
-      if (backlight_ != nullptr) backlight_->set_pct(brightness_pct_);
+    case SettingsItem::kBrightness:
+      step_brightness();
       settings_->set_value(row, std::to_string(brightness_pct_) + "%");
-      if (on_display_changed_) on_display_changed_(theme_, brightness_pct_);
       break;
-    }
     case SettingsItem::kTheme:
-      set_theme(theme_ == ThemeMode::kDark ? ThemeMode::kLight : ThemeMode::kDark);
-      if (on_display_changed_) on_display_changed_(theme_, brightness_pct_);
+      toggle_theme();
       break;
     case SettingsItem::kRoutes:
       open_route_picker();
@@ -200,8 +193,45 @@ void App::choose_setting(int row, Millis /*now*/) {
   }
 }
 
+void App::step_brightness() {
+  // Steps up, and from the brightest back to the dimmest.
+  int next = kBrightnessSteps[0];
+  for (int step : kBrightnessSteps) {
+    if (step > brightness_pct_) {
+      next = step;
+      break;
+    }
+  }
+  brightness_pct_ = next;
+  if (backlight_ != nullptr) backlight_->set_pct(brightness_pct_);
+  if (on_display_changed_) on_display_changed_(theme_, brightness_pct_);
+}
+
+void App::toggle_theme() {
+  set_theme(theme_ == ThemeMode::kDark ? ThemeMode::kLight : ThemeMode::kDark);
+  if (on_display_changed_) on_display_changed_(theme_, brightness_pct_);
+}
+
+void App::open_ride_menu() {
+  if (mode_ != AppMode::kRide && mode_ != AppMode::kRideMenu) return;
+  const int initial = choice_ && mode_ == AppMode::kRideMenu ? choice_->selected() : 0;
+  base_ = Base::kRide;
+  std::vector<ChoiceOption> options{
+      {"Routes", active_route_name_.empty() ? "None" : "Following " + active_route_name_},
+      {"Sensors", "Coming soon"},
+      {"Brightness", std::to_string(brightness_pct_) + "%"},
+      {"Theme", theme_ == ThemeMode::kDark ? "Dark" : "Light"},
+      {"Close", ""},
+  };
+  // The ride keeps going underneath, recording as usual.
+  auto next = std::make_unique<ChoiceScreen>("Ride menu", "The ride keeps recording.", std::move(options), -1, theme_,
+                                             "Tap, or Lap moves    hold Lap closes", initial);
+  load_choice(std::move(next), AppMode::kRideMenu);
+}
+
 void App::handle_choice(ButtonEvent e, Millis now) {
-  if (mode_ == AppMode::kPowerConfirm && e.key == Key::kLap && e.press == Press::kLong) {
+  if ((mode_ == AppMode::kPowerConfirm || mode_ == AppMode::kRideMenu) && e.key == Key::kLap &&
+      e.press == Press::kLong) {
     close_choice();
     return;
   }
@@ -237,6 +267,26 @@ void App::choose(int pick, Millis now) {
     case AppMode::kRouteReceived:
       if (pick == kNavigate) follow(received_path_);
       close_choice();
+      break;
+    case AppMode::kRideMenu:
+      switch (static_cast<RideMenuItem>(pick)) {
+        case RideMenuItem::kRoutes:
+          open_route_picker();
+          break;
+        case RideMenuItem::kSensors:
+          break;  // nothing to pair yet
+        case RideMenuItem::kBrightness:
+          step_brightness();
+          open_ride_menu();  // shows the new value
+          break;
+        case RideMenuItem::kTheme:
+          toggle_theme();
+          open_ride_menu();  // drawn again in the new theme
+          break;
+        case RideMenuItem::kClose:
+          close_choice();
+          break;
+      }
       break;
     case AppMode::kRoutePicker: {
       if (picker_has_stop_ && pick == 0) {

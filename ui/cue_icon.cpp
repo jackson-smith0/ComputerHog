@@ -57,6 +57,7 @@ CueIcon::CueIcon(lv_obj_t* parent, int size) : size_(size) {
   root_ = lv_obj_create(parent);
   lv_obj_remove_style_all(root_);
   lv_obj_set_scrollable(root_, false);
+  lv_obj_set_clickable(root_, false);
   lv_obj_set_size(root_, size, size);
 
   const int width = size >= 40 ? 6 : 4;
@@ -69,6 +70,7 @@ CueIcon::CueIcon(lv_obj_t* parent, int size) : size_(size) {
 
   ring_ = lv_obj_create(root_);
   lv_obj_remove_style_all(ring_);
+  lv_obj_set_clickable(ring_, false);
   lv_obj_set_size(ring_, size - 8, size - 8);
   lv_obj_center(ring_);
   lv_obj_set_style_radius(ring_, LV_RADIUS_CIRCLE, 0);

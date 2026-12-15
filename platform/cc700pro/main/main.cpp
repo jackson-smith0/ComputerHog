@@ -203,17 +203,16 @@ extern "C" void app_main(void) {
       nrf_link_send_gps_power(NRF_GPS_ON);
     }
 
+    // Taps run in the LVGL task and can start, pause, save or discard the ride, so everything
+    // below that touches the engine, the clock or the app holds the UI lock (it is recursive).
+    ui_lock();
     hog::cc700::HelperFrame h;
     while (xQueueReceive(g_frames, &h, 0) == pdTRUE) {
       using K = hog::cc700::HelperFrame::Kind;
       switch (h.kind) {
         case K::kKey:
           ESP_LOGI(TAG, "key %d event %d", h.key, h.key_event);
-          if (auto ev = keys.on_event(h.key, h.key_event, now)) {
-            ui_lock();
-            app.handle(*ev, now);
-            ui_unlock();
-          }
+          if (auto ev = keys.on_event(h.key, h.key_event, now)) app.handle(*ev, now);
           break;
         case K::kBattery: engine.set_battery_pct(h.battery_pct); break;
         case K::kBaro: engine.on_baro({now, h.pressure_pa, h.temp_c}); break;
@@ -254,10 +253,9 @@ extern "C" void app_main(void) {
         engine.on_gnss(fix);
       }
       engine.tick(now);
-      ui_lock();
       app.tick(now);
-      ui_unlock();
     }
+    ui_unlock();
     vTaskDelay(pdMS_TO_TICKS(20));
   }
 }

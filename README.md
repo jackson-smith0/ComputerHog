@@ -20,10 +20,12 @@ pixel and fail the check.
 Home, settings and switching off. The device starts on home: tap **Ride** or **Settings** (or move with
 **Lap** and choose with **Start**). Settings sets the brightness and theme, opens the route list and turns
 the device off. Holding **Power** anywhere asks before switching off, and saves a ride that is open.
+During a ride, swipe down from the top of the screen for the ride menu: routes, sensors, brightness and
+theme, while the ride keeps recording.
 
-| Home | Home, dark | Settings | Turn off? |
-|---|---|---|---|
-| <img src="docs/screens/HOME-light.png" width="180" alt="Home screen with Ride and Settings"> | <img src="docs/screens/HOME-dark.png" width="180" alt="Home screen, dark theme"> | <img src="docs/screens/SETTINGS-dark.png" width="180" alt="Settings list"> | <img src="docs/screens/TURNOFF-dark.png" width="180" alt="Turn off question"> |
+| Home | Home, dark | Settings | Turn off? | Ride menu |
+|---|---|---|---|---|
+| <img src="docs/screens/HOME-light.png" width="150" alt="Home screen with Ride and Settings"> | <img src="docs/screens/HOME-dark.png" width="150" alt="Home screen, dark theme"> | <img src="docs/screens/SETTINGS-dark.png" width="150" alt="Settings list"> | <img src="docs/screens/TURNOFF-dark.png" width="150" alt="Turn off question"> | <img src="docs/screens/MENU-dark.png" width="150" alt="Ride menu opened by a swipe down"> |
 
 Ride pages (swipe left or right to change page):
 
@@ -54,7 +56,8 @@ Navigation, riding the test route (a turn, off course, a climb, the route list a
 ## Navigation
 
 Export a route from Strava or RideWithGPS as GPX, TCX or FIT and put it in the `routes/` folder (or send it
-from your phone, below). Open **Settings**, then **Routes**, and tap a route (or move with **Lap** and pick
+from your phone, below). Open **Settings**, then **Routes** (or swipe down from the top during a ride and
+tap **Routes**), and tap a route (or move with **Lap** and pick
 with **Start**). The list
 shows each route's distance and climbing; "Stop navigation" ends the current one.
 
@@ -271,7 +274,8 @@ Keys stand in for the three buttons:
 | `2` | Lap | Lap during a ride, previous page otherwise; next option in lists | Next page during a ride, home otherwise |
 | `3` | Start | Start, pause or resume | End the ride: Save, Discard or Resume |
 
-Swiping left or right with the mouse changes pages, and clicking taps. The simulator starts on home.
+Swiping left or right with the mouse changes pages, a swipe down from the top opens the ride menu,
+and clicking taps. The simulator starts on home.
 `Esc` quits.
 
 Headless mode writes PNG screenshots of every page in both themes at the given ride seconds

@@ -333,6 +333,10 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
       if (t == 602000 && !shot("LAP")) return 1;
     }
     const hog::Millis t = end;
+    // The menu a swipe down from the top opens, then a long Lap closes it.
+    app.open_ride_menu();
+    if (!shot("MENU")) return 1;
+    app.handle({hog::Key::kLap, hog::Press::kLong}, t);
     app.handle({hog::Key::kStart, hog::Press::kLong}, t);
     if (!shot("END")) return 1;
     app.handle({hog::Key::kStart, hog::Press::kShort}, t);
@@ -350,7 +354,7 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     app.handle({hog::Key::kPower, hog::Press::kLong}, t);
     if (!shot("TURNOFF")) return 1;
   }
-  std::printf("wrote 16 flow screenshots to %s\n", o.out.c_str());
+  std::printf("wrote 18 flow screenshots to %s\n", o.out.c_str());
   return 0;
 }
 

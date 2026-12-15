@@ -37,6 +37,7 @@ NavBanner::NavBanner(lv_obj_t* parent, int x, int y, int w) {
   root_ = lv_obj_create(parent);
   lv_obj_remove_style_all(root_);
   lv_obj_set_scrollable(root_, false);
+  lv_obj_set_clickable(root_, false);  // swipes over it reach the page under it
   lv_obj_set_pos(root_, x, y);
   lv_obj_set_size(root_, w, kHeight);
   lv_obj_set_style_radius(root_, 14, 0);

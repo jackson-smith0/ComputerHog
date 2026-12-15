@@ -33,8 +33,12 @@ enum class AppMode {
   kSummary,
   kRoutePicker,
   kRouteReceived,
-  kPowerConfirm
+  kPowerConfirm,
+  kRideMenu
 };
+
+// Options of the ride menu, in order.
+enum class RideMenuItem { kRoutes, kSensors, kBrightness, kTheme, kClose };
 
 // Rows of the settings list, in order.
 enum class SettingsItem { kBrightness, kTheme, kRoutes, kSensors, kTurnOff };
@@ -57,6 +61,9 @@ class App {
   void open_settings();
   // Opens the route list over the current screen.
   void open_routes();
+  // The menu a swipe down from the top of a ride page opens: routes, sensors, brightness and
+  // theme without leaving the ride.
+  void open_ride_menu();
   // The backlight (may be null) and its level, one of kBrightnessSteps, set at once.
   void set_backlight(Backlight* backlight, int brightness_pct);
   int brightness_pct() const { return brightness_pct_; }
@@ -122,6 +129,8 @@ class App {
   void turn_off(Millis now);
   bool ride_open() const;
   void set_theme(ThemeMode mode);
+  void step_brightness();
+  void toggle_theme();
   std::string ride_detail() const;
   std::string route_value() const;
   void open_end_prompt();
