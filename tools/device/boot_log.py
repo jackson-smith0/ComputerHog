@@ -38,13 +38,15 @@ def open_port(serial_mod, port_name):
 
 
 def _quiet(fn, serial_mod):
+    """Run fn, ignoring the port dropping off the bus. Returns the error, if any."""
     try:
         fn()
-    except (OSError, serial_mod.SerialException):
-        pass  # the port drops off the bus once the reset takes hold
+    except (OSError, serial_mod.SerialException) as e:
+        return e
+    return None
 
 
-def reset(port_name, serial_mod, sleep=time.sleep):
+def reset(port_name, serial_mod, sleep=time.sleep, warn=print):
     """Pulse RTS with DTR held low: EN low for 0.2 s, IO0 high, so the chip runs its app.
     Only the open may fail; the port can vanish as soon as the reset is asserted."""
     p = open_port(serial_mod, port_name)
@@ -55,7 +57,9 @@ def reset(port_name, serial_mod, sleep=time.sleep):
     def release():
         p.rts = False
 
-    _quiet(assert_reset, serial_mod)
+    err = _quiet(assert_reset, serial_mod)
+    if err is not None:
+        warn(f"warning: could not restart the unit ({err}); recording anyway")
     sleep(0.2)
     _quiet(release, serial_mod)
     _quiet(p.close, serial_mod)
@@ -91,6 +95,9 @@ def capture(port_name, serial_mod, out, seconds, clock=time.monotonic, sleep=tim
                     line, buf = buf.split(b"\n", 1)
                     emit(line)
         except (OSError, serial_mod.SerialException):
+            if buf:  # keep the old boot's unfinished line apart from the new boot's first
+                emit(buf)
+                buf = b""
             sleep(0.1)  # the unit restarted or was unplugged: wait and reopen
         finally:
             _quiet(p.close, serial_mod)
