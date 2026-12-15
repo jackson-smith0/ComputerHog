@@ -25,6 +25,29 @@ TEST_CASE("update: versions as git describes them") {
   CHECK_FALSE(parse_firmware_version(""));
 }
 
+TEST_CASE("update: a signed image must be newer and match its release") {
+  // Pushed from a computer: newer than the one running.
+  CHECK(image_version_problem("v0.5.0", "v0.4.0", "") == "");
+  CHECK(image_version_problem("v0.4.0-3-gabc1234", "v0.4.0", "") == "");
+  CHECK(image_version_problem("v0.4.0-3-gabc1234-dirty", "v0.4.0-2-gfff0000", "") == "");
+  // An old release or the same build again is refused, even with a good signature.
+  CHECK(image_version_problem("v0.3.0", "v0.4.0", "") == "v0.3.0 is not newer than v0.4.0. Go back over USB");
+  CHECK(image_version_problem("v0.4.0", "v0.4.0", "") != "");
+  CHECK(image_version_problem("v0.4.0", "v0.4.0-1-gabc1234", "") != "");
+  // Test builds named by hand or by bare commit hash carry no order, so they can't be pushed.
+  CHECK(image_version_problem("wifi-push-test-2", "v0.4.0", "") == "wifi-push-test-2 is not a release version");
+  CHECK(image_version_problem("9a68766", "v0.4.0", "") != "");
+  CHECK(image_version_problem("", "v0.4.0", "") == "No version is not a release version");
+  // A development build running takes any release version.
+  CHECK(image_version_problem("v0.1.0", "8cdc16e", "") == "");
+
+  // Downloaded from a GitHub release: exactly that release's version, and newer.
+  CHECK(image_version_problem("v0.5.0", "v0.4.0", "v0.5.0") == "");
+  CHECK(image_version_problem("v0.3.0", "v0.4.0", "v0.5.0") == "Release v0.5.0 holds v0.3.0");
+  CHECK(image_version_problem("v0.5.0-1-gabc1234", "v0.4.0", "v0.5.0") != "");
+  CHECK(image_version_problem("v0.4.0", "v0.4.0", "v0.4.0") != "");
+}
+
 TEST_CASE("update: only a newer release is offered") {
   CHECK(is_newer_release("v0.5.0", "v0.4.0"));
   CHECK(is_newer_release("v0.10.0", "v0.9.3"));

@@ -29,6 +29,7 @@ TEST_CASE("wifi: wifi.json round trip, skipping bad entries") {
     {"ssid":"","password":"x"},
     {"ssid":"ThisNameIsLongerThanThirtyTwoBytes!","password":"x"},
     {"ssid":"NoPassword"},
+    {"ssid":"LongKey","password":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
     {"ssid":7,"password":"x"}]})");
   REQUIRE(out.size() == 1);
   CHECK(out[0].ssid == "Good");

@@ -25,4 +25,13 @@ std::optional<FirmwareVersion> parse_firmware_version(std::string_view text);
 // cannot be read (a development build) is older than every release.
 bool is_newer_release(std::string_view candidate, std::string_view running);
 
+// Why a signed image that has just been written must not be set to start, or empty when it may.
+// A valid signature alone is not enough: every release and test build ever signed stays valid,
+// so an old one could be sent to the unit again. `image` is the version inside the image,
+// `running` the version running now and `release_tag` the GitHub release it was downloaded
+// from, empty for an image pushed from a computer. A downloaded image must carry its release's
+// version; any image must be newer than the one running. Going back is a USB install.
+std::string image_version_problem(std::string_view image, std::string_view running,
+                                  std::string_view release_tag);
+
 }  // namespace hog

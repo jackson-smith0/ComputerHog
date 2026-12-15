@@ -28,10 +28,10 @@ closes by itself after 10 seconds, as "Turn off?" does.
 |---|---|---|---|---|
 | <img src="docs/screens/HOME-light.png" width="150" alt="Home screen with Ride and Settings"> | <img src="docs/screens/HOME-dark.png" width="150" alt="Home screen, dark theme"> | <img src="docs/screens/SETTINGS-dark.png" width="150" alt="Settings list"> | <img src="docs/screens/TURNOFF-dark.png" width="150" alt="Turn off question"> | <img src="docs/screens/MENU-dark.png" width="150" alt="Ride menu opened by a swipe down"> |
 
-Wi-Fi and updates ([tools/ota/README.md](tools/ota/README.md)): the radio is on only while these pages
-are open. Updates come from the latest GitHub release or from a computer on the same network
-(`tools/ota/push.py`), must be signed with your key, and roll back by themselves if the new
-firmware does not start.
+Wi-Fi and updates ([tools/ota/README.md](tools/ota/README.md)): the radio is on only in Settings, never
+during a ride. Updates come from the latest GitHub release or from a computer on the same network
+(`tools/ota/push.py`), must be signed with your key and newer than the version running, and roll
+back by themselves if the new firmware does not start.
 
 | Wi-Fi | Password | Updates | Wi-Fi, light |
 |---|---|---|---|

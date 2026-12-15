@@ -797,6 +797,10 @@ bool App::on_wireless_page() const {
 }
 
 void App::wireless_upkeep() {
+  // A ride wins over a download still running from Settings: stop it so Wi-Fi goes off.
+  if (updater_ != nullptr && base_ == Base::kRide && updater_->status().stage == UpdateStage::kDownloading) {
+    updater_->cancel();
+  }
   const bool busy = updater_ != nullptr && updater_->busy();
   if (updater_ != nullptr && mode_ != AppMode::kUpdates &&
       updater_->status().stage == UpdateStage::kListening) {

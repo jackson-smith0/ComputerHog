@@ -43,6 +43,8 @@ class Updater {
   virtual void install() = 0;
   // Starts or stops accepting an image from the computer (stopping does nothing mid-transfer).
   virtual void listen(bool on) = 0;
+  // Stops a GitHub download (a push can only be stopped from the computer). Ends in kFailed.
+  virtual void cancel() = 0;
   // Starts the installed firmware.
   virtual void restart() = 0;
   virtual UpdateStatus status() const = 0;

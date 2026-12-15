@@ -49,6 +49,7 @@ class FakeUpdater : public Updater {
   void install() override;
   void listen(bool on) override;
   void restart() override { restarted = true; }
+  void cancel() override;
   UpdateStatus status() const override { return status_; }
   // Moves a check or download on: a check answers, a download goes 50 % at a time.
   void step();

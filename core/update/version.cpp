@@ -60,4 +60,19 @@ bool is_newer_release(std::string_view candidate, std::string_view running) {
          std::tie(r->major, r->minor, r->patch, r->commits_after);
 }
 
+std::string image_version_problem(std::string_view image, std::string_view running,
+                                  std::string_view release_tag) {
+  const std::string img(image);
+  if (!release_tag.empty() && image != release_tag) {
+    return "Release " + std::string(release_tag) + " holds " + (img.empty() ? "no version" : img);
+  }
+  if (!parse_firmware_version(image)) {
+    return (img.empty() ? std::string("No version") : img) + " is not a release version";
+  }
+  if (!is_newer_release(image, running)) {
+    return img + " is not newer than " + std::string(running) + ". Go back over USB";
+  }
+  return "";
+}
+
 }  // namespace hog

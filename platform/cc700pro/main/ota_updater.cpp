@@ -95,8 +95,9 @@ class OtaSink : public DownloadSink {
     return start();
   }
 
-  // Checks everything and sets the image to start next time. Empty on success.
-  std::string finish(const std::vector<std::uint8_t>& sig, std::string& version) {
+  // Checks everything and sets the image to start next time. Empty on success. `release_tag`
+  // is the GitHub release it came from, empty for a push (see image_version_problem).
+  std::string finish(const std::vector<std::uint8_t>& sig, const std::string& release_tag, std::string& version) {
     if (!active_) return "Nothing received";
     if (written_ != size_) return "Incomplete";
     std::uint8_t hash[32];
@@ -114,6 +115,11 @@ class OtaSink : public DownloadSink {
     if (esp_ota_get_partition_description(part_, &desc) != ESP_OK ||
         std::strncmp(desc.project_name, kProjectName, sizeof desc.project_name) != 0) {
       return "Not ComputerHog firmware";
+    }
+    const std::string old = image_version_problem(desc.version, esp_app_get_description()->version, release_tag);
+    if (!old.empty()) {
+      ESP_LOGW(TAG, "refused %s: %s", desc.version, old.c_str());
+      return old;
     }
     if (esp_ota_set_boot_partition(part_) != ESP_OK) return "Could not set it to start";
     version = desc.version;
@@ -234,6 +240,7 @@ bool OtaUpdater::start_job(UpdateStage stage, void (*task)(void*)) {
     status_.percent = 0;
     status_.message.clear();
   }
+  cancel_ = false;
   if (xTaskCreate(task, "ota_job", kJobStack, this, 5, nullptr) != pdPASS) {
     set(UpdateStage::kFailed, "", "Out of memory");
     return false;
@@ -312,22 +319,26 @@ void OtaUpdater::run_install() {
     return;
   }
   FetchOptions o;
+  o.cancel = &cancel_;
   o.progress = [&](std::uint64_t have, std::uint64_t) {
     set_percent(static_cast<int>(have * 100 / rel.firmware_size));
   };
   r = https_fetch(rel.firmware_url, sink, o);
   if (!r.ok) {
-    set(UpdateStage::kFailed, "", "Download: " + r.error);
+    set(UpdateStage::kFailed, "", cancel_ ? "Download stopped for the ride" : "Download: " + r.error);
     return;
   }
   std::string version;
-  const std::string bad = sink.finish(std::vector<std::uint8_t>(sig_text.begin(), sig_text.end()), version);
+  const std::string bad =
+      sink.finish(std::vector<std::uint8_t>(sig_text.begin(), sig_text.end()), rel.tag, version);
   if (!bad.empty()) {
     set(UpdateStage::kFailed, "", bad);
     return;
   }
   set(UpdateStage::kInstalled, version);
 }
+
+void OtaUpdater::cancel() { cancel_ = true; }
 
 void OtaUpdater::restart() {
   ESP_LOGI(TAG, "restarting into the new firmware");
@@ -338,6 +349,8 @@ void OtaUpdater::restart() {
 
 void OtaUpdater::listen(bool on) {
   if (!on) {
+    // Leaving kListening under the lock makes a push that arrives from here on get 409 at once
+    // (receive() checks the stage first), so httpd_stop() never waits for a whole transfer.
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (status_.stage == UpdateStage::kReceiving) return;  // the handler is running
@@ -454,7 +467,7 @@ esp_err_t OtaUpdater::receive(httpd_req_t* req) {
     set_percent(static_cast<int>(static_cast<std::uint64_t>(size - left) * 100 / size));
   }
   std::string version;
-  problem = sink.finish(sig, version);
+  problem = sink.finish(sig, "", version);
   if (!problem.empty()) return fail(problem);
   set(UpdateStage::kInstalled, version);
   const std::string reply = "Installed " + version + ". Restart it from Settings > Updates on the unit.\n";

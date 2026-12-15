@@ -1614,6 +1614,44 @@ TEST_CASE("ui: Updates checks GitHub, downloads and offers a restart") {
   CHECK(up.restarted);
 }
 
+TEST_CASE("ui: starting a ride stops a GitHub download and turns Wi-Fi off") {
+  make_display();
+  hog::MemStorage st;
+  const std::string json = hog::write_wifi_json({{"Hog Barn", "oinkoink"}});
+  st.write_atomic("wifi.json", std::vector<std::uint8_t>(json.begin(), json.end()));
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, &st};
+  hog::FakeUpdater up;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_wireless(&wifi, &up);
+  app.show_home();
+  app.open_settings();
+  app.open_updates();
+  hog::Millis t = 0;
+  wireless_second(app, radio, &up, t);
+  wireless_second(app, radio, &up, t);
+  press(app, hog::Key::kStart);  // Check for update
+  wireless_second(app, radio, &up, t);
+  press(app, hog::Key::kStart);  // Install v0.5.0
+  wireless_second(app, radio, &up, t);
+  REQUIRE(up.status().stage == hog::UpdateStage::kDownloading);
+  press(app, hog::Key::kLap, hog::Press::kLong);  // Settings
+  press(app, hog::Key::kLap, hog::Press::kLong);  // Home
+  REQUIRE(app.mode() == hog::AppMode::kHome);
+  t += 1000;
+  app.tick(t);
+  CHECK(radio.powered);  // home still lets the download finish
+  if (app.home_screen()->selected() != hog::HomeScreen::kRide) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Ride
+  REQUIRE(app.mode() == hog::AppMode::kRide);
+  t += 1000;
+  app.tick(t);
+  CHECK(up.status().stage == hog::UpdateStage::kFailed);
+  CHECK(up.status().message == "Download stopped for the ride");
+  CHECK_FALSE(radio.powered);
+}
+
 TEST_CASE("ui: Updates without Wi-Fi goes to the Wi-Fi page; listening stops on leaving") {
   make_display();
   hog::FakeWifiRadio radio;

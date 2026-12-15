@@ -76,6 +76,12 @@ void FakeUpdater::listen(bool on) {
   }
 }
 
+void FakeUpdater::cancel() {
+  if (status_.stage == UpdateStage::kDownloading) {
+    status_ = UpdateStatus{UpdateStage::kFailed, "", 0, "", "Download stopped for the ride"};
+  }
+}
+
 void FakeUpdater::step() {
   switch (status_.stage) {
     case UpdateStage::kChecking:

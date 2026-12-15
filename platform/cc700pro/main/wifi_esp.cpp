@@ -138,7 +138,7 @@ void EspWifiRadio::connect(const std::string& ssid, const std::string& password)
   wifi_config_t cfg{};
   std::memcpy(cfg.sta.ssid, ssid.data(), std::min(ssid.size(), sizeof cfg.sta.ssid));
   std::memcpy(cfg.sta.password, password.data(), std::min(password.size(), sizeof cfg.sta.password - 1));
-  cfg.sta.threshold.authmode = password.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA_PSK;
+  cfg.sta.threshold.authmode = password.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
   cfg.sta.pmf_cfg.capable = true;
   cfg.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
   cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;

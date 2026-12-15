@@ -14,9 +14,10 @@ joins, the keyboard key or a long Lap goes back). Joined networks are remembered
 `computerhog/wifi.json` on the eMMC; nothing goes into the vendor's NVS). Tap a saved network to
 join it, type a new password or forget it.
 
-The radio is on only while the Wi-Fi or Updates page is open (and while an update is being
-written), so it never runs during a ride. Opening either page joins the strongest saved network
-in range by itself.
+The radio comes on when the Wi-Fi or Updates page opens and stays on until you leave Settings
+(or, after leaving, until an update has been written). Starting a ride stops a GitHub download
+that is still running, so the radio never runs during a ride. Opening either page joins the
+strongest saved network in range by itself.
 
 **Settings > Updates** shows the version running and two ways to update:
 
@@ -38,6 +39,13 @@ on also starts the new firmware.
    update over Wi-Fi.
 2. ESP-IDF's image check (`esp_ota_end`: header, checksum and SHA-256 of the image).
 3. The app name in the image must be `computerhog`.
+4. Its version must be newer than the one running, and an image downloaded from a release must
+   carry exactly that release's version. A good signature alone is not enough, because every
+   image ever signed stays valid: without this check anyone on the same Wi-Fi could send an
+   old release (they are public on GitHub) while the unit waits for the computer. Versions are
+   what `git describe` gives (`v0.5.0`, `v0.5.0-3-gabc1234`); an image whose version is not of
+   that form, such as a bare commit hash from a clone without tags, is refused over Wi-Fi.
+   To go back to an older version, install it over USB.
 
 ## One-time setup (Mac)
 
@@ -89,8 +97,9 @@ clone without tags is older than any release).
 
 ## Testing the rollback
 
-`HOG_TEST_CRASH=1 tools/build_firmware.sh -B build-crash build` builds firmware that crashes at
-every start, in `platform/cc700pro/build-crash/`. Install
+`HOG_TEST_CRASH=1 HOG_VERSION=v0.1.0-900-g0 tools/build_firmware.sh -B build-crash build` builds
+firmware that crashes at every start, in `platform/cc700pro/build-crash/` (pick a version newer
+than the one on the unit, or it is refused; delete the image and its signature afterwards). Install
 it only with `push.py`: the unit should come back on the firmware it had (after one restart with the
 vendor bootloader's own rollback, or four with only the firmware's),
 with Updates saying the update didn't start. (Over USB there is no previous firmware to go back

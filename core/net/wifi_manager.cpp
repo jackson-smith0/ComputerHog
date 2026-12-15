@@ -15,7 +15,7 @@ using Json = std::unique_ptr<cJSON, JsonDeleter>;
 
 // 802.11 limits: names up to 32 bytes, WPA passwords 8 to 63 (or none for an open network).
 bool valid(const SavedNetwork& n) {
-  return !n.ssid.empty() && n.ssid.size() <= 32 && n.password.size() <= 64;
+  return !n.ssid.empty() && n.ssid.size() <= 32 && n.password.size() <= 63;
 }
 
 }  // namespace

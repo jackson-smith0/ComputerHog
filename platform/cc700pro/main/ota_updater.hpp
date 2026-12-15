@@ -37,6 +37,7 @@ class OtaUpdater : public Updater {
   void install() override;
   void listen(bool on) override;
   void restart() override;
+  void cancel() override;
   UpdateStatus status() const override;
 
  private:
@@ -58,6 +59,7 @@ class OtaUpdater : public Updater {
   ReleaseInfo release_;
   httpd_handle_t server_ = nullptr;
   std::atomic<bool> discovery_run_{false};
+  std::atomic<bool> cancel_{false};
   std::atomic<bool> discovery_alive_{false};
 };
 
