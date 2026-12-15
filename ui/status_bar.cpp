@@ -7,7 +7,8 @@
 namespace hog {
 namespace {
 
-const char* battery_symbol(std::optional<int> pct) {
+const char* battery_icon_for(std::optional<int> pct, bool charging) {
+  if (charging) return LV_SYMBOL_CHARGE;
   if (!pct) return LV_SYMBOL_BATTERY_EMPTY;
   if (*pct >= 90) return LV_SYMBOL_BATTERY_FULL;
   if (*pct >= 60) return LV_SYMBOL_BATTERY_3;
@@ -74,12 +75,12 @@ void StatusBar::set(const RideSnapshot& s, int utc_offset_min, const Palette& p)
     lv_label_set_text(clock_, clock.c_str());
     last_clock_ = clock;
   }
-  const char* sym = battery_symbol(s.battery_pct);
+  const char* sym = battery_icon_for(s.battery_pct, s.charging);
   if (sym != last_battery_symbol_) {
     lv_label_set_text(battery_icon_, sym);
     last_battery_symbol_ = sym;
   }
-  lv_obj_set_hidden(battery_icon_, !s.battery_pct.has_value());
+  lv_obj_set_hidden(battery_icon_, !s.battery_pct.has_value() && !s.charging);
   const std::string pct = s.battery_pct ? std::to_string(*s.battery_pct) + "%" : "";
   if (pct != last_pct_) {
     lv_label_set_text(battery_pct_, pct.c_str());
@@ -91,8 +92,8 @@ void StatusBar::set(const RideSnapshot& s, int utc_offset_min, const Palette& p)
   lv_obj_set_style_text_color(clock_, p.text, 0);
   lv_obj_set_style_text_color(gps_, s.gps_fix ? p.accent : p.text_muted, 0);
   lv_obj_set_style_text_color(ble_, any_sensor ? p.accent : p.text_muted, 0);
-  const bool low = s.battery_pct && *s.battery_pct < 15;
-  lv_obj_set_style_text_color(battery_icon_, low ? p.alert : p.text, 0);
+  const bool low = s.battery_pct && *s.battery_pct < 15 && !s.charging;
+  lv_obj_set_style_text_color(battery_icon_, s.charging ? p.accent : low ? p.alert : p.text, 0);
   lv_obj_set_style_text_color(battery_pct_, low ? p.alert : p.text, 0);
 }
 

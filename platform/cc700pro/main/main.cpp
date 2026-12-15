@@ -181,6 +181,7 @@ extern "C" void app_main(void) {
   hog::cc700::KeyTranslator keys;
   bool helper_alive = false;
   bool rtc_seen = false;
+  int charge_status = -1;  // none seen yet
   bool queried = false;
   hog::Millis last_power_on = -1000;
   hog::Millis next_tick = now_ms();
@@ -228,6 +229,13 @@ extern "C" void app_main(void) {
           if (h.rtc_valid && hog::cc700::rtc_plausible(h.rtc_unix_s)) {
             g_clock.set_from_rtc(h.rtc_unix_s, now);
             engine.set_clock(h.rtc_unix_s, now);
+          }
+          break;
+        case K::kChargeStatus:
+          if (h.charge_status != charge_status) {
+            ESP_LOGI(TAG, "helper chip charge status: %d", h.charge_status);
+            charge_status = h.charge_status;
+            engine.set_charging(charge_status != 0);
           }
           break;
         case K::kPowerAck:

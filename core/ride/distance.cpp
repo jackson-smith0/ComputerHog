@@ -7,6 +7,13 @@ namespace {
 constexpr float kMaxHdop = 5.0f;
 constexpr double kMaxPlausibleSpeedMps = 35.0;
 constexpr int kReanchorAfterRejections = 5;
+// Standing still, a GNSS position wanders a few metres (much more indoors), which would add
+// distance and keep auto-pause from triggering. Below this Doppler speed, or for a step
+// shorter than kMinStepM when the fix has no speed, the rider counts as stopped: no distance,
+// speed 0, and the previous fix stays the anchor, so slow real movement is still counted once
+// it shows.
+constexpr float kStationaryMps = 0.5f;  // 1.8 km/h
+constexpr double kMinStepM = 3.0;
 }  // namespace
 
 bool DistanceTracker::wheel_fresh(Millis now) const {
@@ -38,6 +45,12 @@ void DistanceTracker::on_gnss(const GnssFix& fix, bool recording) {
   rejected_in_a_row_ = 0;
   const float implied = static_cast<float>(d / dt_s);
   const bool speed_ok = fix.speed_mps && *fix.speed_mps >= 0 && *fix.speed_mps <= kMaxPlausibleSpeedMps;
+  const bool stationary = speed_ok ? *fix.speed_mps < kStationaryMps : d < kMinStepM;
+  if (stationary) {
+    gnss_speed_mps_ = 0.0f;
+    gnss_speed_t_ = fix.t;
+    return;  // keep prev_fix_ as the anchor
+  }
   gnss_speed_mps_ = speed_ok ? *fix.speed_mps : implied;
   gnss_speed_t_ = fix.t;
   if (recording && !wheel_fresh(fix.t)) {

@@ -79,6 +79,24 @@ RideScreen::RideScreen(std::vector<PageLayout> pages, Units units, int utc_offse
   lv_obj_align(banner_value_, LV_ALIGN_RIGHT_MID, -16, 2);
   lv_obj_set_hidden(banner_, true);
 
+  // Above everything else on the ride screen, including the lap banner.
+  alert_ = plain_box(root_);
+  lv_obj_set_size(alert_, kScreenW - 24, 168);
+  lv_obj_align(alert_, LV_ALIGN_CENTER, 0, kStatusBarH / 2);
+  lv_obj_set_style_radius(alert_, 18, 0);
+  lv_obj_set_style_bg_opa(alert_, LV_OPA_COVER, 0);
+  lv_obj_set_style_shadow_width(alert_, 20, 0);
+  lv_obj_set_style_shadow_opa(alert_, LV_OPA_50, 0);
+  alert_icon_ = plain_box(alert_);
+  lv_obj_set_size(alert_icon_, 84, 84);
+  lv_obj_align(alert_icon_, LV_ALIGN_TOP_MID, 0, 22);
+  lv_obj_add_event_cb(alert_icon_, draw_alert_icon, LV_EVENT_DRAW_MAIN, this);
+  alert_label_ = lv_label_create(alert_);
+  lv_obj_set_style_text_font(alert_label_, &hog_text_18, 0);
+  lv_obj_set_style_text_letter_space(alert_label_, 2, 0);
+  lv_obj_align(alert_label_, LV_ALIGN_BOTTOM_MID, 0, -20);
+  lv_obj_set_hidden(alert_, true);
+
   build_pages(layouts_);
   show_page(0);
   set_theme(mode_);
@@ -246,6 +264,64 @@ void RideScreen::show_banner(const std::string& title, const std::string& value)
 }
 
 void RideScreen::hide_banner() { lv_obj_set_hidden(banner_, true); }
+
+void RideScreen::show_state_alert(StateAlert kind) {
+  alert_kind_ = kind;
+  const Palette& p = palette(mode_);
+  const bool resumed = kind == StateAlert::kResumed;
+  // Dark ink on the yellow, white on the green: the same pairs as the state chip and the
+  // back-on-course banner.
+  const lv_color_t ink = resumed ? lv_color_hex(0xFFFFFF) : lv_color_hex(0x0B0D10);
+  lv_obj_set_style_bg_color(alert_, resumed ? kSuccessColor : p.paused, 0);
+  lv_obj_set_style_text_color(alert_label_, ink, 0);
+  alert_ink_ = ink;
+  lv_label_set_text(alert_label_, kind == StateAlert::kResumed     ? "RESUMED"
+                                  : kind == StateAlert::kAutoPaused ? "AUTO PAUSE"
+                                                                    : "PAUSED");
+  lv_obj_invalidate(alert_icon_);
+  lv_obj_set_hidden(alert_, false);
+}
+
+void RideScreen::hide_state_alert() { lv_obj_set_hidden(alert_, true); }
+
+bool RideScreen::state_alert_visible() const { return !lv_obj_is_hidden(alert_); }
+
+std::string RideScreen::state_alert_text() const { return lv_label_get_text(alert_label_); }
+
+void RideScreen::draw_alert_icon(lv_event_t* e) {
+  auto* self = static_cast<RideScreen*>(lv_event_get_user_data(e));
+  lv_obj_t* icon = static_cast<lv_obj_t*>(lv_event_get_target(e));
+  lv_layer_t* layer = lv_event_get_layer(e);
+  lv_area_t a;
+  lv_obj_get_coords(icon, &a);
+  const lv_color_t ink = self->alert_ink_;
+  const int32_t w = lv_area_get_width(&a);
+  const int32_t h = lv_area_get_height(&a);
+  if (self->alert_kind_ == StateAlert::kResumed) {
+    // A play triangle, nudged right so it looks centred.
+    lv_draw_triangle_dsc_t t;
+    lv_draw_triangle_dsc_init(&t);
+    t.color = ink;
+    t.opa = LV_OPA_COVER;
+    t.p[0] = {static_cast<lv_value_precise_t>(a.x1 + w * 0.22f), static_cast<lv_value_precise_t>(a.y1)};
+    t.p[1] = {static_cast<lv_value_precise_t>(a.x1 + w * 0.22f), static_cast<lv_value_precise_t>(a.y1 + h)};
+    t.p[2] = {static_cast<lv_value_precise_t>(a.x1 + w * 0.95f), static_cast<lv_value_precise_t>(a.y1 + h / 2)};
+    lv_draw_triangle(layer, &t);
+    return;
+  }
+  // Two pause bars.
+  lv_draw_rect_dsc_t r;
+  lv_draw_rect_dsc_init(&r);
+  r.bg_color = ink;
+  r.bg_opa = LV_OPA_COVER;
+  r.radius = 6;
+  const int32_t bar = w * 30 / 100;
+  const int32_t gap = w - 2 * bar - w * 16 / 100;
+  lv_area_t left{a.x1 + w * 8 / 100, a.y1, a.x1 + w * 8 / 100 + bar - 1, a.y2};
+  lv_area_t right{left.x2 + 1 + gap, a.y1, left.x2 + gap + bar, a.y2};
+  lv_draw_rect(layer, &r, &left);
+  lv_draw_rect(layer, &r, &right);
+}
 
 bool RideScreen::banner_visible() const { return !lv_obj_is_hidden(banner_); }
 

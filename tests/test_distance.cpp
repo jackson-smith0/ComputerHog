@@ -89,6 +89,38 @@ TEST_CASE("no data gives empty speed") {
   CHECK(d.distance_m() == 0.0);
 }
 
+TEST_CASE("a stationary fix wandering around adds no distance and reads 0 km/h") {
+  // Indoors or at a stop: the position jumps a few metres each second, Doppler says ~0.
+  DistanceTracker d;
+  const double wander[] = {0, 3.5, -2.0, 4.0, 1.0, -3.0, 2.5, -1.5, 3.0, 0.5};
+  for (int i = 0; i < 10; ++i) d.on_gnss(fix_at(i * 1000, wander[i], 0.2f), true);
+  CHECK(d.distance_m() == doctest::Approx(0.0));
+  CHECK(*d.speed_mps(9000) == doctest::Approx(0.0f));
+  CHECK(d.max_speed_mps() == doctest::Approx(0.0f));
+}
+
+TEST_CASE("without a speed field, steps under 3 m are wander, not distance") {
+  DistanceTracker d;
+  const double wander[] = {0, 1.5, -1.0, 2.0, 0.5, -1.5};
+  for (int i = 0; i < 6; ++i) {
+    GnssFix f = fix_at(i * 1000, wander[i]);
+    f.speed_mps.reset();
+    d.on_gnss(f, true);
+  }
+  CHECK(d.distance_m() == doctest::Approx(0.0));
+  CHECK(*d.speed_mps(5000) == doctest::Approx(0.0f));
+}
+
+TEST_CASE("slow movement read as stationary is still counted once it shows") {
+  // Creeping at 0.4 m/s for 10 s (Doppler under the threshold), then riding off at 4 m/s:
+  // the anchor stays at the start, so the 4 m crept are in the first real step.
+  DistanceTracker d;
+  for (int i = 0; i <= 10; ++i) d.on_gnss(fix_at(i * 1000, 0.4 * i, 0.4f), true);
+  CHECK(d.distance_m() == doctest::Approx(0.0));
+  for (int i = 11; i <= 20; ++i) d.on_gnss(fix_at(i * 1000, 4.0 + 4.0 * (i - 10), 4.0f), true);
+  CHECK(d.distance_m() == doctest::Approx(44.0).epsilon(1e-6));
+}
+
 TEST_CASE("gnss speed falls back to implied speed when the fix has none") {
   DistanceTracker d;
   GnssFix a = fix_at(0, 0);
