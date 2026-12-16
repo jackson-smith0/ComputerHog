@@ -2646,3 +2646,33 @@ TEST_CASE("ui: a route loading brings up the rider's own map page") {
   app.tick(1000);  // the same route: the rider stays where they went
   CHECK(app.ride_screen().page_index() == 0);
 }
+
+TEST_CASE("ui: a data screen can become a map from Layout, and back") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  {
+    auto c = app.page_configs();
+    c.erase(c.begin() + 1);  // as saved by v0.2.0: no MAP screen
+    app.set_page_configs(c);
+  }
+  app.open_page_editor(3);  // TIME
+  hog::PageEditor* ed = app.page_editor();
+  ed->open_layout();
+  lv_refr_now(nullptr);
+  ed->pick_layout("map_4");
+  CHECK(ed->configs()[3].kind == hog::PageKind::kMap);
+  CHECK(ed->configs()[3].layout_key == "map_4");
+  CHECK(ed->configs()[3].fields.size() == 4);
+  lv_refr_now(nullptr);
+  ed->pick_layout("grid_4");
+  CHECK(ed->configs()[3].kind == hog::PageKind::kData);
+  ed->pick_layout("map_2");
+  CHECK(ed->configs()[3].fields.size() == 2);
+  // Elevation and climb layouts are not offered from here.
+  ed->pick_layout("climb_2");
+  CHECK(ed->configs()[3].kind == hog::PageKind::kMap);
+  ed->done();
+  CHECK(app.ride_screen().page_index() == 3);  // the edited screen, now a map
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
+}

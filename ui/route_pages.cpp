@@ -272,7 +272,8 @@ void MapView::update_free(const RideSnapshot& s, const Palette& p) {
   view_heading_ = heading;
   static constexpr const char* kPoints[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
   const int octant = static_cast<int>(std::lround(heading / 45.0f)) % 8;
-  lv_label_set_text(strip_unit_, (std::string("Heading ") + kPoints[(octant + 8) % 8]).c_str());
+  // The heading is shown once it is known (moving, or 10 m from where the fixes started).
+  lv_label_set_text(strip_unit_, s.heading_deg ? (std::string("Heading ") + kPoints[(octant + 8) % 8]).c_str() : "");
   lv_obj_align(strip_unit_, LV_ALIGN_LEFT_MID, 14, 0);
   lv_label_set_text(strip_word_, "No route");
   lv_obj_align(strip_word_, LV_ALIGN_RIGHT_MID, -10, 0);

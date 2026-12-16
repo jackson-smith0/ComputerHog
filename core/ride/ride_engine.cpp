@@ -122,6 +122,10 @@ void RideEngine::reset() {
   fresh_engine.clock_ref_ = clock_ref_;
   fresh_engine.clock_adjust_s_ = clock_adjust_s_;
   fresh_engine.gps_time_ = gps_time_;
+  // Where the rider is and faces is not part of the ride: the map keeps it.
+  fresh_engine.free_pos_ = free_pos_;
+  fresh_engine.heading_from_ = heading_from_;
+  fresh_engine.free_heading_ = free_heading_;
   fresh_engine.snap_ = RideSnapshot{};
   // The route stays loaded, but the next ride starts it afresh: progress, finished and the
   // distance ridden belong to the ride that ended.

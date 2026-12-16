@@ -118,9 +118,12 @@ const char* style_name(ZoneStyle s) {
   return "Off";
 }
 
+// Data pages and map pages can turn into each other from the layout picker.
+bool switchable(PageKind k) { return k == PageKind::kData || k == PageKind::kMap; }
+
 const char* kind_name(PageKind k) {
   switch (k) {
-    case PageKind::kMap: return "Route map";
+    case PageKind::kMap: return "Map";
     case PageKind::kElevation: return "Elevation";
     case PageKind::kClimb: return "Climb";
     case PageKind::kData: break;
@@ -774,7 +777,9 @@ class LayoutPickerView {
                           on_back, this);
     paint_header(header_, p);
     for (const LayoutTemplate& t : layout_templates()) {
-      if (t.kind != kind) continue;
+      // Data pages and the map share the picker, so a data screen can become a map and back.
+      const bool same = t.kind == kind || (switchable(t.kind) && switchable(kind));
+      if (!same) continue;
       keys_.emplace_back(t.key);
       if (t.key == current) selected_ = static_cast<int>(keys_.size()) - 1;
     }
@@ -790,7 +795,7 @@ class LayoutPickerView {
       const PageLayout pl = *make_page("", keys_[i], dummy);
       std::vector<lv_obj_t*> boxes;
       std::vector<CellRect> cells;
-      if (kind == PageKind::kData) {
+      if (t->kind == PageKind::kData) {
         cells = compute_cells(pl, 22, 28, 2);
       } else {
         // A route page in small: the view on top, its rows of fields 5 px tall below.
@@ -812,7 +817,8 @@ class LayoutPickerView {
       }
       // The count; the picture tells the layouts with as many fields apart.
       const int slots = t->slot_count();
-      const std::string label = std::to_string(slots) + (slots == 1 ? " field" : " fields");
+      const std::string label = t->kind == PageKind::kMap ? std::string(t->name)  // "Map and 2"
+                                : std::to_string(slots) + (slots == 1 ? " field" : " fields");
       lv_obj_t* name = make_label(tile, &hog_text_12, label.c_str());
       lv_obj_align(name, LV_ALIGN_BOTTOM_MID, 0, -2);
       tiles_.push_back(tile);
@@ -1053,7 +1059,9 @@ void PageEditor::open_layout() {
 void PageEditor::pick_layout(std::string_view key) {
   const LayoutTemplate* t = find_template(key);
   PageConfig& c = page();
-  if (t != nullptr && t->kind == c.kind && t->key != c.layout_key) {
+  const bool kind_ok = t != nullptr && (t->kind == c.kind || (switchable(t->kind) && switchable(c.kind)));
+  if (kind_ok && t->key != c.layout_key) {
+    c.kind = t->kind;
     const auto n = static_cast<std::size_t>(t->slot_count());
     // The fields kept stay in order; new slots get fields not on the page yet.
     if (c.fields.size() > n) {
