@@ -12,6 +12,22 @@ void RideEngine::on_gnss(const GnssFix& fix) {
   elevation_.on_gnss(fix);
   distance_.on_gnss(fix, timer_.is_recording());
   if (nav_ && fix.valid) nav_->on_fix(fix);
+  if (fix.valid) follow_free(fix);
+}
+
+void RideEngine::follow_free(const GnssFix& fix) {
+  // Where the rider is and which way they go, for the map without a route: the receiver's
+  // course when moving, else the direction of the last 10 m.
+  free_pos_ = fix.pos;
+  if (fix.course_deg && fix.speed_mps.value_or(0) > 1.f) {
+    free_heading_ = fix.course_deg;
+    heading_from_ = fix.pos;
+  } else if (!heading_from_) {
+    heading_from_ = fix.pos;
+  } else if (haversine_m(*heading_from_, fix.pos) >= 10.0) {
+    free_heading_ = static_cast<float>(initial_bearing_deg(*heading_from_, fix.pos));
+    heading_from_ = fix.pos;
+  }
 }
 
 void RideEngine::set_route(std::optional<Course> c) {
@@ -234,7 +250,12 @@ void RideEngine::rebuild(Millis now) {
     const std::size_t closed = open ? laps_.size() : (laps_.empty() ? 0 : laps_.size() - 1);
     if (closed > 0) s.last_lap_ms = laps_[closed - 1].timer_ms;
   }
-  if (nav_) nav_->fill(s);
+  if (nav_) {
+    nav_->fill(s);
+  } else {
+    s.rider_pos = free_pos_;
+    s.heading_deg = free_heading_;
+  }
   snap_ = s;
 }
 

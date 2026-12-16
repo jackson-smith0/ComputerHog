@@ -80,6 +80,7 @@ class MapView : public RouteView {
   const MapLayer& streets() const { return *streets_; }
 
  private:
+  void update_free(const RideSnapshot& s, const Palette& p);
   lv_obj_t* strip_;
   std::unique_ptr<CueIcon> icon_;
   lv_obj_t* strip_value_;

@@ -23,7 +23,8 @@ const std::vector<LayoutTemplate>& layout_templates() {
       {"grid_6", "6 fields grid", {2, 2, 2}, {1, 1, 1}},
       {"hero_6", "Big field and 6", {1, 2, 2, 2}, {2, 1, 1, 1}},
       {"grid_8", "8 fields grid", {2, 2, 2, 2}, {1, 1, 1, 1}},
-      {"map_2", "Route map and 2", {2}, {1}, PageKind::kMap},
+      {"map_2", "Map and 2", {2}, {1}, PageKind::kMap},
+      {"map_4", "Map and 4", {2, 2}, {1, 1}, PageKind::kMap},
       {"elevation_2", "Elevation and 2", {2}, {1}, PageKind::kElevation},
       {"climb_2", "Climb and 2", {2}, {1}, PageKind::kClimb},
   };
@@ -47,7 +48,10 @@ std::optional<PageKind> page_kind_from_key(std::string_view key) {
   return std::nullopt;
 }
 
-int route_view_height(int page_h, int gap) { return page_h - kRouteFieldsH - gap; }
+int route_view_height(int page_h, int gap, int field_rows) {
+  const int fields_h = field_rows <= 1 ? kRouteFieldsH : field_rows * kRouteFieldsRowH + (field_rows - 1) * gap;
+  return page_h - fields_h - gap;
+}
 
 const LayoutTemplate* find_template(std::string_view key) {
   for (const LayoutTemplate& t : layout_templates()) {
@@ -121,6 +125,7 @@ std::vector<PageLayout> default_pages() {
       *make_page("RIDE", "hero_6",
                  {F::kSpeed, F::kPower3s, F::kHeartRate, F::kDistance, F::kMovingTime,
                   F::kAvgSpeed, F::kAscent}),
+      *make_page("MAP", "map_2", {F::kSpeed, F::kDistance}),
       *make_page("POWER", "hero_6",
                  {F::kPower3s, F::kAvgPower, F::kNormalizedPower, F::kCadence, F::kKilojoules,
                   F::kIntensityFactor, F::kTss}),
@@ -142,7 +147,7 @@ std::vector<CellRect> compute_cells(const PageLayout& page, int width, int heigh
   // Route pages: the fields fill the strip at the bottom, under the route view.
   int y = 0;
   if (page.kind != PageKind::kData) {
-    y = route_view_height(height, gap) + gap;
+    y = route_view_height(height, gap, n_rows) + gap;
     height -= y;
   }
   const int y0 = y;

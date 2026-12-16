@@ -209,7 +209,7 @@ class EditPageView {
     if (layout.kind != PageKind::kData) {
       // The route view itself needs a route; a plain panel stands in for it here.
       lv_obj_t* panel = plain_box(box);
-      lv_obj_set_size(panel, kScreenW, route_view_height(page_h, kGap));
+      lv_obj_set_size(panel, kScreenW, route_view_height(page_h, kGap, static_cast<int>(layout.rows.size())));
       lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
       lv_obj_set_style_bg_color(panel, p.surface, 0);
       lv_obj_t* l = make_label(panel, &hog_text_14, kind_name(layout.kind));
@@ -764,7 +764,8 @@ class ZoneStyleView {
 
 class LayoutPickerView {
  public:
-  LayoutPickerView(PageEditor& ed, const std::string& current, int fields, bool can_delete, ThemeMode mode)
+  LayoutPickerView(PageEditor& ed, const std::string& current, PageKind kind, int fields, bool can_delete,
+                   ThemeMode mode)
       : ed_(ed), mode_(mode) {
     const Palette& p = palette(mode);
     root_ = make_screen();
@@ -773,7 +774,7 @@ class LayoutPickerView {
                           on_back, this);
     paint_header(header_, p);
     for (const LayoutTemplate& t : layout_templates()) {
-      if (t.kind != PageKind::kData) continue;
+      if (t.kind != kind) continue;
       keys_.emplace_back(t.key);
       if (t.key == current) selected_ = static_cast<int>(keys_.size()) - 1;
     }
@@ -788,7 +789,20 @@ class LayoutPickerView {
       std::vector<FieldId> dummy(static_cast<std::size_t>(t->slot_count()), FieldId::kSpeed);
       const PageLayout pl = *make_page("", keys_[i], dummy);
       std::vector<lv_obj_t*> boxes;
-      for (const CellRect& cell : compute_cells(pl, 22, 28, 2)) {
+      std::vector<CellRect> cells;
+      if (kind == PageKind::kData) {
+        cells = compute_cells(pl, 22, 28, 2);
+      } else {
+        // A route page in small: the view on top, its rows of fields 5 px tall below.
+        const int rows = static_cast<int>(pl.rows.size());
+        const int view_h = 28 - rows * 7;
+        cells.push_back({0, 0, 22, view_h, FieldId::kSpeed});
+        for (int r = 0; r < rows; ++r) {
+          cells.push_back({0, view_h + 2 + r * 7, 10, 5, FieldId::kSpeed});
+          cells.push_back({12, view_h + 2 + r * 7, 10, 5, FieldId::kSpeed});
+        }
+      }
+      for (const CellRect& cell : cells) {
         lv_obj_t* b = plain_box(tile);
         lv_obj_set_pos(b, (tw - 22) / 2 + cell.x, 5 + cell.y);
         lv_obj_set_size(b, cell.w, cell.h);
@@ -961,8 +975,8 @@ void PageEditor::build() {
       break;
     }
     case View::kLayout:
-      layout_view_ = std::make_unique<LayoutPickerView>(*this, c.layout_key, static_cast<int>(c.fields.size()),
-                                                        can_delete(), mode_);
+      layout_view_ = std::make_unique<LayoutPickerView>(*this, c.layout_key, c.kind,
+                                                        static_cast<int>(c.fields.size()), can_delete(), mode_);
       break;
   }
   lv_screen_load(root());
@@ -1066,7 +1080,10 @@ bool PageEditor::can_hide() const {
 
 bool PageEditor::can_add() const { return static_cast<int>(configs_.size()) < kMaxPages; }
 bool PageEditor::can_delete() const { return configs_.size() > 1; }
-bool PageEditor::can_change_layout() const { return page().kind == PageKind::kData; }
+bool PageEditor::can_change_layout() const {
+  // Data pages and the map have more than one layout; elevation and climb pages have one.
+  return page().kind == PageKind::kData || page().kind == PageKind::kMap;
+}
 
 void PageEditor::toggle_visible() {
   if (!can_hide()) return;

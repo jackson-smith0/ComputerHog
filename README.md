@@ -82,6 +82,14 @@ Navigation, riding the test route (a turn, off course, a climb, the route list a
 | <img src="docs/screens/MAP-light.png" width="180" alt="Route map 200 m before a right turn"> | <img src="docs/screens/TURN-light.png" width="180" alt="Turn banner floating over the ride page"> | <img src="docs/screens/OFFCOURSE-light.png" width="180" alt="Off course banner with an arrow back to the route"> | <img src="docs/screens/RECEIVED-light.png" width="180" alt="Route received prompt"> |
 | <img src="docs/screens/MAP-dark.png" width="180" alt="Route map, dark theme"> | <img src="docs/screens/TURN-dark.png" width="180" alt="Turn banner, dark theme"> | <img src="docs/screens/OFFCOURSE-dark.png" width="180" alt="Off course banner, dark theme"> | <img src="docs/screens/RECEIVED-dark.png" width="180" alt="Route received prompt, dark theme"> |
 
+The MAP screen (second by default) shows the streets around you even without a route, heading up,
+when map files are on the unit. Loading a route brings it up with the route and the next turn. It has
+two layouts: the map with two fields, or a shorter map with four; pick one with Layout in the editor.
+
+| Map, no route | Map and 4 fields | Map, no route, light | Map and 4, light |
+|---|---|---|---|
+| <img src="docs/screens/FREEMAP-dark.png" width="180" alt="Streets around the rider with no route loaded"> | <img src="docs/screens/MAP4-dark.png" width="180" alt="Route map with four fields under it"> | <img src="docs/screens/FREEMAP-light.png" width="180" alt="Streets with no route, light theme"> | <img src="docs/screens/MAP4-light.png" width="180" alt="Route map with four fields, light theme"> |
+
 Bluetooth sensors (Settings, then **Sensors**, or **Sensors** in the ride menu): a symbol for each paired
 sensor (a heart for heart rate, a lightning bolt for power, a chainring for speed and cadence), filled in
 orange while connected, with its battery or state underneath. The **+** lists the sensors it hears; tap

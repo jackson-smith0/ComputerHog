@@ -23,10 +23,10 @@ TEST_CASE("round trip of the default pages") {
   auto load = hog::parse_pages_json(json);
   CHECK(load.errors.empty());
   CHECK_FALSE(load.used_defaults);
-  REQUIRE(load.configs.size() == 4);
-  REQUIRE(load.pages.size() == 4);
+  REQUIRE(load.configs.size() == 5);
+  REQUIRE(load.pages.size() == 5);
   auto defaults = hog::default_pages();
-  for (std::size_t i = 0; i < 4; ++i) {
+  for (std::size_t i = 0; i < 5; ++i) {
     CHECK(load.pages[i].name == defaults[i].name);
     CHECK(load.pages[i].layout_key == defaults[i].layout_key);
     CHECK(load.pages[i].rows == defaults[i].rows);

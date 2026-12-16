@@ -198,11 +198,19 @@ MapView::MapView(lv_obj_t* parent, int w, int h) : RouteView(parent, w, h) {
 void MapView::update(const RideSnapshot& s, const Navigator* nav, const Palette& p, Units u) {
   ridden_pts_.clear();
   ahead_pts_.clear();
-  const char* why = nav == nullptr ? "No route loaded" : !s.rider_pos ? "Waiting for GPS" : "";
+  // Without a route the page still shows the streets around the rider, when there are maps.
+  const bool free_ride = nav == nullptr;
+  const char* why = free_ride && map_source() == nullptr ? "No route or map loaded"
+                    : !s.rider_pos                       ? "Waiting for GPS"
+                                                         : "";
   const bool hidden = show_message(why, p);
   lv_obj_set_hidden(strip_, hidden);
   lv_obj_set_hidden(map_, hidden);
   if (hidden) return;
+  if (free_ride) {
+    update_free(s, p);
+    return;
+  }
 
   // Strip: the next turn, or where the rider stands.
   lv_obj_set_style_bg_color(strip_, p.surface, 0);
@@ -251,6 +259,38 @@ void MapView::update(const RideSnapshot& s, const Navigator* nav, const Palette&
     lv_obj_set_style_bg_color(cue_dot_, p.bg, 0);
     lv_obj_set_style_border_color(cue_dot_, p.text, 0);
   }
+  lv_obj_set_style_line_color(rider_, p.text, 0);
+}
+
+void MapView::update_free(const RideSnapshot& s, const Palette& p) {
+  lv_obj_set_style_bg_color(strip_, p.surface, 0);
+  lv_obj_set_hidden(icon_->root(), true);
+  lv_obj_set_hidden(strip_value_, true);
+  lv_obj_set_hidden(strip_unit_, false);
+  for (lv_obj_t* l : {strip_value_, strip_unit_, strip_word_}) lv_obj_set_style_text_color(l, p.text, 0);
+  const float heading = steady_heading(view_heading_, s.heading_deg.value_or(0), kHeadingHoldDeg);
+  view_heading_ = heading;
+  static constexpr const char* kPoints[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+  const int octant = static_cast<int>(std::lround(heading / 45.0f)) % 8;
+  lv_label_set_text(strip_unit_, (std::string("Heading ") + kPoints[(octant + 8) % 8]).c_str());
+  lv_obj_align(strip_unit_, LV_ALIGN_LEFT_MID, 14, 0);
+  lv_label_set_text(strip_word_, "No route");
+  lv_obj_align(strip_word_, LV_ALIGN_RIGHT_MID, -10, 0);
+  lv_obj_set_style_text_color(strip_word_, p.text_muted, 0);
+
+  const int mh = h_ - kMapStripH;
+  lv_obj_set_style_bg_color(map_, p.bg, 0);
+  lv_obj_set_style_bg_opa(map_, LV_OPA_COVER, 0);
+  const double ahead = choose_map_span(std::nullopt, s.speed_mps);
+  const double rider_y = 3.0 * mh / 4.0;
+  const bool dark = lv_color_eq(p.bg, palette(ThemeMode::kDark).bg);
+  streets_->show(*s.rider_pos, heading, rider_y / ahead, w_ / 2.0, rider_y, dark);
+  lv_obj_set_style_text_color(credit_, p.text_muted, 0);
+  ridden_pts_.clear();
+  ahead_pts_.clear();
+  lv_line_set_points(ridden_, ridden_pts_.data(), 0);
+  lv_line_set_points(ahead_, ahead_pts_.data(), 0);
+  lv_obj_set_hidden(cue_dot_, true);
   lv_obj_set_style_line_color(rider_, p.text, 0);
 }
 
