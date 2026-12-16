@@ -31,6 +31,9 @@ struct RideSnapshot {
   std::optional<int> avg_heart_rate;
   std::optional<int> max_heart_rate;
   std::optional<int> hr_zone;
+  // Where the heart rate sits on the zone gauge, 0 to 1: zones 1-5 take equal fifths, from
+  // 50 % of max (left end) to max (right end).
+  std::optional<float> hr_gauge;
 
   std::optional<int> power_3s;
   std::optional<int> power_10s;
@@ -38,7 +41,9 @@ struct RideSnapshot {
   std::optional<int> avg_power;
   std::optional<int> max_power;
   std::optional<int> normalized_power;
-  std::optional<int> power_zone;
+  std::optional<int> power_zone;  // of power_3s
+  std::optional<int> power_10s_zone;
+  std::optional<int> power_instant_zone;
   std::optional<float> intensity_factor;
   std::optional<float> tss;
   double kilojoules = 0;

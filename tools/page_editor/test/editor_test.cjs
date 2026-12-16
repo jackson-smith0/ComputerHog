@@ -131,6 +131,21 @@ function check(cond, msg) {
   check(await page.$('#preview .route-view[data-kind="climb"]') !== null, 'climb preview drawn');
   const note = await page.$eval('#notice', (e) => e.textContent);
   check(/BAD/.test(note), 'mismatched page reported: ' + note);
+
+  // Zone colours set on the unit ride along: loaded, then saved as they were.
+  const stylesFile = path.join(outDir, 'styles_pages.json');
+  fs.writeFileSync(stylesFile, JSON.stringify({ version: 1, pages: [
+    { name: 'HR', layout: 'grid_4', fields: ['heart_rate', 'power_3s', 'speed', 'cadence'],
+      zone_styles: ['fill', 'number', 'off', 'off'] },
+    { name: 'PLAIN', layout: 'full', fields: ['speed'] },
+  ] }));
+  await page.setInputFiles('#load-file', stylesFile);
+  await page.waitForFunction(() => document.querySelectorAll('.page-item').length === 2);
+  const [dl2] = await Promise.all([page.waitForEvent('download'), page.click('#save')]);
+  const styled = JSON.parse(fs.readFileSync(await dl2.path(), 'utf8'));
+  check(JSON.stringify(styled.pages[0].zone_styles) === JSON.stringify(['fill', 'number', 'off', 'off']),
+        'zone styles kept: ' + JSON.stringify(styled.pages[0]));
+  check(styled.pages[1].zone_styles === undefined, 'no zone styles written for an untouched page');
   await page.setInputFiles('#load-file', outFile);
   await page.waitForFunction(() => document.querySelectorAll('.page-item').length === 6);
 

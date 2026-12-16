@@ -120,6 +120,8 @@ void RideScreen::build_pages(const std::vector<PageLayout>& layouts) {
     lv_obj_set_gesture_bubble(page.container, false);
     lv_obj_add_event_cb(page.container, on_gesture, LV_EVENT_GESTURE, this);
     lv_obj_add_event_cb(page.container, on_pressed, LV_EVENT_PRESSED, this);
+    lv_obj_add_event_cb(page.container, on_long_pressed, LV_EVENT_LONG_PRESSED, this);
+    page.config_index = layout.config_index;
     page.view = make_route_view(layout.kind, page.container, kScreenW, route_view_height(page_h, kGap));
     for (const CellRect& rect : compute_cells(layout, kScreenW, page_h, kGap)) {
       page.fields.push_back(std::make_unique<FieldView>(page.container, rect));
@@ -137,6 +139,7 @@ void RideScreen::build_pages(const std::vector<PageLayout>& layouts) {
 }
 
 void RideScreen::set_route_loaded(bool loaded) {
+  route_loaded_ = loaded;
   bool has_map = false;
   for (const PageLayout& l : layouts_) has_map = has_map || l.kind == PageKind::kMap;
   const bool want = loaded && !has_map;
@@ -147,6 +150,39 @@ void RideScreen::set_route_loaded(bool loaded) {
   pages.insert(pages.end(), layouts_.begin(), layouts_.end());
   build_pages(pages);
   show_page(0);
+}
+
+void RideScreen::set_pages(std::vector<PageLayout> pages, int keep_config) {
+  layouts_ = std::move(pages);
+  // The automatic MAP page follows the new list: shown with a route only when no map page is.
+  bool has_map = false;
+  for (const PageLayout& l : layouts_) has_map = has_map || l.kind == PageKind::kMap;
+  auto_map_ = route_loaded_ && !has_map;
+  std::vector<PageLayout> shown;
+  if (auto_map_) shown.push_back(default_map_page());
+  shown.insert(shown.end(), layouts_.begin(), layouts_.end());
+  build_pages(shown);
+  int index = 0;
+  for (std::size_t i = 0; i < pages_.size(); ++i) {
+    if (keep_config >= 0 && pages_[i].config_index == keep_config) index = static_cast<int>(i);
+  }
+  show_page(index);
+  set_theme(mode_);
+}
+
+int RideScreen::page_config_index() const {
+  return pages_.empty() ? -1 : pages_[static_cast<std::size_t>(page_)].config_index;
+}
+
+void RideScreen::on_long_pressed(lv_event_t* e) {
+  auto* self = static_cast<RideScreen*>(lv_event_get_user_data(e));
+  // A finger that came down to swipe the ride menu open is not a hold on the page, and nor is
+  // one still down after a swipe (the gesture cleared press_y_).
+  if (self->press_y_ == kNoPress || self->press_y_ < kPullDownZoneH) return;
+  if (self->on_hold_) {
+    // Opening the editor loads another screen; this one stays, so it is safe inside the event.
+    self->on_hold_(self->page_config_index());
+  }
 }
 
 PageKind RideScreen::page_kind() const {

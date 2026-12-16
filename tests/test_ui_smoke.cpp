@@ -719,14 +719,46 @@ TEST_CASE("ui: synced banner shows the count and goes away") {
   CHECK(app.ride_screen().banner_text() == "SYNCED 3 rides");
 }
 
-TEST_CASE("ui: settings or pages from the phone say they apply after a restart") {
+TEST_CASE("ui: settings from the phone say they apply after a restart") {
   make_display();
   hog::RideEngine engine{hog::UserProfile{}};
   hog::App app{engine, hog::ThemeMode::kDark};
   app.config_received("settings.json", 0);
   CHECK(app.ride_screen().banner_text() == "SETTINGS SAVED Restart to use");
-  app.config_received("pages.json", 0);
-  CHECK(app.ride_screen().banner_text() == "PAGES SAVED Restart to use");
+}
+
+TEST_CASE("ui: pages from the phone are used at once, and an edit on the unit starts from them") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  std::vector<std::vector<hog::PageConfig>> saved;
+  app.set_on_pages_changed([&](const std::vector<hog::PageConfig>& c) { saved.push_back(c); });
+  // The phone sends one page; the editor is open with an unsaved change, which the file replaces.
+  app.open_page_editor(0);
+  app.page_editor()->toggle_visible();
+  auto load = hog::parse_pages_json(R"({"version": 1, "pages": [
+    {"name": "PHONE", "layout": "grid_4", "fields": ["heart_rate", "power_3s", "speed", "cadence"]}]})");
+  REQUIRE(load.errors.empty());
+  app.pages_received(load.configs, 0);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(app.page_editor() == nullptr);
+  CHECK(app.ride_screen().banner_text() == "PAGES SAVED Now in use");
+  REQUIRE(app.page_configs().size() == 1);
+  CHECK(app.ride_screen().page_count() == 1);
+  CHECK(saved.empty());  // nothing written over the phone's file
+  lv_refr_now(nullptr);
+
+  // Now an edit on the unit keeps the phone's page and changes one field.
+  app.open_page_editor(0);
+  app.page_editor()->open_field(3);
+  app.page_editor()->pick_field(hog::FieldId::kDistance);
+  app.page_editor()->done();
+  REQUIRE(saved.size() == 1);
+  REQUIRE(saved[0].size() == 1);
+  CHECK(saved[0][0].name == "PHONE");
+  CHECK(saved[0][0].fields ==
+        std::vector<hog::FieldId>{hog::FieldId::kHeartRate, hog::FieldId::kPower3s, hog::FieldId::kSpeed,
+                                  hog::FieldId::kDistance});
 }
 
 TEST_CASE("ui: a route received mid-ride does not take over Start and Lap") {
@@ -1013,19 +1045,23 @@ TEST_CASE("ui: settings change brightness and theme and report them") {
   app.open_settings();
   REQUIRE(app.mode() == hog::AppMode::kSettings);
   const hog::SettingsScreen* s = app.settings_screen();
-  REQUIRE(s->row_count() == 9);
+  REQUIRE(s->row_count() == 11);
   CHECK(s->label(0) == "Brightness");
   CHECK(s->value(0) == "80%");
   CHECK(s->value(1) == "Dark");
-  CHECK(s->label(2) == "Date and time");
-  CHECK(s->value(2) == "UTC");
-  CHECK(s->value(3) == "None");
-  CHECK(s->label(5) == "Wi-Fi");
-  CHECK(s->value(5) == "Not available");
-  CHECK(s->label(6) == "Updates");
-  CHECK(s->label(7) == "USB drive");
-  CHECK(s->value(7) == "Not here");  // no USB drive mode in tests
-  CHECK(s->label(8) == "Turn off");
+  CHECK(s->label(2) == "Data screens");
+  CHECK(s->value(2) == "4 shown");
+  CHECK(s->label(3) == "Zones");
+  CHECK(s->value(3) == "FTP 250 W");
+  CHECK(s->label(4) == "Date and time");
+  CHECK(s->value(4) == "UTC");
+  CHECK(s->value(5) == "None");
+  CHECK(s->label(7) == "Wi-Fi");
+  CHECK(s->value(7) == "Not available");
+  CHECK(s->label(8) == "Updates");
+  CHECK(s->label(9) == "USB drive");
+  CHECK(s->value(9) == "Not here");  // no USB drive mode in tests
+  CHECK(s->label(10) == "Turn off");
   lv_refr_now(nullptr);
 
   press(app, hog::Key::kStart);  // 80 -> 100
@@ -1051,14 +1087,12 @@ TEST_CASE("ui: routes from settings come back to settings") {
   hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
   app.show_home();
   app.open_settings();
-  press(app, hog::Key::kLap);
-  press(app, hog::Key::kLap);
-  press(app, hog::Key::kLap);  // Routes
+  for (int i = 0; i < 5; ++i) press(app, hog::Key::kLap);  // Routes
   press(app, hog::Key::kStart);
   REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
   press(app, hog::Key::kStart);  // the only route
   CHECK(app.mode() == hog::AppMode::kSettings);
-  CHECK(app.settings_screen()->value(3) == "ComputerHog test route");
+  CHECK(app.settings_screen()->value(5) == "ComputerHog test route");
   CHECK(engine.navigator() != nullptr);
 }
 
@@ -1180,12 +1214,13 @@ TEST_CASE("ui: a swipe down from the top during a ride opens the ride menu") {
   swipe_down(indev, finger, 8, 200);  // from the status bar
   REQUIRE(app.mode() == hog::AppMode::kRideMenu);
   const hog::ChoiceScreen* menu = app.choice_screen();
-  REQUIRE(menu->option_count() == 5);
-  CHECK(menu->option_text(0) == "Routes");
-  CHECK(menu->option_detail(0) == "None");
-  CHECK(menu->option_text(1) == "Sensors");
-  CHECK(menu->option_detail(2) == "60%");
-  CHECK(menu->option_text(4) == "Close");
+  REQUIRE(menu->option_count() == 6);
+  CHECK(menu->option_text(0) == "Edit this screen");
+  CHECK(menu->option_text(1) == "Routes");
+  CHECK(menu->option_detail(1) == "None");
+  CHECK(menu->option_text(2) == "Sensors");
+  CHECK(menu->option_detail(3) == "60%");
+  CHECK(menu->option_text(5) == "Close");
   CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);  // the ride goes on
   lv_refr_now(nullptr);
 
@@ -1208,14 +1243,14 @@ TEST_CASE("ui: a swipe down from the top during a ride opens the ride menu") {
   // Routes, by touch: pick one and the ride page comes back, following it.
   app.open_ride_menu();
   lv_refr_now(nullptr);
-  tap(indev, finger, 120, 104 + 29);
+  tap(indev, finger, 120, 104 + 68 + 29);  // Routes
   REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
   press(app, hog::Key::kStart, hog::Press::kShort, t);
   CHECK(app.mode() == hog::AppMode::kRide);
   CHECK(engine.navigator() != nullptr);
   CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
   app.open_ride_menu();
-  CHECK(app.choice_screen()->option_detail(0) == "Following ComputerHog test route");
+  CHECK(app.choice_screen()->option_detail(1) == "Following ComputerHog test route");
   press(app, hog::Key::kLap, hog::Press::kLong, t);  // closes
   CHECK(app.mode() == hog::AppMode::kRide);
   lv_indev_delete(indev);
@@ -1229,15 +1264,16 @@ TEST_CASE("ui: before a ride the ride menu works with the buttons too") {
   REQUIRE(app.mode() == hog::AppMode::kRideMenu);
   press(app, hog::Key::kLap);
   press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);  // Brightness
   CHECK(app.brightness_pct() == 80);
   REQUIRE(app.mode() == hog::AppMode::kRideMenu);
-  CHECK(app.choice_screen()->option_detail(2) == "80%");
-  CHECK(app.choice_screen()->selected() == 2);
+  CHECK(app.choice_screen()->option_detail(3) == "80%");
+  CHECK(app.choice_screen()->selected() == 3);
   press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);  // Theme
   CHECK(app.theme() == hog::ThemeMode::kLight);
-  CHECK(app.choice_screen()->option_detail(3) == "Light");
+  CHECK(app.choice_screen()->option_detail(4) == "Light");
   press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);  // Close
   CHECK(app.mode() == hog::AppMode::kRide);
@@ -1469,9 +1505,9 @@ TEST_CASE("ui: Wi-Fi lists networks, joins one with a typed password and remembe
   app.set_wireless(&wifi, nullptr);
   app.show_home();
   app.open_settings();
-  CHECK(app.settings_screen()->value(5) == "Not set up");
+  CHECK(app.settings_screen()->value(7) == "Not set up");
   CHECK_FALSE(radio.powered);
-  for (int i = 0; i < 5; ++i) press(app, hog::Key::kLap);
+  for (int i = 0; i < 7; ++i) press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);  // Wi-Fi
   REQUIRE(app.mode() == hog::AppMode::kWifi);
   CHECK(radio.powered);
@@ -1512,7 +1548,7 @@ TEST_CASE("ui: Wi-Fi lists networks, joins one with a typed password and remembe
 
   press(app, hog::Key::kLap, hog::Press::kLong);  // back to settings: still joined
   CHECK(app.mode() == hog::AppMode::kSettings);
-  CHECK(app.settings_screen()->value(5) == "Hog Barn");
+  CHECK(app.settings_screen()->value(7) == "Hog Barn");
   CHECK(radio.powered);
   CHECK(app.settings_screen()->status_bar().wifi_shown());
   press(app, hog::Key::kLap, hog::Press::kLong);  // home: Wi-Fi off
@@ -1562,7 +1598,7 @@ TEST_CASE("ui: a saved network can be forgotten, and is joined again by itself")
   app.set_wireless(&wifi, nullptr);
   app.show_home();
   app.open_settings();
-  CHECK(app.settings_screen()->value(5) == "Hog Barn");
+  CHECK(app.settings_screen()->value(7) == "Hog Barn");
   app.open_wifi();
   hog::Millis t = 0;
   wireless_second(app, radio, nullptr, t);  // the scan finds it and starts joining
@@ -1597,8 +1633,8 @@ TEST_CASE("ui: Updates checks GitHub, downloads and offers a restart") {
   app.set_wireless(&wifi, &up);
   app.show_home();
   app.open_settings();
-  CHECK(app.settings_screen()->value(6) == "v0.4.0");
-  for (int i = 0; i < 6; ++i) press(app, hog::Key::kLap);
+  CHECK(app.settings_screen()->value(8) == "v0.4.0");
+  for (int i = 0; i < 8; ++i) press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);  // Updates
   REQUIRE(app.mode() == hog::AppMode::kUpdates);
   CHECK(app.choice_screen()->subtitle() == "Running v0.4.0, no Wi-Fi");
@@ -1857,7 +1893,7 @@ TEST_CASE("ui: the ride menu opens the sensors mid-ride, and the ride buttons st
   FakeFinger finger;
   lv_indev_t* indev = make_finger(finger);
   lv_refr_now(nullptr);
-  tap(indev, finger, 120, 104 + 58 + 10 + 29);  // the second option, Sensors
+  tap(indev, finger, 120, 104 + 2 * (58 + 10) + 29);  // the third option, Sensors
   REQUIRE(app.mode() == hog::AppMode::kSensors);
   lv_indev_delete(indev);
   // A short Start pauses the ride as usual and closes the list.
@@ -1927,6 +1963,8 @@ TEST_CASE("ui: date and time page sets zone, 12/24 hours and automatic time") {
   app.open_settings();
   press(app, hog::Key::kLap);
   press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);  // Date and time
   REQUIRE(app.mode() == hog::AppMode::kDateTime);
   const hog::SettingsScreen* dt = app.date_time_screen();
@@ -1962,7 +2000,7 @@ TEST_CASE("ui: date and time page sets zone, 12/24 hours and automatic time") {
 
   press(app, hog::Key::kLap, hog::Press::kLong);  // back to Settings
   CHECK(app.mode() == hog::AppMode::kSettings);
-  CHECK(app.settings_screen()->value(2) == "New York");
+  CHECK(app.settings_screen()->value(4) == "New York");
 }
 
 TEST_CASE("ui: setting the time by hand adjusts the unit clock and turns GPS time off") {
@@ -2321,4 +2359,266 @@ TEST_CASE("ui: a turn cue lights a sleeping display for a while") {
   CHECK_FALSE(app.asleep());
   nav_ride(app, engine, r, woke_at + 15, woke_at + 15);
   CHECK(app.asleep());  // dark again, as the rider left it
+}
+
+namespace {
+
+// Holds a finger at (x, y) for `ms`, then lifts it and lets LVGL run what that queued.
+void hold(lv_indev_t* indev, FakeFinger& f, int32_t x, int32_t y, int ms = 600) {
+  f.x = x;
+  f.y = y;
+  f.down = true;
+  lv_indev_read(indev);
+  for (int t = 0; t < ms; t += 50) {
+    lv_tick_inc(50);
+    lv_indev_read(indev);
+  }
+  f.down = false;
+  lv_indev_read(indev);
+  lv_tick_inc(10);
+  lv_timer_handler();
+}
+
+}  // namespace
+
+TEST_CASE("ui: page editor picks a field, its zone colour and a layout, and saves on Done") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  std::vector<std::vector<hog::PageConfig>> saved;
+  app.set_on_pages_changed([&](const std::vector<hog::PageConfig>& c) { saved.push_back(c); });
+  app.open_page_editor(0);
+  REQUIRE(app.mode() == hog::AppMode::kPageEdit);
+  hog::PageEditor* ed = app.page_editor();
+  REQUIRE(ed != nullptr);
+  CHECK(ed->view() == hog::PageEditor::View::kPage);
+  lv_refr_now(nullptr);
+
+  // Field 3 of RIDE is heart rate, with the gauge.
+  REQUIRE(ed->configs()[0].fields[2] == hog::FieldId::kHeartRate);
+  CHECK(ed->configs()[0].styles[2] == hog::ZoneStyle::kGauge);
+  ed->open_field(2);
+  CHECK(ed->view() == hog::PageEditor::View::kPicker);
+  lv_refr_now(nullptr);
+  ed->open_zone_style();
+  CHECK(ed->view() == hog::PageEditor::View::kZoneStyle);
+  lv_refr_now(nullptr);
+  ed->pick_style(hog::ZoneStyle::kFill, false);
+  CHECK(ed->view() == hog::PageEditor::View::kPage);
+  CHECK(ed->configs()[0].styles[2] == hog::ZoneStyle::kFill);
+  CHECK(ed->configs()[2].styles[4] == hog::ZoneStyle::kGauge);  // CLIMB's heart rate is untouched
+
+  // "Use on all": every heart rate and power field; the gauge stays off power.
+  ed->open_field(1);
+  ed->open_zone_style();
+  ed->pick_style(hog::ZoneStyle::kNumber, true);
+  for (const auto& c : ed->configs()) {
+    for (std::size_t i = 0; i < c.fields.size(); ++i) {
+      if (hog::field_zone_kind(c.fields[i]) != hog::ZoneKind::kNone) CHECK(c.styles[i] == hog::ZoneStyle::kNumber);
+    }
+  }
+  ed->open_field(2);
+  ed->open_zone_style();
+  ed->pick_style(hog::ZoneStyle::kGauge, true);
+  CHECK(ed->configs()[0].styles[1] == hog::ZoneStyle::kNumber);  // power keeps Number
+  CHECK(ed->configs()[0].styles[2] == hog::ZoneStyle::kGauge);
+  CHECK(ed->configs()[2].styles[4] == hog::ZoneStyle::kGauge);
+
+  // A new metric takes its own default zone colour.
+  ed->open_field(0);
+  ed->pick_field(hog::FieldId::kPower10s);
+  CHECK(ed->configs()[0].fields[0] == hog::FieldId::kPower10s);
+  CHECK(ed->configs()[0].styles[0] == hog::ZoneStyle::kBar);
+
+  // A smaller layout keeps the first fields; a bigger one fills the new slots.
+  ed->open_layout();
+  CHECK(ed->view() == hog::PageEditor::View::kLayout);
+  lv_refr_now(nullptr);
+  ed->pick_layout("grid_4");
+  REQUIRE(ed->configs()[0].fields.size() == 4);
+  CHECK(ed->configs()[0].fields[2] == hog::FieldId::kHeartRate);
+  ed->pick_layout("hero_6");
+  REQUIRE(ed->configs()[0].fields.size() == 7);
+  CHECK(ed->configs()[0].styles.size() == 7);
+  lv_refr_now(nullptr);
+
+  CHECK(saved.empty());
+  ed->done();
+  CHECK(app.mode() == hog::AppMode::kRide);
+  REQUIRE(saved.size() == 1);
+  CHECK(saved[0][0].layout_key == "hero_6");
+  CHECK(app.page_configs()[0].fields[0] == hog::FieldId::kPower10s);
+  CHECK(app.ride_screen().page_count() == 4);
+  lv_refr_now(nullptr);
+}
+
+TEST_CASE("ui: page editor hides, adds and deletes screens, and keeps one shown") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.open_page_editor(0);
+  hog::PageEditor* ed = app.page_editor();
+  REQUIRE(ed->configs().size() == 4);
+  ed->toggle_visible();
+  CHECK_FALSE(ed->configs()[0].visible);
+  ed->add_page();
+  REQUIRE(ed->configs().size() == 5);
+  CHECK(ed->index() == 1);
+  CHECK(ed->configs()[1].name == "PAGE 5");
+  ed->delete_page();
+  CHECK(ed->configs().size() == 4);
+  // Hide all but the last: the last can't be hidden.
+  for (int i = 1; i < 3; ++i) {
+    ed->show_page(i);
+    ed->toggle_visible();
+  }
+  ed->show_page(3);
+  CHECK_FALSE(ed->can_hide());
+  ed->toggle_visible();
+  CHECK(ed->configs()[3].visible);
+  lv_refr_now(nullptr);
+  ed->done();
+  CHECK(app.ride_screen().page_count() == 1);
+  // Nothing changed: Done saves nothing.
+  int saves = 0;
+  app.set_on_pages_changed([&](const std::vector<hog::PageConfig>&) { ++saves; });
+  app.open_page_editor(3);
+  app.page_editor()->done();
+  CHECK(saves == 0);
+}
+
+TEST_CASE("ui: holding a field opens the editor on that screen; mid-ride the buttons stay on the ride") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.refresh();
+  lv_refr_now(nullptr);
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+  swipe(indev, finger, 200, 40);  // POWER
+  REQUIRE(app.ride_screen().page_index() == 1);
+  hold(indev, finger, 120, 200);
+  REQUIRE(app.mode() == hog::AppMode::kPageEdit);
+  CHECK(app.page_editor()->index() == 1);
+  press(app, hog::Key::kLap, hog::Press::kLong);  // back: done
+  lv_timer_handler();
+  CHECK(app.mode() == hog::AppMode::kRide);
+
+  // From the ride menu, mid-ride.
+  hog::Millis t = ride_for(app, engine, 5);
+  app.open_ride_menu();
+  lv_refr_now(nullptr);
+  tap(indev, finger, 120, 104 + 29);  // Edit this screen
+  REQUIRE(app.mode() == hog::AppMode::kPageEdit);
+  CHECK(app.page_editor()->index() == 1);
+  press(app, hog::Key::kStart, hog::Press::kLong, t);  // must not end the ride
+  CHECK(app.mode() == hog::AppMode::kPageEdit);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+  const int lap = engine.snapshot().lap_number;
+  press(app, hog::Key::kLap, hog::Press::kShort, t);  // laps, and closes the editor
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().lap_number == lap + 1);
+  // A hold mid-ride does nothing: a glove on the screen must not open the editor.
+  hold(indev, finger, 120, 200);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: Settings > Zones sets FTP and max heart rate, and saves them") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  std::vector<hog::DeviceSettings> saved;
+  app.set_on_settings_changed([&](const hog::DeviceSettings& d) { saved.push_back(d); });
+  app.show_home();
+  app.open_settings();
+  for (int i = 0; i < 3; ++i) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Zones
+  REQUIRE(app.mode() == hog::AppMode::kZones);
+  hog::ZonesScreen* z = app.zones_screen();
+  CHECK(z->ftp_w() == 250);
+  const int hr = z->max_hr();
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kStart);  // FTP +
+  press(app, hog::Key::kStart);
+  CHECK(z->ftp_w() == 260);
+  press(app, hog::Key::kLap);  // max HR -
+  press(app, hog::Key::kStart);
+  CHECK(z->max_hr() == hr - 1);
+  z->step_ftp(-1000);
+  CHECK(z->ftp_w() == hog::ZonesScreen::kMinFtp);
+  z->step_ftp(1);
+  lv_refr_now(nullptr);
+  CHECK(saved.empty());
+  press(app, hog::Key::kLap, hog::Press::kLong);  // back
+  lv_timer_handler();
+  CHECK(app.mode() == hog::AppMode::kSettings);
+  CHECK(engine.profile().ftp_w == doctest::Approx(55));
+  CHECK(engine.profile().max_hr == hr - 1);
+  REQUIRE(saved.size() == 1);
+  CHECK(saved[0].ftp_w == 55.0f);
+  CHECK(saved[0].max_hr == hr - 1);
+  CHECK(app.settings_screen()->value(static_cast<int>(hog::SettingsItem::kZones)) == "FTP 55 W");
+}
+
+TEST_CASE("ui: a hold after a slow swipe, or near the top, does not open the editor") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.refresh();
+  lv_refr_now(nullptr);
+  FakeFinger f;
+  lv_indev_t* indev = make_finger(f);
+  // Slow swipe left, the finger kept down well past the long-press time.
+  f.x = 200;
+  f.y = 160;
+  f.down = true;
+  lv_indev_read(indev);
+  for (int32_t x = 200; x > 40; x -= 20) {
+    f.x = x - 20;
+    lv_tick_inc(50);
+    lv_indev_read(indev);
+  }
+  for (int i = 0; i < 12; ++i) {
+    lv_tick_inc(50);
+    lv_indev_read(indev);
+  }
+  f.down = false;
+  lv_indev_read(indev);
+  lv_tick_inc(10);
+  lv_timer_handler();
+  CHECK(app.ride_screen().page_index() == 1);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  // A finger resting in the pull-down zone, under the status bar.
+  hold(indev, f, 120, 40);
+  CHECK(app.mode() == hog::AppMode::kRide);
+  // Lower down it is a hold on the page.
+  hold(indev, f, 120, 200);
+  CHECK(app.mode() == hog::AppMode::kPageEdit);
+  lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: with a route loaded, the automatic map page follows the pages edited") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  hog::RideScreen& rs = app.ride_screen();
+  std::vector<hog::PageLayout> pages = hog::default_pages();
+  rs.set_route_loaded(true);
+  rs.set_pages(pages, -1);
+  CHECK(rs.page_count() == 5);  // the automatic MAP page first
+  CHECK(rs.page_kind() == hog::PageKind::kMap);
+  // A map page of the rider's own: no automatic one.
+  pages.push_back(hog::default_map_page());
+  rs.set_pages(pages, -1);
+  CHECK(rs.page_count() == 5);
+  // Hidden again: the automatic one is back.
+  pages.pop_back();
+  rs.set_pages(pages, -1);
+  CHECK(rs.page_count() == 5);
+  CHECK(rs.page_kind() == hog::PageKind::kMap);
+  // No route: no automatic map.
+  rs.set_route_loaded(false);
+  rs.set_pages(pages, -1);
+  CHECK(rs.page_count() == 4);
 }

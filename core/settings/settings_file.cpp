@@ -240,7 +240,7 @@ void put(cJSON* root, const char* key, cJSON* value) {
 }  // namespace
 
 DeviceSettings device_settings_of(const Settings& s) {
-  return {s.dark_theme, s.brightness_pct, s.time_zone, s.clock_24h, s.time_auto, s.clock_adjust_s};
+  return {s.dark_theme, s.brightness_pct, s.time_zone, s.clock_24h, s.time_auto, s.clock_adjust_s, {}, {}};
 }
 
 std::optional<std::string> set_device_settings_in_json(std::string_view original,
@@ -253,6 +253,8 @@ std::optional<std::string> set_device_settings_in_json(std::string_view original
     s.clock_24h = d.clock_24h;
     s.time_auto = d.time_auto;
     s.clock_adjust_s = d.clock_adjust_s;
+    if (d.ftp_w) s.profile.ftp_w = *d.ftp_w;
+    if (d.max_hr) s.profile.max_hr = *d.max_hr;
     return write_settings_json(s);
   }
   Json root{cJSON_ParseWithLength(original.data(), original.size())};
@@ -269,6 +271,8 @@ std::optional<std::string> set_device_settings_in_json(std::string_view original
   put(root.get(), "clock_24h", cJSON_CreateBool(d.clock_24h));
   put(root.get(), "time_auto", cJSON_CreateBool(d.time_auto));
   put(root.get(), "clock_adjust_s", cJSON_CreateNumber(static_cast<double>(d.clock_adjust_s)));
+  if (d.ftp_w) put(root.get(), "ftp_w", cJSON_CreateNumber(std::round(*d.ftp_w)));
+  if (d.max_hr) put(root.get(), "max_hr", cJSON_CreateNumber(*d.max_hr));
   char* text = cJSON_Print(root.get());
   if (!text) return std::nullopt;
   std::string out = text;

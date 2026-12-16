@@ -30,7 +30,16 @@
   const $ = (id) => document.getElementById(id);
 
   function clonePages(pages) {
-    return pages.map((p) => ({ name: p.name, kind: p.kind || 'data', layout: p.layout, visible: p.visible !== false, fields: p.fields.slice() }));
+    return pages.map((p) => ({ name: p.name, kind: p.kind || 'data', layout: p.layout, visible: p.visible !== false, fields: p.fields.slice(), styles: stylesOf(p) }));
+  }
+
+  // Zone colours per field, as the unit stores them ("zone_styles"). This page doesn't edit them
+  // (the unit does), but keeps them; "auto" is the field's default, set again when a field changes.
+  function stylesOf(p) {
+    const n = p.fields.length;
+    const s = Array.isArray(p.zone_styles) ? p.zone_styles : p.styles;
+    if (!Array.isArray(s) || s.length !== n || s.some((x) => !['auto', 'off', 'bar', 'number', 'fill', 'gauge'].includes(x))) return new Array(n).fill('auto');
+    return s.slice();
   }
 
   function el(tag, attrs, parent) {
@@ -164,6 +173,7 @@
       visible: true,
       fields: fillFields(KINDS[kind].fields, templateByKey.get(layout).slots),
     });
+    state.pages[state.pages.length - 1].styles = new Array(templateByKey.get(layout).slots).fill('auto');
     state.selected = state.pages.length - 1;
     renderAll();
   }
@@ -329,7 +339,9 @@
     const page = state.pages[state.selected];
     if (page.layout === key) return;
     page.layout = key;
+    const old = page.fields;
     page.fields = fillFields(page.fields, templateByKey.get(key).slots);
+    page.styles = page.fields.map((f, i) => (old[i] === f && page.styles[i]) || 'auto');
     renderAll();
   }
 
@@ -363,7 +375,9 @@
   }
 
   function pickField(key) {
-    state.pages[state.selected].fields[state.pickingSlot] = key;
+    const page = state.pages[state.selected];
+    if (page.fields[state.pickingSlot] !== key) page.styles[state.pickingSlot] = 'auto';
+    page.fields[state.pickingSlot] = key;
     closePicker();
     renderAll();
   }
@@ -394,7 +408,7 @@
         problems.push(where + ': unknown field, skipped.'); return;
       }
       if (p.fields.length !== t.slots) { problems.push(where + ': wrong number of fields, skipped.'); return; }
-      pages.push({ name: cleanName(p.name) || 'PAGE ' + (i + 1), kind, layout: p.layout, visible: p.visible !== false, fields: p.fields.slice() });
+      pages.push({ name: cleanName(p.name) || 'PAGE ' + (i + 1), kind, layout: p.layout, visible: p.visible !== false, fields: p.fields.slice(), styles: stylesOf(p) });
     });
     if (data.pages.length > C.max_pages) problems.push('Only the first ' + C.max_pages + ' pages are used.');
     if (!pages.length) return { error: 'No usable pages in this file.' };
@@ -419,7 +433,8 @@
   function pagesJson() {
     const data = { version: 1, pages: state.pages.map((p) => Object.assign(
       { name: p.name }, kindOf(p) === 'data' ? {} : { kind: p.kind },
-      { layout: p.layout, visible: p.visible, fields: p.fields })) };
+      { layout: p.layout, visible: p.visible, fields: p.fields },
+      p.styles.every((x) => x === 'auto') ? {} : { zone_styles: p.styles })) };
     return JSON.stringify(data, null, 2) + '\n';
   }
 

@@ -12,4 +12,17 @@ extern const lv_image_dsc_t bike_icon_28;
 extern const lv_image_dsc_t heart_icon_28;
 extern const lv_image_dsc_t power_icon_28;
 extern const lv_image_dsc_t speed_cadence_icon_28;
+// The heart at the sizes the heart rate gauge uses in small and big fields.
+extern const lv_image_dsc_t heart_icon_20;
+extern const lv_image_dsc_t heart_icon_44;
+// Metric groups of the field picker, white, 16 x 16, to tint with image recolour.
+extern const lv_image_dsc_t speed_icon_16;
+extern const lv_image_dsc_t clock_icon_16;
+extern const lv_image_dsc_t hill_icon_16;
+extern const lv_image_dsc_t heart_icon_16;
+extern const lv_image_dsc_t power_icon_16;
+extern const lv_image_dsc_t speed_cadence_icon_16;
+extern const lv_image_dsc_t lap_icon_16;
+extern const lv_image_dsc_t route_icon_16;
+extern const lv_image_dsc_t device_icon_16;
 }

@@ -56,6 +56,11 @@ class RideEngine {
 
   const RideSnapshot& snapshot() const { return snap_; }
   const UserProfile& profile() const { return profile_; }
+  // FTP and max heart rate, set on the device (Settings > Zones). Used from the next tick.
+  void set_zones(float ftp_w, int max_hr) {
+    profile_.ftp_w = ftp_w;
+    profile_.max_hr = max_hr;
+  }
   // Closed laps, oldest first. stop() closes the last one.
   const std::vector<LapSummary>& laps() const { return laps_; }
   // The lap in progress, summarized as if it ended now (marked as the session's last lap).

@@ -34,6 +34,10 @@ struct DeviceSettings {
   bool clock_24h = true;
   bool time_auto = true;
   std::int64_t clock_adjust_s = 0;
+  // Settings > Zones. Only once the rider set them on the device; otherwise the file keeps
+  // what it has (even a value it could not read).
+  std::optional<float> ftp_w;
+  std::optional<int> max_hr;
 };
 DeviceSettings device_settings_of(const Settings& s);
 
@@ -51,7 +55,7 @@ struct SettingsLoad {
 SettingsLoad parse_settings_json(std::string_view json);
 std::string write_settings_json(const Settings& s);
 // Returns `original` with only the settings the device changes replaced (theme, brightness,
-// time zone, 12/24 hours, automatic time and the clock adjustment), keeping every other key as
+// time zone, 12/24 hours, automatic time, the clock adjustment, FTP and max heart rate), keeping every other key as
 // written (even unknown or invalid ones). An empty time zone removes the key, so utc_offset_min
 // applies again. Empty text gives the defaults. Nothing for a file that is not valid version 1
 // JSON, so it is never overwritten.

@@ -169,6 +169,7 @@ void RideEngine::rebuild(Millis now) {
   if (s.hr_connected) {
     s.heart_rate = last_hr_->bpm;
     s.hr_zone = zone_index(last_hr_->bpm, profile_.max_hr, profile_.hr_zone_upper_pct);
+    s.hr_gauge = zone_gauge(last_hr_->bpm, profile_.max_hr, profile_.hr_zone_upper_pct, 50, 100);
   }
   s.avg_heart_rate = hr_.average();
   s.max_heart_rate = hr_.maximum();
@@ -177,10 +178,13 @@ void RideEngine::rebuild(Millis now) {
   if (s.power_connected) s.power_instant = last_power_->watts < 0 ? 0 : last_power_->watts;
   s.power_3s = power_.avg_3s();
   s.power_10s = power_.avg_10s();
-  if (s.power_3s) {
-    s.power_zone = zone_index(*s.power_3s, static_cast<int>(profile_.ftp_w),
-                              profile_.power_zone_upper_pct);
-  }
+  const auto power_zone = [this](const std::optional<int>& w) -> std::optional<int> {
+    if (!w) return std::nullopt;
+    return zone_index(*w, static_cast<int>(profile_.ftp_w), profile_.power_zone_upper_pct);
+  };
+  s.power_zone = power_zone(s.power_3s);
+  s.power_10s_zone = power_zone(s.power_10s);
+  s.power_instant_zone = power_zone(s.power_instant);
   s.avg_power = power_.average();
   s.max_power = power_.maximum();
   s.normalized_power = power_.normalized();
