@@ -25,8 +25,8 @@ if(NOT err MATCHES "unknown layout")
 endif()
 file(GLOB pngs "${OUT}/broken/*.png")
 list(LENGTH pngs n)
-if(NOT n EQUAL 8)
-  message(FATAL_ERROR "broken pages file should fall back to the 4 default pages, got ${n} PNGs")
+if(NOT n EQUAL 10)
+  message(FATAL_ERROR "broken pages file should fall back to the 5 default pages, got ${n} PNGs")
 endif()
 
 # Page names are the rider's: a '/' or ".." in one must not reach the file system.

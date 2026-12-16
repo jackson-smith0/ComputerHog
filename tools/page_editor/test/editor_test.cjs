@@ -35,7 +35,7 @@ function check(cond, msg) {
 
   // Default pages are listed and the first is shown.
   const names = await page.$$eval('.page-item .page-name', (els) => els.map((e) => e.value));
-  check(JSON.stringify(names) === JSON.stringify(['RIDE', 'POWER', 'CLIMB', 'TIME']), 'default pages: ' + names);
+  check(JSON.stringify(names) === JSON.stringify(['RIDE', 'MAP', 'POWER', 'CLIMB', 'TIME']), 'default pages: ' + names);
 
   // Preview cells match the catalogue exactly (preview is drawn at 2x).
   async function checkCells(layoutKey) {
@@ -66,30 +66,35 @@ function check(cond, msg) {
   check(first === 'CAD', 'first label after picking cadence: ' + first);
 
   // Hide POWER, add a page, rename it.
-  await page.click('.page-item:nth-child(2) .page-visible');
+  await page.click('.page-item:nth-child(3) .page-visible');
   await page.click('#add-page');
   await page.click('.add-kind[data-kind="data"]');
   const count = await page.$$eval('.page-item', (els) => els.length);
-  check(count === 5, 'pages after add: ' + count);
-  await page.fill('.page-item:nth-child(5) .page-name', 'climbing day');
-  const renamed = await page.$eval('.page-item:nth-child(5) .page-name', (e) => e.value);
+  check(count === 6, 'pages after add: ' + count);
+  await page.fill('.page-item:nth-child(6) .page-name', 'climbing day');
+  const renamed = await page.$eval('.page-item:nth-child(6) .page-name', (e) => e.value);
   check(renamed === 'CLIMBING DAY', 'names are upper case: ' + renamed);
 
-  // Add a route map page: its preview draws a sample map above two fields, and only the map
-  // layout is offered.
+  // Add a map page: its preview draws a sample map above two fields, and only the map layouts
+  // are offered.
   await page.click('#add-page');
   await page.click('.add-kind[data-kind="map"]');
-  check(await page.$$eval('.page-item', (els) => els.length) === 6, 'pages after adding a map');
+  check(await page.$$eval('.page-item', (els) => els.length) === 7, 'pages after adding a map');
   check(await page.$('#preview .route-view[data-kind="map"]') !== null, 'map preview drawn');
   await checkCells('map_2');
   const offered = await page.$$eval('.layout-option', (els) => els.map((e) => e.dataset.layout));
-  check(JSON.stringify(offered) === JSON.stringify(['map_2']), 'layouts offered for a map page: ' + offered);
+  check(JSON.stringify(offered) === JSON.stringify(['map_2', 'map_4']), 'layouts offered for a map page: ' + offered);
   await page.click('#preview rect.cell[data-slot="0"]');
   await page.click('.field-option[data-field="speed"]');
   await page.click('#preview rect.cell[data-slot="1"]');
   await page.click('.field-option[data-field="turn_distance"]');
   const mapLabels = await page.$$eval('#preview text.label', (els) => els.map((e) => e.textContent));
   check(JSON.stringify(mapLabels) === JSON.stringify(['SPEED', 'TURN']), 'map labels: ' + mapLabels);
+  // The map with four fields: a shorter map over two rows; back to two keeps the first two.
+  await page.click('.layout-option[data-layout="map_4"]');
+  await checkCells('map_4');
+  await page.click('.layout-option[data-layout="map_2"]');
+  await checkCells('map_2');
 
   // The theme toggle repaints the preview.
   await page.click('#theme-dark');
@@ -103,20 +108,20 @@ function check(cond, msg) {
   await download.saveAs(outFile);
   const saved = JSON.parse(fs.readFileSync(outFile, 'utf8'));
   check(saved.version === 1, 'version ' + saved.version);
-  check(saved.pages.length === 6, 'saved pages ' + saved.pages.length);
+  check(saved.pages.length === 7, 'saved pages ' + saved.pages.length);
   check(saved.pages[0].kind === undefined, 'data pages are written without a kind');
-  check(saved.pages[5].kind === 'map' && saved.pages[5].layout === 'map_2', 'saved map page ' + JSON.stringify(saved.pages[5]));
-  check(JSON.stringify(saved.pages[5].fields) === JSON.stringify(['speed', 'turn_distance']),
-        'saved map fields ' + saved.pages[5].fields);
+  check(saved.pages[6].kind === 'map' && saved.pages[6].layout === 'map_2', 'saved map page ' + JSON.stringify(saved.pages[6]));
+  check(JSON.stringify(saved.pages[6].fields) === JSON.stringify(['speed', 'turn_distance']),
+        'saved map fields ' + saved.pages[6].fields);
   check(saved.pages[0].layout === 'grid_4', 'saved layout ' + saved.pages[0].layout);
   check(JSON.stringify(saved.pages[0].fields) === JSON.stringify(['cadence', 'power_3s', 'heart_rate', 'distance']),
         'saved fields ' + saved.pages[0].fields);
-  check(saved.pages[1].visible === false, 'POWER hidden');
-  check(saved.pages[4].name === 'CLIMBING DAY', 'saved name ' + saved.pages[4].name);
+  check(saved.pages[2].visible === false, 'POWER hidden');
+  check(saved.pages[5].name === 'CLIMBING DAY', 'saved name ' + saved.pages[5].name);
 
   // Load reads a file back in.
   await page.setInputFiles('#load-file', outFile);
-  await page.waitForFunction(() => document.querySelectorAll('.page-item').length === 6);
+  await page.waitForFunction(() => document.querySelectorAll('.page-item').length === 7);
 
   // A file with a climb page (and a page whose kind does not match its layout) loads.
   const climbFile = path.join(outDir, 'climb_pages.json');
@@ -147,7 +152,7 @@ function check(cond, msg) {
         'zone styles kept: ' + JSON.stringify(styled.pages[0]));
   check(styled.pages[1].zone_styles === undefined, 'no zone styles written for an untouched page');
   await page.setInputFiles('#load-file', outFile);
-  await page.waitForFunction(() => document.querySelectorAll('.page-item').length === 6);
+  await page.waitForFunction(() => document.querySelectorAll('.page-item').length === 7);
 
   await page.screenshot({ path: outFile.replace(/\.json$/, '.png') });
   check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
@@ -160,7 +165,7 @@ function check(cond, msg) {
     await sendPage.goto('file://' + path.resolve(editorDir, 'index.html') + '?fake=1');
     await sendPage.waitForSelector('#preview rect.cell');
     await sendPage.setInputFiles('#load-file', outFile);
-    await sendPage.waitForFunction(() => document.querySelectorAll('.page-item').length === 6);
+    await sendPage.waitForFunction(() => document.querySelectorAll('.page-item').length === 7);
     const [dl] = await Promise.all([sendPage.waitForEvent('download'), sendPage.click('#save')]);
     const savedText = fs.readFileSync(await dl.path(), 'utf8');
     await sendPage.click('#send-device');

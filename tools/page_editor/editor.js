@@ -13,7 +13,7 @@
   // Page kinds: a data page holds only fields; route pages draw a route view above two fields.
   const KINDS = {
     data: { name: 'Data page', short: 'Data', page: 'PAGE', fields: [] },
-    map: { name: 'Route map', short: 'Route map', page: 'MAP', fields: ['speed', 'dist_remaining'] },
+    map: { name: 'Map', short: 'Map', page: 'MAP', fields: ['speed', 'dist_remaining'] },
     elevation: { name: 'Elevation', short: 'Elevation', page: 'ELEVATION', fields: ['dist_remaining', 'ascent_remaining'] },
     climb: { name: 'Climb', short: 'Climb', page: 'CLIMB', fields: ['climb_remaining', 'climb_ascent_left'] },
   };
@@ -205,8 +205,9 @@
   }
 
   // A fixed sample drawing for route pages, in the device's colours and proportions.
-  function drawRouteView(svg, kind, theme, top) {
-    const w = C.screen.w, h = C.screen.route_view_h;
+  function drawRouteView(svg, kind, theme, top, layout) {
+    // The view fills the page above the layout's fields.
+    const w = C.screen.w, h = Math.min(...templateByKey.get(layout).cells.map((c) => c.y)) - C.screen.gap;
     const g = el('svg:g', { class: 'route-view', 'data-kind': kind }, svg);
     el('svg:rect', { x: 0, y: top, width: w, height: h, fill: theme.bg }, g);
     const text = (x, y, size, fill, t, extra) => el('svg:text', Object.assign({
@@ -282,7 +283,7 @@
     el('svg:rect', { x: 0, y: 0, width: C.screen.w, height: C.screen.h, fill: theme.bg }, svg);
     drawStatusBar(svg, theme);
     el('svg:rect', { x: 0, y: top, width: C.screen.w, height: C.screen.h - top, fill: theme.divider }, svg);
-    if (kindOf(page) !== 'data') drawRouteView(svg, kindOf(page), theme, top);
+    if (kindOf(page) !== 'data') drawRouteView(svg, kindOf(page), theme, top, page.layout);
 
     t.cells.forEach((cell, slot) => {
       const field = fieldByKey.get(page.fields[slot]);

@@ -122,7 +122,7 @@ void RideScreen::build_pages(const std::vector<PageLayout>& layouts) {
     lv_obj_add_event_cb(page.container, on_pressed, LV_EVENT_PRESSED, this);
     lv_obj_add_event_cb(page.container, on_long_pressed, LV_EVENT_LONG_PRESSED, this);
     page.config_index = layout.config_index;
-    page.view = make_route_view(layout.kind, page.container, kScreenW, route_view_height(page_h, kGap));
+    page.view = make_route_view(layout.kind, page.container, kScreenW, route_view_height(page_h, kGap, static_cast<int>(layout.rows.size())));
     for (const CellRect& rect : compute_cells(layout, kScreenW, page_h, kGap)) {
       page.fields.push_back(std::make_unique<FieldView>(page.container, rect));
       page.ids.push_back(rect.field);
@@ -139,11 +139,23 @@ void RideScreen::build_pages(const std::vector<PageLayout>& layouts) {
 }
 
 void RideScreen::set_route_loaded(bool loaded) {
+  const bool newly = loaded && !route_loaded_;
   route_loaded_ = loaded;
   bool has_map = false;
   for (const PageLayout& l : layouts_) has_map = has_map || l.kind == PageKind::kMap;
   const bool want = loaded && !has_map;
-  if (want == auto_map_) return;
+  if (want == auto_map_) {
+    // A route just loaded: the rider's own map page comes up, as the automatic one would.
+    if (newly && has_map) {
+      for (std::size_t i = 0; i < pages_.size(); ++i) {
+        if (pages_[i].kind == PageKind::kMap) {
+          show_page(static_cast<int>(i));
+          break;
+        }
+      }
+    }
+    return;
+  }
   auto_map_ = want;
   std::vector<PageLayout> pages;
   if (want) pages.push_back(default_map_page());

@@ -10,8 +10,12 @@ using hog::NumeralSize;
 
 TEST_CASE("default pages") {
   auto pages = hog::default_pages();
-  REQUIRE(pages.size() == 4);
+  REQUIRE(pages.size() == 5);
   CHECK(pages[0].name == "RIDE");
+  CHECK(pages[1].name == "MAP");
+  CHECK(pages[1].kind == hog::PageKind::kMap);
+  CHECK(pages[1].rows == std::vector<std::vector<FieldId>>{{FieldId::kSpeed, FieldId::kDistance}});
+  pages.erase(pages.begin() + 1);  // the data pages, in order
   CHECK(pages[1].name == "POWER");
   CHECK(pages[2].name == "CLIMB");
   CHECK(pages[3].name == "TIME");
@@ -89,11 +93,11 @@ TEST_CASE("nothing fits returns smallest") {
 
 TEST_CASE("layout templates") {
   const auto& ts = hog::layout_templates();
-  REQUIRE(ts.size() == 13);
+  REQUIRE(ts.size() == 14);
   const std::vector<std::pair<std::string_view, int>> expected = {
       {"full", 1},   {"two_rows", 2}, {"three_rows", 3}, {"hero_2", 3}, {"two_rows_2", 4},
       {"grid_4", 4}, {"hero_4", 5},   {"grid_6", 6},     {"hero_6", 7}, {"grid_8", 8},
-      {"map_2", 2},  {"elevation_2", 2}, {"climb_2", 2}};
+      {"map_2", 2},  {"map_4", 4},     {"elevation_2", 2}, {"climb_2", 2}};
   for (std::size_t i = 0; i < ts.size(); ++i) {
     CHECK(ts[i].key == expected[i].first);
     CHECK(ts[i].slot_count() == expected[i].second);
@@ -142,9 +146,10 @@ TEST_CASE("make_page rejects unknown layouts and wrong field counts") {
 TEST_CASE("default pages are built from templates") {
   auto pages = hog::default_pages();
   CHECK(pages[0].layout_key == "hero_6");
-  CHECK(pages[1].layout_key == "hero_6");
-  CHECK(pages[2].layout_key == "hero_4");
-  CHECK(pages[3].layout_key == "two_rows_2");
+  CHECK(pages[1].layout_key == "map_2");
+  CHECK(pages[2].layout_key == "hero_6");
+  CHECK(pages[3].layout_key == "hero_4");
+  CHECK(pages[4].layout_key == "two_rows_2");
 }
 
 TEST_CASE("zone styles: what each field may use, and the defaults") {
@@ -179,4 +184,17 @@ TEST_CASE("heart rate gauge fits its cell") {
   // A big cell gets a bigger number than a small one.
   CHECK(hog::numeral_px(hog::gauge_geometry(240, 150).size) >
         hog::numeral_px(hog::gauge_geometry(120, 96).size));
+}
+
+TEST_CASE("the map with four fields has two rows of fields under a shorter map") {
+  auto page = hog::make_page("MAP", "map_4", {FieldId::kSpeed, FieldId::kHeartRate, FieldId::kPower3s, FieldId::kDistance});
+  REQUIRE(page.has_value());
+  const auto cells = hog::compute_cells(*page, 240, 300, 2);
+  REQUIRE(cells.size() == 4);
+  CHECK(hog::route_view_height(300, 2, 2) == 164);
+  CHECK(cells[0].y == 166);
+  CHECK(cells[0].h == 66);
+  CHECK(cells[2].y == 234);
+  CHECK(cells[2].y + cells[2].h == 300);
+  CHECK(hog::route_view_height(300, 2) == 218);  // one row, as before
 }

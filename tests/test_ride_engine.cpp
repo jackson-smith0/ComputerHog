@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "core/ride/ride_engine.hpp"
+#include "core/util/geo.hpp"
 
 using namespace hog;
 
@@ -290,4 +291,36 @@ TEST_CASE("standing still with a wandering fix: no distance, auto-pause, no aver
   CHECK(e.snapshot().distance_m == doctest::Approx(0.0));
   CHECK(e.snapshot().state == RideTimer::State::kAutoPaused);
   CHECK((!e.snapshot().avg_speed_mps || *e.snapshot().avg_speed_mps == doctest::Approx(0.0f)));
+}
+
+TEST_CASE("without a route the engine still gives the map a position and a heading") {
+  hog::RideEngine e{hog::UserProfile{}};
+  hog::GnssFix f;
+  f.valid = true;
+  f.t = 0;
+  f.pos = {42.0, -71.0};
+  e.on_gnss(f);
+  e.tick(0);
+  REQUIRE(e.snapshot().rider_pos.has_value());
+  CHECK(e.snapshot().rider_pos->lat_deg == doctest::Approx(42.0));
+  CHECK_FALSE(e.snapshot().heading_deg.has_value());  // not known from one fix
+  // 20 m north, slowly and without a course: the direction of travel.
+  f.t = 10000;
+  f.pos = hog::offset_north_m({42.0, -71.0}, 20);
+  e.on_gnss(f);
+  e.tick(10000);
+  REQUIRE(e.snapshot().heading_deg.has_value());
+  CHECK(*e.snapshot().heading_deg == doctest::Approx(0.0).epsilon(0.01));
+  // Moving with a course from the receiver: that course.
+  f.t = 11000;
+  f.speed_mps = 6.f;
+  f.course_deg = 90.f;
+  e.on_gnss(f);
+  e.tick(11000);
+  CHECK(*e.snapshot().heading_deg == doctest::Approx(90.0));
+  // A new ride keeps them.
+  e.reset();
+  e.tick(12000);
+  CHECK(e.snapshot().rider_pos.has_value());
+  CHECK(*e.snapshot().heading_deg == doctest::Approx(90.0));
 }

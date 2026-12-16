@@ -71,10 +71,12 @@ struct CellRect {
   ZoneStyle style = ZoneStyle::kOff;
 };
 
-// Route pages keep their fields in a strip this tall at the bottom of the page.
+// Route pages keep their fields in a strip at the bottom of the page: one row this tall, or two
+// rows of kRouteFieldsRowH (the map with four fields).
 inline constexpr int kRouteFieldsH = 80;
-// Height of the route view above that strip.
-int route_view_height(int page_h, int gap);
+inline constexpr int kRouteFieldsRowH = 66;
+// Height of the route view above that strip, for `field_rows` rows of fields.
+int route_view_height(int page_h, int gap, int field_rows = 1);
 
 // Rows split the height by weight (remainder pixels go to the last row); cells in a row
 // split the width equally. `gap` px separate rows and cells.

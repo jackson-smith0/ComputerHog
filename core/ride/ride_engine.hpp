@@ -87,6 +87,10 @@ class RideEngine {
   CadenceStats cadence_;
 
   std::optional<GnssFix> last_fix_;
+  void follow_free(const GnssFix& fix);
+  std::optional<LatLon> free_pos_;
+  std::optional<LatLon> heading_from_;
+  std::optional<float> free_heading_;
   std::optional<GnssFix> last_utc_fix_;
   std::optional<BaroSample> last_baro_;
   std::optional<HeartRateSample> last_hr_;

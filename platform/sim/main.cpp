@@ -618,6 +618,16 @@ int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
       }
     };
 
+    // Before any route: the MAP page shows the streets around the rider.
+    for (hog::Millis t = 0; t <= 20000; t += 1000) {
+      replay.advance_to(t, engine);
+      engine.tick(t);
+      app.tick(t);
+    }
+    go_to(hog::PageKind::kMap, -1);
+    if (!shot("FREEMAP")) return 1;
+    go_to(hog::PageKind::kData, 0);
+
     app.route_received(std::string(hog::RouteLibrary::kDir) + "/" + main_file);
     if (!shot("RECEIVED")) return 1;
     app.handle({hog::Key::kLap, hog::Press::kShort}, 0);    // from "Later" round to "Navigate"
@@ -637,13 +647,27 @@ int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
       if (!turn_done && s.next_cue && s.turn_distance_m && *s.turn_distance_m <= 200) {
         go_to(hog::PageKind::kMap, -1);
         if (!shot("MAP")) return 1;
-        go_to(hog::PageKind::kData, 1);  // RIDE, with the turn floating over it
+        // The same MAP page with four fields.
+        std::vector<hog::PageConfig> four = app.page_configs();
+        const std::vector<hog::PageConfig> two = four;
+        for (hog::PageConfig& c : four) {
+          if (c.kind != hog::PageKind::kMap) continue;
+          c.layout_key = "map_4";
+          c.fields = {F::kSpeed, F::kHeartRate, F::kPower3s, F::kTurnDistance};
+          c.styles.clear();
+          for (F f : c.fields) c.styles.push_back(hog::default_zone_style(f));
+        }
+        app.set_page_configs(four);
+        go_to(hog::PageKind::kMap, -1);
+        if (!shot("MAP4")) return 1;
+        app.set_page_configs(two);
+        go_to(hog::PageKind::kData, 0);  // RIDE, with the turn floating over it
         if (!shot("TURN")) return 1;
         turn_done = true;
       }
       if (s.off_course && !off_since) off_since = t;
       if (!off_done && off_since && t >= *off_since + 3000) {
-        go_to(hog::PageKind::kData, 1);
+        go_to(hog::PageKind::kData, 0);
         if (!shot("OFFCOURSE")) return 1;
         off_done = true;
       }
@@ -653,7 +677,7 @@ int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
         if (!shot("ELEVATION")) return 1;
         go_to(hog::PageKind::kClimb, -1);
         if (!shot("CLIMB")) return 1;
-        go_to(hog::PageKind::kData, 1);
+        go_to(hog::PageKind::kData, 0);
         climb_done = true;
       }
       if (turn_done && off_done && climb_done) break;
@@ -665,7 +689,7 @@ int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
     app.open_routes();
     if (!shot("ROUTES")) return 1;
   }
-  std::printf("wrote 14 navigation screenshots to %s\n", o.out.c_str());
+  std::printf("wrote 18 navigation screenshots to %s\n", o.out.c_str());
   return 0;
 }
 

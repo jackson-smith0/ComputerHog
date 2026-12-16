@@ -66,7 +66,7 @@ TEST_CASE("app builds and renders the first page") {
   app.handle({hog::Key::kLap, hog::Press::kShort}, 0);  // Idle: previous page
   CHECK(app.ride_screen().page_index() == 0);
   app.handle({hog::Key::kLap, hog::Press::kShort}, 0);  // wraps to the last page
-  CHECK(app.ride_screen().page_index() == 3);
+  CHECK(app.ride_screen().page_index() == 4);
   app.handle({hog::Key::kLap, hog::Press::kLong}, 0);  // no home screen here: nothing
   CHECK(app.mode() == hog::AppMode::kRide);
 
@@ -324,13 +324,13 @@ TEST_CASE("ui: turn banner floats over a data page") {
   engine.set_route(nav_route());
   hog::App app{engine, hog::ThemeMode::kDark};
   hog::Replay r = nav_replay();
-  REQUIRE(app.ride_screen().page_kind() == hog::PageKind::kMap);  // the default MAP page
+  REQUIRE(app.ride_screen().page_kind() == hog::PageKind::kMap);  // the MAP page comes up
   app.ride_screen().next_page();
-  REQUIRE(app.ride_screen().page_kind() == hog::PageKind::kData);  // RIDE
+  REQUIRE(app.ride_screen().page_kind() == hog::PageKind::kData);  // POWER
   nav_ride(app, engine, r, 0, 500);  // about 4000 m, 400 m before the first right
   CHECK_FALSE(app.ride_screen().nav_visible());
   nav_ride(app, engine, r, 501, 525);  // about 200 m before it
-  CHECK(app.ride_screen().page_index() == 1);
+  CHECK(app.ride_screen().page_index() == 2);
   CHECK(app.ride_screen().nav_visible());
   CHECK(app.ride_screen().nav_text().rfind("RIGHT ", 0) == 0);
   CHECK(app.ride_screen().nav_text().find(" m") != std::string::npos);
@@ -401,7 +401,7 @@ TEST_CASE("ui: map page renders with a route and says No route loaded without on
     hog::App app{engine, hog::ThemeMode::kDark, 0, pages};
     CHECK(app.ride_screen().page_count() == 4);
     for (int i = 0; i < 3; ++i) {
-      CHECK(app.ride_screen().route_view_message() == "No route loaded");
+      CHECK(app.ride_screen().route_view_message().rfind("No route", 0) == 0);
       lv_refr_now(nullptr);
       app.ride_screen().next_page();
     }
@@ -429,10 +429,12 @@ TEST_CASE("ui: map page renders with a route and says No route loaded without on
   lv_refr_now(nullptr);
 }
 
-TEST_CASE("ui: default map page is shown first when a route loads") {
+TEST_CASE("ui: without a map page of their own, one is shown first when a route loads") {
   make_display();
   hog::RideEngine engine{hog::UserProfile{}};
-  hog::App app{engine, hog::ThemeMode::kDark};
+  std::vector<hog::PageLayout> pages = hog::default_pages();
+  pages.erase(pages.begin() + 1);  // no MAP page
+  hog::App app{engine, hog::ThemeMode::kDark, 0, pages};
   app.ride_screen().next_page();
   CHECK(app.ride_screen().page_count() == 4);
   CHECK(app.ride_screen().page_kind() == hog::PageKind::kData);
@@ -513,7 +515,7 @@ TEST_CASE("ui: stop navigation clears the route") {
   CHECK(app.mode() == hog::AppMode::kRide);
   CHECK(engine.navigator() == nullptr);
   CHECK(app.active_route_name().empty());
-  CHECK(app.ride_screen().page_kind() == hog::PageKind::kData);
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);  // the MAP page stays, without the route
 
   // A long Lap press closes the picker without changing anything.
   app.open_routes();
@@ -935,7 +937,7 @@ TEST_CASE("ui: swiping the screen changes page") {
   swipe(indev, finger, 40, 200);  // left to right: previous page
   CHECK(app.ride_screen().page_index() == 0);
   swipe(indev, finger, 40, 200);  // wraps to the last page
-  CHECK(app.ride_screen().page_index() == 3);
+  CHECK(app.ride_screen().page_index() == 4);
 
   lv_indev_delete(indev);
 }
@@ -1050,7 +1052,7 @@ TEST_CASE("ui: settings change brightness and theme and report them") {
   CHECK(s->value(0) == "80%");
   CHECK(s->value(1) == "Dark");
   CHECK(s->label(2) == "Data screens");
-  CHECK(s->value(2) == "4 shown");
+  CHECK(s->value(2) == "5 shown");
   CHECK(s->label(3) == "Zones");
   CHECK(s->value(3) == "FTP 250 W");
   CHECK(s->label(4) == "Date and time");
@@ -2406,7 +2408,7 @@ TEST_CASE("ui: page editor picks a field, its zone colour and a layout, and save
   ed->pick_style(hog::ZoneStyle::kFill, false);
   CHECK(ed->view() == hog::PageEditor::View::kPage);
   CHECK(ed->configs()[0].styles[2] == hog::ZoneStyle::kFill);
-  CHECK(ed->configs()[2].styles[4] == hog::ZoneStyle::kGauge);  // CLIMB's heart rate is untouched
+  CHECK(ed->configs()[3].styles[4] == hog::ZoneStyle::kGauge);  // CLIMB's heart rate is untouched
 
   // "Use on all": every heart rate and power field; the gauge stays off power.
   ed->open_field(1);
@@ -2422,7 +2424,7 @@ TEST_CASE("ui: page editor picks a field, its zone colour and a layout, and save
   ed->pick_style(hog::ZoneStyle::kGauge, true);
   CHECK(ed->configs()[0].styles[1] == hog::ZoneStyle::kNumber);  // power keeps Number
   CHECK(ed->configs()[0].styles[2] == hog::ZoneStyle::kGauge);
-  CHECK(ed->configs()[2].styles[4] == hog::ZoneStyle::kGauge);
+  CHECK(ed->configs()[3].styles[4] == hog::ZoneStyle::kGauge);
 
   // A new metric takes its own default zone colour.
   ed->open_field(0);
@@ -2448,7 +2450,7 @@ TEST_CASE("ui: page editor picks a field, its zone colour and a layout, and save
   REQUIRE(saved.size() == 1);
   CHECK(saved[0][0].layout_key == "hero_6");
   CHECK(app.page_configs()[0].fields[0] == hog::FieldId::kPower10s);
-  CHECK(app.ride_screen().page_count() == 4);
+  CHECK(app.ride_screen().page_count() == 5);
   lv_refr_now(nullptr);
 }
 
@@ -2456,6 +2458,11 @@ TEST_CASE("ui: page editor hides, adds and deletes screens, and keeps one shown"
   make_display();
   hog::RideEngine engine{hog::UserProfile{}};
   hog::App app{engine, hog::ThemeMode::kDark};
+  {
+    auto c = app.page_configs();
+    c.erase(c.begin() + 1);  // the four data pages
+    app.set_page_configs(c);
+  }
   app.open_page_editor(0);
   hog::PageEditor* ed = app.page_editor();
   REQUIRE(ed->configs().size() == 4);
@@ -2604,6 +2611,7 @@ TEST_CASE("ui: with a route loaded, the automatic map page follows the pages edi
   hog::App app{engine, hog::ThemeMode::kDark};
   hog::RideScreen& rs = app.ride_screen();
   std::vector<hog::PageLayout> pages = hog::default_pages();
+  pages.erase(pages.begin() + 1);  // no map page of the rider's own
   rs.set_route_loaded(true);
   rs.set_pages(pages, -1);
   CHECK(rs.page_count() == 5);  // the automatic MAP page first
@@ -2621,4 +2629,50 @@ TEST_CASE("ui: with a route loaded, the automatic map page follows the pages edi
   rs.set_route_loaded(false);
   rs.set_pages(pages, -1);
   CHECK(rs.page_count() == 4);
+}
+
+TEST_CASE("ui: a route loading brings up the rider's own map page") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  CHECK(app.ride_screen().page_count() == 5);
+  CHECK(app.ride_screen().page_index() == 0);
+  engine.set_route(nav_route());
+  app.tick(0);
+  CHECK(app.ride_screen().page_count() == 5);  // no second map page
+  CHECK(app.ride_screen().page_index() == 1);
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
+  app.ride_screen().prev_page();
+  app.tick(1000);  // the same route: the rider stays where they went
+  CHECK(app.ride_screen().page_index() == 0);
+}
+
+TEST_CASE("ui: a data screen can become a map from Layout, and back") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  {
+    auto c = app.page_configs();
+    c.erase(c.begin() + 1);  // as saved by v0.2.0: no MAP screen
+    app.set_page_configs(c);
+  }
+  app.open_page_editor(3);  // TIME
+  hog::PageEditor* ed = app.page_editor();
+  ed->open_layout();
+  lv_refr_now(nullptr);
+  ed->pick_layout("map_4");
+  CHECK(ed->configs()[3].kind == hog::PageKind::kMap);
+  CHECK(ed->configs()[3].layout_key == "map_4");
+  CHECK(ed->configs()[3].fields.size() == 4);
+  lv_refr_now(nullptr);
+  ed->pick_layout("grid_4");
+  CHECK(ed->configs()[3].kind == hog::PageKind::kData);
+  ed->pick_layout("map_2");
+  CHECK(ed->configs()[3].fields.size() == 2);
+  // Elevation and climb layouts are not offered from here.
+  ed->pick_layout("climb_2");
+  CHECK(ed->configs()[3].kind == hog::PageKind::kMap);
+  ed->done();
+  CHECK(app.ride_screen().page_index() == 3);  // the edited screen, now a map
+  CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
 }
