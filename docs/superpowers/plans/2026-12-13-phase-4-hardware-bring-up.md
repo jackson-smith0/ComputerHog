@@ -96,7 +96,7 @@ Result (2026-12-15, Jackson): ESP32-S3 rev v0.2, 8 MB PSRAM, 16 MB flash, secure
 - [ ] **Step 2:** The barometer and temperature stream only starts after a long press of the Power key following an ESP32-only reset (c606-oss). On our UI a long Power opens the route list. Decide the rider-facing answer (for example a "hold Power to start the barometer" hint until the first sample, or living with GPS altitude until then) and test it.
 - [ ] **Step 3:** Power off: hold Power 4.5 s before a ride or on the summary switches off; during a ride or at the Save/Discard prompt it does nothing. Decide whether the long press should still open the route list on its way there. D15: Jackson confirms the unit stays off and starts again with the Power key.
 - [ ] **Step 4:** Charger: a power-on reason of 5 or 6 means the charger woke the unit. Decide whether to show a charging screen or switch off again; D16: Jackson plugs in a switched-off unit and reports what happens.
-- [ ] **Step 5:** Buzzer: no command is known yet (not in c606-oss). Check `enavarro222/opencc600` notes; until then `LogBuzzer` logs beeps.
+- [ ] **Step 5:** Buzzer: opencc600 found it on the CC600: helper chip control frame `E2 01 XX` plays built-in sound XX (0x00 to 0x1B, its `docs/REVERSE_NOTES.md`). `HOG_TEST_SOUNDS=1 tools/build_firmware.sh -B build-sounds build` builds firmware that plays each one at start with its number in the log (`platform/cc700pro/main/buzzer_sounds.hpp`). D19: Jackson listens and notes which sounds his unit plays; until then `LogBuzzer` logs beeps.
 
 ### Task 6: eMMC and recording
 

@@ -246,6 +246,7 @@ class App {
   std::string route_value() const;
   void open_end_prompt();
   void open_discard_confirm();
+  void play(Sound s);  // on the buzzer, when there is one
   void save(Millis now);
   void discard(Millis now);
   void back_to_ride();

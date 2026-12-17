@@ -126,9 +126,12 @@ shows each route's distance and climbing; "Stop navigation" ends the current one
 - **Turns.** TCX and FIT courses and RideWithGPS GPX files with cues carry their own turn list. Strava GPX
   files have none, so the device finds the turns from the route's shape (left, right, slight, sharp,
   U-turn), without street names.
-- **Turn prompts float over every page.** 250 m before a turn a banner shows the arrow and distance with one
-  beep, then two beeps at 30 m. When two turns are close it adds "then" and the next arrow. On the map
-  page the turn shows in the map's own strip instead, so the route stays visible.
+- **Turn prompts float over every page.** 250 m before a turn a banner shows the arrow and distance. About
+  15 seconds before the turn (100 to 400 m, by your speed) the unit plays its turn sound, then two quick
+  beeps about 4 seconds before it (20 to 60 m). When two turns are close it adds "then" and the next arrow.
+  On the map page the turn shows in the map's own strip instead, so the route stays visible.
+- **Sounds.** The CC700 Pro's buzzer also sounds when you leave the route or ride it the wrong way, at the
+  end of a route, when the ride pauses or resumes (auto-pause too), and when you end a ride.
 - **Off course.** More than 50 m from the route for 5 seconds shows a red banner with the distance and an
   arrow back to the route. Riding back within 30 m shows "Back on course". Riding the route backwards for
   100 m shows "Wrong way".
@@ -318,7 +321,7 @@ engine as if GPS and sensors were live. With no `--replay` it plays a built-in 3
 ```
 
 To navigate while replaying, give it a route. The test route and a ride along it (with one wrong turn and
-a stretch the wrong way) are in `tests/fixtures/`; beeps print as `[beep]`:
+a stretch the wrong way) are in `tests/fixtures/`; sounds print as `[beep: turn ahead]` and so on:
 
 ```bash
 ./build/platform/sim/hog_sim --route tests/fixtures/nav_route.gpx --replay tests/fixtures/nav_ride.gpx --rate 10

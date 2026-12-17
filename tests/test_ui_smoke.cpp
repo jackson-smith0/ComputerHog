@@ -1,4 +1,5 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#include <algorithm>
 #include <doctest/doctest.h>
 #include <lvgl.h>
 
@@ -291,8 +292,8 @@ TEST_CASE("lap banner shows the lap number and last lap time for 3 s") {
 namespace {
 
 struct FakeBuzzer : hog::Buzzer {
-  std::vector<int> counts;
-  void beep(int count) override { counts.push_back(count); }
+  std::vector<hog::Sound> sounds;
+  void play(hog::Sound s) override { sounds.push_back(s); }
 };
 
 hog::Course nav_route() {
@@ -345,7 +346,7 @@ TEST_CASE("ui: turn banner floats over a data page") {
   CHECK_FALSE(app.ride_screen().nav_visible());
 }
 
-TEST_CASE("ui: buzzer gets one then two beeps") {
+TEST_CASE("ui: buzzer plays turn ahead, then turn now") {
   make_display();
   FakeBuzzer buzzer;
   hog::RideEngine engine{hog::UserProfile{}};
@@ -353,7 +354,7 @@ TEST_CASE("ui: buzzer gets one then two beeps") {
   hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, &buzzer};
   hog::Replay r = nav_replay();
   nav_ride(app, engine, r, 0, 560);
-  CHECK(buzzer.counts == std::vector<int>{1, 2});
+  CHECK(buzzer.sounds == std::vector<hog::Sound>{hog::Sound::kTurnAhead, hog::Sound::kTurnNow});
 }
 
 TEST_CASE("ui: off course banner replaces the turn and clears") {
@@ -385,7 +386,7 @@ TEST_CASE("ui: no route, no banner") {
   hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, &buzzer};
   ride_for(app, engine, 30);
   CHECK_FALSE(app.ride_screen().nav_visible());
-  CHECK(buzzer.counts.empty());
+  CHECK(buzzer.sounds.empty());
 }
 
 TEST_CASE("ui: map page renders with a route and says No route loaded without one") {
@@ -2675,4 +2676,60 @@ TEST_CASE("ui: a data screen can become a map from Layout, and back") {
   ed->done();
   CHECK(app.ride_screen().page_index() == 3);  // the edited screen, now a map
   CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
+}
+
+TEST_CASE("ui: buzzer plays pause and resume, and ride end on save") {
+  make_display();
+  FakeBuzzer buzzer;
+  hog::MemStorage st;
+  hog::Recorder rec{st, test_clock};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), &rec, &buzzer};
+  hog::Millis t = ride_for(app, engine, 10);
+  CHECK(buzzer.sounds.empty());  // starting a ride is quiet
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // pause
+  t = ride_for(app, engine, 2, t);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // resume
+  t = ride_for(app, engine, 2, t);
+  CHECK(buzzer.sounds == std::vector<hog::Sound>{hog::Sound::kPause, hog::Sound::kResume});
+  buzzer.sounds.clear();
+  app.handle({hog::Key::kStart, hog::Press::kLong}, t);   // end prompt
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // Save ride
+  REQUIRE(app.mode() == hog::AppMode::kSummary);
+  CHECK(buzzer.sounds == std::vector<hog::Sound>{hog::Sound::kRideEnd});
+}
+
+TEST_CASE("ui: buzzer plays ride end once on discard") {
+  make_display();
+  FakeBuzzer buzzer;
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, &buzzer};
+  const hog::Millis t = ride_for(app, engine, 10);
+  app.handle({hog::Key::kStart, hog::Press::kLong}, t);
+  app.handle({hog::Key::kLap, hog::Press::kShort}, t);    // Discard
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // confirm Discard
+  REQUIRE(engine.snapshot().state == hog::RideTimer::State::kIdle);
+  CHECK(std::count(buzzer.sounds.begin(), buzzer.sounds.end(), hog::Sound::kRideEnd) == 1);
+}
+
+TEST_CASE("ui: buzzer plays the route alert off course, never a turn sound for it") {
+  make_display();
+  FakeBuzzer buzzer;
+  hog::RideEngine engine{hog::UserProfile{}};
+  engine.set_route(nav_route());
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, &buzzer};
+  hog::Replay r = nav_replay();
+  int alerts = 0;
+  for (int s = 0; s <= 1100; ++s) {
+    const std::size_t before = buzzer.sounds.size();
+    nav_ride(app, engine, r, s, s);
+    for (std::size_t i = before; i < buzzer.sounds.size(); ++i) {
+      if (buzzer.sounds[i] == hog::Sound::kRouteAlert) {
+        ++alerts;
+        CHECK((engine.snapshot().off_course || engine.snapshot().wrong_way));
+      }
+    }
+  }
+  CHECK(alerts >= 1);
 }
