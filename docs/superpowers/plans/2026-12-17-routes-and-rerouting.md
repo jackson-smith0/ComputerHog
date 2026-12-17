@@ -1,13 +1,16 @@
 # Routes and Rerouting Plan
 
-**Goal:** get routes from Strava and Ride with GPS onto the unit without moving files by hand,
+**Goal:** get routes from Ride with GPS onto the unit without moving files by hand,
 then add four ways of being guided that the unit can't do today:
 
 1. **Go to start:** guide the rider from wherever they are to the start of a route.
 2. **Back on route:** after leaving the route, guide the rider back onto it, ahead of where
    they left it.
 3. **Route home:** on any ride, routed or not, guide the rider back to where the ride started.
-4. **Import:** pick a route from a Strava or Ride with GPS account and have it on the unit.
+4. **Import:** pick a route from a Ride with GPS account and have it on the unit.
+
+**Decided (Jackson, 2026-12-17):** Ride with GPS only for now. Strava route import is set aside;
+the Strava notes below stay for later.
 
 This is a plan only. No code yet. Every step that changes a screen gets mockups and Jackson's
 OK before it is built.
@@ -43,7 +46,7 @@ so we keep Ride with GPS's own turn instructions
 client secret (no PKCE), or for a personal tool an API key plus an auth token
 ([authentication](https://ridewithgps.com/api/v1/doc/authentication.md)).
 
-**Strava.** Routes can be listed (`GET /athletes/{id}/routes`) and exported as GPX or TCX
+**Strava (set aside for now).** Routes can be listed (`GET /athletes/{id}/routes`) and exported as GPX or TCX
 (`GET /routes/{id}/export_gpx`, `export_tcx`). Private routes need the `read_all` scope, so
 Jackson would sign in to Strava again once to grant it. Two things changed in 2026
 ([Strava's announcement](https://communityhub.strava.com/insider-journal-9/an-update-to-our-developer-program-13428),
@@ -63,17 +66,18 @@ instructions as far as we know, so Strava routes get computed cues, as today.
 
 | Path | Good | Bad |
 |---|---|---|
-| **A. Phone page** (Routes tab gets "From Ride with GPS" and "From Strava" lists, then sends over Bluetooth as now) | Reuses the Strava sign-in, the relay and the Bluetooth transfer; nothing to type on the unit; easy to add a route preview | Needs the phone and the Bluefy page open |
-| **B. Unit over Wi-Fi** ("Sync routes" pulls a chosen list or collection) | No phone step at home; same download code as maps and updates | Sign-in on the unit is awkward (OAuth in a browser); Strava tokens need the secret to refresh, so the unit still calls the relay |
-| **C. Relay only** (the Worker fetches routes and the unit or page asks it) | One place holding tokens | Puts Jackson's tokens in the Worker; Strava's 2026 terms frown on intermediaries |
+| **A. Phone page** (Routes tab gets a Ride with GPS list, then sends over Bluetooth as now) | Reuses the relay and the Bluetooth transfer; nothing to type on the unit; keeps the route preview | Needs the phone and the Bluefy page open |
+| **B. Unit over Wi-Fi** ("Sync routes" pulls a chosen collection) | No phone step at home; same download code as maps and updates | Sign-in on the unit is awkward (OAuth in a browser), so the phone page still does it once |
+| **C. Relay only** (the Worker fetches routes and the unit or page asks it) | One place holding tokens | Keeps Jackson's Ride with GPS token in the Worker |
 
-**Recommendation: A first, then B for Ride with GPS only.**
+**Recommendation: A first, then B.**
 
-- Phone page: add both lists to the Routes tab. Strava calls go through the relay as uploads do
-  (add the route list and export pass-through, ask for `read_all` on the next sign-in). Ride
-  with GPS gets its own OAuth client; its token exchange needs the secret, so the same Worker
-  handles it. Pasting a route link (`ridewithgps.com/routes/123`, `strava.com/routes/456`)
-  also works, for routes shared by friends.
+- Phone page: the Routes tab gets "Ride with GPS" and "File" (today's picker). Ride with GPS
+  sign-in is OAuth with a client secret, so the Worker does the one token exchange, as it does
+  for Strava; the token then stays on the phone and route calls go straight to Ride with GPS
+  (through the Worker only if Ride with GPS blocks browser calls, to be checked first). Routes
+  download as TCX, which keeps Ride with GPS's cues. Pasting a route link
+  (`ridewithgps.com/routes/123`) also works, for routes shared by friends.
 - Unit: later, a "Sync routes" item that downloads every route in one chosen Ride with GPS
   collection over Wi-Fi with an auth token the phone page hands to the unit once. Plan a ride on
   the laptop, put it in the "ComputerHog" collection, and the unit has it next time it sees
@@ -145,10 +149,9 @@ The result is a normal `Course`, so the tracker, cues, beeps and map line all wo
 
 Each step is one PR with host tests and an independent review before merge.
 
-1. **Route import on the phone page.** Ride with GPS list (OAuth through the Worker), Strava list
-   (`read_all`, through the Worker), paste a link, preview, send as now. Relay moves to header
-   tokens. Phone page screenshots updated. *Mockups of the Routes tab first.*
-   **Before this:** Jackson checks that his Strava API app still works (Strava subscription).
+1. **Ride with GPS on the phone page.** Sign in (OAuth, token exchange in the Worker), route
+   list with search, paste a link, preview, send as now. Phone page screenshots updated.
+   *Mockups of the Routes tab first.* Strava route import comes later, if at all.
 2. **Breadcrumb, start point and backtrack.** Keep the ridden line and start point, loop cutting,
    "Route home: Same way back", straight arrow and distance to a target. Host tests with the
    existing GPX fixtures. *Mockups of the ride menu item and the going-home banner first.*
@@ -171,7 +174,5 @@ Steps 1 and 2 don't depend on each other and can run side by side. Steps 4 and 5
 1. **Router:** OK to build our own graph and router on the unit (option 3), after the spike in
    step 3a? This is the biggest piece of work in the plan.
 2. **Back on route:** reroute on its own after about 15 s off course, or ask first?
-3. **Strava:** does his Strava API app still work under the 2026 subscription rule? If not, Ride
-   with GPS can come first and Strava later.
-4. **Sync source:** is a Ride with GPS collection a good "send to unit" list, or would he rather
+3. **Sync source:** is a Ride with GPS collection a good "send to unit" list, or would he rather
    pick routes one at a time on the phone?
