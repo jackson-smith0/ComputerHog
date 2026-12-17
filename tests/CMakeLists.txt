@@ -39,6 +39,7 @@ add_executable(hog_tests
   test_cc700pro_sounds.cpp
   test_update.cpp
   test_wifi_manager.cpp
+  test_power_log.cpp
   test_map_render.cpp
   test_mapsforge.cpp
   map_fixtures.cpp
@@ -112,6 +113,9 @@ if(Python3_FOUND)
   add_test(NAME ota_tools
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/device/test_ota_tools.py)
   set_tests_properties(ota_tools PROPERTIES SKIP_RETURN_CODE 77)
+  # Battery life report from the unit's power logs.
+  add_test(NAME battery_report
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/power/test_battery_report.py)
 endif()
 
 if(HOG_BUILD_SIM)

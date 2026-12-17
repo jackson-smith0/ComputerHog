@@ -22,6 +22,7 @@
 #include "mbedtls/pk.h"
 #include "mbedtls/sha256.h"
 #include "platform/cc700pro/main/https_fetch.hpp"
+#include "platform/cc700pro/main/power.hpp"
 
 #if HOG_UPDATE_KEY
 extern const char update_key_pem_start[] asm("_binary_update_key_pub_pem_start");
@@ -263,12 +264,18 @@ void OtaUpdater::install() {
 }
 
 void OtaUpdater::check_task(void* self) {
-  static_cast<OtaUpdater*>(self)->run_check();
+  {
+    const BoostScope fast(Boost::kUpdate);  // TLS handshakes and signature checks
+    static_cast<OtaUpdater*>(self)->run_check();
+  }
   vTaskDelete(nullptr);
 }
 
 void OtaUpdater::install_task(void* self) {
-  static_cast<OtaUpdater*>(self)->run_install();
+  {
+    const BoostScope fast(Boost::kUpdate);
+    static_cast<OtaUpdater*>(self)->run_install();
+  }
   vTaskDelete(nullptr);
 }
 
@@ -417,6 +424,7 @@ esp_err_t OtaUpdater::on_info(httpd_req_t* req) {
 }
 
 esp_err_t OtaUpdater::on_update(httpd_req_t* req) {
+  const BoostScope fast(Boost::kUpdate);
   return static_cast<OtaUpdater*>(req->user_ctx)->receive(req);
 }
 
