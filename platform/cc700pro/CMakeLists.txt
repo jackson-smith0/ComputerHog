@@ -81,3 +81,9 @@ idf_build_set_property(COMPILE_OPTIONS "-DLV_KCONFIG_IGNORE" APPEND)
 idf_build_set_property(COMPILE_OPTIONS "-I${CMAKE_CURRENT_LIST_DIR}/lv_conf" APPEND)
 
 project(computerhog)
+
+# LVGL 9.6's lv_bin_decoder.c prints an int with LV_PRIu32 in a warning, which is "%lu" here, and
+# ESP-IDF builds components with -Werror=all. The code is only built with image compression on
+# (LV_USE_RLE, for the startup screen's frames), so let that one warning through in LVGL alone.
+idf_component_get_property(lvgl_lib lvgl COMPONENT_LIB)
+target_compile_options(${lvgl_lib} PRIVATE "-Wno-error=format")
