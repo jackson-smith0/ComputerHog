@@ -4,6 +4,7 @@
 // them on SDL.
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -42,6 +43,7 @@ extern "C" {
 #include "core/map/map_memory.hpp"
 #include "core/nav/route_library.hpp"
 #include "core/net/wifi_manager.hpp"
+#include "core/power/power_log.hpp"
 #include "core/record/recorder.hpp"
 #include "core/ride/ride_engine.hpp"
 #include "core/sensors/sensor_manager.hpp"
@@ -54,6 +56,7 @@ extern "C" {
 #include "platform/cc700pro/main/device_inputs.hpp"
 #include "platform/cc700pro/main/fat_storage.hpp"
 #include "platform/cc700pro/main/ota_updater.hpp"
+#include "platform/cc700pro/main/power.hpp"
 #include "platform/cc700pro/main/wifi_esp.hpp"
 #include "ui/app.hpp"
 #include "ui/layout.hpp"
@@ -211,7 +214,9 @@ class MapTask final : public hog::MapWorker {
     auto* t = static_cast<MapTask*>(self);
     Job j;
     for (;;) {
-      if (xQueueReceive(t->jobs_, &j, portMAX_DELAY) == pdTRUE) j.fn(j.ctx);
+      if (xQueueReceive(t->jobs_, &j, portMAX_DELAY) != pdTRUE) continue;
+      const hog::cc700::BoostScope fast(hog::cc700::Boost::kMap);  // cold redraws are CPU bound
+      j.fn(j.ctx);
     }
   }
   QueueHandle_t jobs_ = nullptr;
@@ -219,7 +224,13 @@ class MapTask final : public hog::MapWorker {
 };
 MapTask g_map_task;
 
+// Street redraws since the last power log line, and the time they took.
+std::atomic<std::uint32_t> g_map_redraws{0};
+std::atomic<std::uint32_t> g_map_busy_us{0};
+
 void log_map_render(const hog::MapRenderStats& st, std::uint32_t us) {
+  g_map_redraws.fetch_add(1, std::memory_order_relaxed);
+  g_map_busy_us.fetch_add(us, std::memory_order_relaxed);
   ESP_LOGI("map", "redraw %lu ms: %lu ways, %lu drawn, %lu points; map task stack left %u B",
            static_cast<unsigned long>(us / 1000), static_cast<unsigned long>(st.ways),
            static_cast<unsigned long>(st.drawn), static_cast<unsigned long>(st.points),
@@ -247,6 +258,26 @@ void run_map_benchmark_if_asked(hog::MapLibrary& maps, const std::string& maps_d
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
 }
+
+const char* ride_state_name(hog::RideTimer::State s) {
+  using S = hog::RideTimer::State;
+  switch (s) {
+    case S::kIdle:
+      return "idle";
+    case S::kRunning:
+      return "running";
+    case S::kAutoPaused:
+      return "autopaused";
+    case S::kPaused:
+      return "paused";
+    case S::kStopped:
+      return "stopped";
+  }
+  return "";
+}
+
+void render_begin() { hog::cc700::boost_begin(hog::cc700::Boost::kScreen); }
+void render_end() { hog::cc700::boost_end(hog::cc700::Boost::kScreen); }
 
 }  // namespace
 
@@ -285,6 +316,17 @@ extern "C" void app_main(void) {
     storage = std::make_unique<hog::MemStorage>();
   }
 
+  // CPU clock scaling (power.hpp), unless computerhog/power/fixed-240mhz exists: that file keeps
+  // the old full speed all the time, to compare battery life on the same firmware.
+  const hog::cc700::PowerMode power =
+      hog::cc700::power_init(!storage->exists("power/fixed-240mhz"));
+  ui_lock();
+  ui_port_set_render_hooks(&render_begin, &render_end);
+  ui_unlock();
+  // Battery, charger and what the unit is doing, a line a minute (core/power/power_log.hpp).
+  hog::PowerLog power_log{*storage};
+  if (emmc && power_log.start()) ESP_LOGI(TAG, "power log: %s", power_log.path().c_str());
+
   const hog::SettingsLoad settings = hog::parse_settings_json(text_of(*storage, "settings.json"));
   for (const std::string& e : settings.errors) ESP_LOGW(TAG, "settings.json: %s", e.c_str());
   const hog::ThemeMode theme = settings.settings.dark_theme ? hog::ThemeMode::kDark : hog::ThemeMode::kLight;
@@ -310,7 +352,10 @@ extern "C" void app_main(void) {
     ESP_LOGI(TAG, "%u street map(s) in %s", static_cast<unsigned>(n), maps_dir.c_str());
     if (n > 0) hog::set_map_source(&maps);
     hog::set_map_render_log(&log_map_render);
-    run_map_benchmark_if_asked(maps, maps_dir);
+    {
+      const hog::cc700::BoostScope fast(hog::cc700::Boost::kMap);
+      run_map_benchmark_if_asked(maps, maps_dir);
+    }
     if (g_map_task.start()) {
       hog::set_map_worker(&g_map_task);
     } else {
@@ -381,12 +426,16 @@ extern "C" void app_main(void) {
     // Settings > USB drive: the eMMC becomes a USB disk for copying maps; Done restarts.
     app.set_usb_drive(
         [] {
+          // Full speed until the restart that ends USB drive mode.
+          hog::cc700::boost_begin(hog::cc700::Boost::kUsbDrive);
           hog::map_wait_idle();  // no drawing may be reading the maps (the UI lock keeps new ones out)
           maps.close_files();    // nothing may stay open on the FAT that the computer takes over
           const esp_err_t err = usb_msc_enter();
           if (err == ESP_OK) return true;
           ESP_LOGW(TAG, "USB drive mode failed: %s", esp_err_to_name(err));
-          if (sdcard_mount() != ESP_OK) ESP_LOGE(TAG, "eMMC not mounted again after the failed USB drive mode");
+          hog::cc700::boost_end(hog::cc700::Boost::kUsbDrive);
+          if (sdcard_mount() != ESP_OK)
+            ESP_LOGE(TAG, "eMMC not mounted again after the failed USB drive mode");
           return false;
         },
         [] { usb_msc_leave_and_restart(); });
@@ -400,6 +449,8 @@ extern "C" void app_main(void) {
   bool helper_alive = false;
   bool rtc_seen = false;
   int charge_status = -1;  // none seen yet
+  std::optional<int> battery_mv;
+  bool log_now = false;  // a power log line at once (the charger came or went)
   bool queried = false;
   hog::Millis last_power_on = -1000;
   hog::Millis next_tick = now_ms();
@@ -447,7 +498,10 @@ extern "C" void app_main(void) {
           // Presses while the startup screen is up are dropped: it has nothing to press.
           if (auto ev = keys.on_event(h.key, h.key_event, now); ev && !splash) app.handle(*ev, now);
           break;
-        case K::kBattery: engine.set_battery_pct(h.battery_pct); break;
+        case K::kBattery:
+          engine.set_battery_pct(h.battery_pct);
+          battery_mv = h.battery_mv;
+          break;
         case K::kBaro: engine.on_baro({now, h.pressure_pa, h.temp_c}); break;
         case K::kRtc:
           if (!rtc_seen) {
@@ -466,6 +520,7 @@ extern "C" void app_main(void) {
         case K::kChargeStatus:
           if (h.charge_status != charge_status) {
             ESP_LOGI(TAG, "helper chip charge status: %d", h.charge_status);
+            log_now = log_now || charge_status >= 0;
             charge_status = h.charge_status;
             engine.set_charging(hog::cc700::charging_from_status(charge_status));
           }
@@ -519,6 +574,41 @@ extern "C" void app_main(void) {
       }
       engine.tick(now);
       app.tick(now);
+
+      const hog::RideSnapshot& snap = engine.snapshot();
+      hog::BatterySample ps;
+      ps.uptime_ms = now;
+      ps.utc_s = snap.utc_s;
+      ps.battery_mv = battery_mv;
+      ps.battery_pct = snap.battery_pct;
+      ps.charge_status = charge_status;
+      ps.charging = snap.charging;
+      ps.ride = ride_state_name(snap.state);
+      ps.screen_on = !app.asleep();
+      ps.brightness_pct = app.brightness_pct();
+      ps.cpu_max_mhz = power.max_mhz;
+      ps.cpu_min_mhz = power.min_mhz;
+      ps.gnss_fix = snap.gps_fix;
+      ps.sats = g.sats_used;
+      ps.wifi_on = wifi.is_open();
+      ps.ble_links = static_cast<int>(sensors.connected_count());
+      ps.map_redraws = g_map_redraws.load(std::memory_order_relaxed);
+      ps.map_busy_ms = g_map_busy_us.load(std::memory_order_relaxed) / 1000;
+      ps.free_internal_kb =
+          static_cast<std::uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
+      ps.min_free_internal_kb =
+          static_cast<std::uint32_t>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024);
+      ps.free_psram_kb =
+          static_cast<std::uint32_t>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+      // In USB drive mode the computer has the eMMC: nothing is written to it.
+      if (!usb_msc_active() && power_log.maybe_add(ps, log_now)) {
+        g_map_redraws.fetch_sub(ps.map_redraws, std::memory_order_relaxed);
+        g_map_busy_us.fetch_sub(ps.map_busy_ms * 1000, std::memory_order_relaxed);
+        ESP_LOGI("power", "%s battery %d mV %d%%, charge status %d, %s, screen %s, %d sats",
+                 power_log.path().c_str(), battery_mv.value_or(-1), snap.battery_pct.value_or(-1),
+                 charge_status, ps.ride, ps.screen_on ? "on" : "off", ps.sats);
+      }
+      log_now = false;
     }
     ui_unlock();
     vTaskDelay(pdMS_TO_TICKS(20));

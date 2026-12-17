@@ -25,6 +25,10 @@ CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
 CONFIG_FREERTOS_HZ=1000
 # Full speed: drawing the street map is CPU bound (about 1.5x faster than at 160 MHz).
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# Clock scaling: 240 MHz while drawing, updating or in USB drive mode, 80 MHz otherwise
+# (main/power.hpp). The firmware configures it itself at start; no light sleep.
+CONFIG_PM_ENABLE=y
+CONFIG_PM_DFS_INIT_AUTO=n
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 # The app (ride engine, recorder, screens) is built and run from the main task.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384

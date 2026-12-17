@@ -50,6 +50,7 @@ add_library(hog_core STATIC
   map/map_memory.cpp
   map/map_bench.cpp
   map/map_library.cpp
+  power/power_log.cpp
   ${PROJECT_SOURCE_DIR}/hal/input.cpp
   ${PROJECT_SOURCE_DIR}/hal/mem_storage.cpp
   ${PROJECT_SOURCE_DIR}/hal/fake_wireless.cpp

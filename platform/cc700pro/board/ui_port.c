@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * From c606-oss (https://github.com/HighwayStar/c606-oss), main/ui_port.c at commit
- * ec9f1ee6ef88bda847091ef94180399831e63f87. Modified for ComputerHog on 2026-12-13: removed the developer console screen mirror and the Cyrillic font setup.
+ * ec9f1ee6ef88bda847091ef94180399831e63f87. Modified for ComputerHog on 2026-12-13: removed the developer console screen mirror and the Cyrillic font setup. 2026-12-17: render hooks around lv_timer_handler().
  * See platform/cc700pro/board/README.md. */
 /*
  * LVGL 9 glue: display driver on top of lcd.c, tick source, render task and
@@ -135,11 +135,25 @@ static uint32_t tick_cb(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
+static void (*s_render_begin)(void);
+static void (*s_render_end)(void);
+
+void ui_port_set_render_hooks(void (*begin)(void), void (*end)(void))
+{
+    s_render_begin = begin;
+    s_render_end = end;
+}
+
 static void lvgl_task(void *arg)
 {
     for (;;) {
         ui_lock();
+        /* Both read under the lock, so a begin always gets its end. */
+        void (*begin)(void) = s_render_begin;
+        void (*end)(void) = s_render_end;
+        if (begin) begin();
         uint32_t wait_ms = lv_timer_handler();
+        if (end) end();
         ui_unlock();
         if (wait_ms > 50) wait_ms = 50;
         if (wait_ms < 1) wait_ms = 1;

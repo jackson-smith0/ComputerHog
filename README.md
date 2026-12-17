@@ -312,6 +312,22 @@ pip install -r tools/device/requirements.txt
 python3 tools/device/first_contact.py -p /dev/ttyACM0
 ```
 
+### Battery life
+
+The CPU runs at 240 MHz while it draws the screen or a street map, or installs an update, and at 80 MHz the
+rest of the time. The unit keeps a power log in `computerhog/power/`: one file per start, a line a minute
+with the battery voltage and percentage, whether a charger is in, and what the unit was doing. Copy the
+folder off with **Settings**, **USB drive**, then:
+
+```bash
+python3 tools/power/battery_report.py path/to/power
+```
+
+It prints how fast the battery fell on each stretch away from the charger and how many hours a full
+charge would last at that rate. An empty file named `fixed-240mhz` in `computerhog/power/` keeps the CPU
+at 240 MHz from the next start, to compare. The test procedure is in
+[the Phase 7 plan](docs/superpowers/plans/2026-12-17-phase-7-power.md).
+
 ## Simulator
 
 `hog_sim` runs the real UI in a 240x320 window (shown at 2x) and replays a GPX ride through the ride
