@@ -1,4 +1,4 @@
-// Runs the Worker's fetch handler against a fake Strava. node --test tools/strava_relay/test/worker_test.mjs
+// Runs the Worker's fetch handler against fake Strava and Ride with GPS servers. node --test tools/strava_relay/test/worker_test.mjs
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker.js';
@@ -184,4 +184,117 @@ test('upload refuses what is not a ride form, with CORS headers, before calling 
     assert.ok((await json(res)).error, what + ': error text');
   }
   assert.equal(calls.length, 0);
+});
+
+// Ride with GPS
+const RW_SECRET = 'rw-secret-value';
+const rwEnv = {
+  ALLOWED_ORIGIN: ORIGIN,
+  RWGPS_CLIENT_ID: 'rw1',
+  RWGPS_CLIENT_SECRET: RW_SECRET,
+  RWGPS_API_KEY: 'key1',
+  RWGPS_REDIRECT_URI: 'https://rider.github.io/ComputerHog/',
+  RWGPS_BASE: 'https://rwgps.test',
+};
+
+async function rwJson(res) {
+  const text = await res.text();
+  assert.ok(!text.includes(RW_SECRET), 'secret leaked in a response');
+  return JSON.parse(text);
+}
+
+test('rwgps config gives the client id and redirect address', async () => {
+  const res = await worker.fetch(req('/rwgps/config'), rwEnv);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await rwJson(res), { client_id: 'rw1', redirect_uri: 'https://rider.github.io/ComputerHog/' });
+});
+
+test('a relay without Ride with GPS says so, and one without Strava says so', async () => {
+  const res = await worker.fetch(req('/rwgps/config'), env);
+  assert.equal(res.status, 404);
+  assert.match((await json(res)).error, /not set up for Ride with GPS/);
+  const s = await worker.fetch(req('/config'), rwEnv);
+  assert.equal(s.status, 404);
+  assert.match((await rwJson(s)).error, /not set up for Strava/);
+});
+
+test('rwgps token swap sends the secret and redirect address as JSON', async () => {
+  answer = () => Response.json({ access_token: 'T', token_type: 'Bearer', scope: 'user', created_at: 1, user_id: 42 });
+  const res = await worker.fetch(req('/rwgps/token', { method: 'POST', body: { code: 'G' } }), rwEnv);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await rwJson(res), { access_token: 'T', user_id: 42 });
+  assert.equal(calls[0].url, 'https://rwgps.test/oauth/token.json');
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].headers.get('x-rwgps-api-key'), 'key1');
+  assert.deepEqual(JSON.parse(calls[0].body), {
+    grant_type: 'authorization_code', code: 'G', client_id: 'rw1', client_secret: RW_SECRET,
+    redirect_uri: 'https://rider.github.io/ComputerHog/',
+  });
+});
+
+test('rwgps token: a refused app is a relay fault, a refused code passes on', async () => {
+  answer = () => Response.json({ error: 'invalid_client' }, { status: 401 });
+  const res = await worker.fetch(req('/rwgps/token', { method: 'POST', body: { code: 'G' } }), rwEnv);
+  assert.equal(res.status, 502);
+  assert.match((await rwJson(res)).error, /RWGPS_CLIENT_SECRET/);
+  answer = () => Response.json({ error: 'invalid_grant', error_description: 'The code expired.' }, { status: 400 });
+  const bad = await worker.fetch(req('/rwgps/token', { method: 'POST', body: { code: 'G' } }), rwEnv);
+  assert.equal(bad.status, 400);
+  assert.equal((await rwJson(bad)).error, 'The code expired.');
+  const none = await worker.fetch(req('/rwgps/token', { method: 'POST', body: {} }), rwEnv);
+  assert.equal(none.status, 400);
+});
+
+test('rwgps reads pass through with the token, the api key and only known query keys', async () => {
+  answer = () => Response.json({ routes: [{ id: 5, name: 'Loop' }], meta: { pagination: { next_page_url: null } } });
+  const res = await worker.fetch(req('/rwgps/api/routes.json?page=2&page_size=50&evil=1', { headers: { Authorization: 'Bearer T' } }), rwEnv);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Access-Control-Allow-Origin'), ORIGIN);
+  assert.equal((await rwJson(res)).routes[0].name, 'Loop');
+  assert.equal(calls[0].url, 'https://rwgps.test/api/v1/routes.json?page=2&page_size=50');
+  assert.equal(calls[0].headers.get('Authorization'), 'Bearer T');
+  assert.equal(calls[0].headers.get('x-rwgps-api-key'), 'key1');
+});
+
+test('rwgps tcx download keeps the file and privacy code', async () => {
+  answer = () => new Response('<TrainingCenterDatabase/>', { headers: { 'Content-Type': 'text/xml' } });
+  const res = await worker.fetch(req('/rwgps/api/routes/123.tcx?privacy_code=abc', { headers: { Authorization: 'Bearer T' } }), rwEnv);
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), '<TrainingCenterDatabase/>');
+  assert.equal(calls[0].url, 'https://rwgps.test/api/v1/routes/123.tcx?privacy_code=abc');
+});
+
+test('rwgps refuses other paths, writes and missing tokens', async () => {
+  for (const p of ['/rwgps/api/routes/1.json/../../users', '/rwgps/api/trips.json', '/rwgps/api/routes/abc.tcx', '/rwgps/api/routes/1.gpx']) {
+    const res = await worker.fetch(req(p, { headers: { Authorization: 'Bearer T' } }), rwEnv);
+    assert.equal(res.status, 404, p);
+  }
+  const del = await worker.fetch(req('/rwgps/api/routes/1.json', { method: 'POST', headers: { Authorization: 'Bearer T' } }), rwEnv);
+  assert.equal(del.status, 404);
+  const anon = await worker.fetch(req('/rwgps/api/routes.json'), rwEnv);
+  assert.equal(anon.status, 401);
+  assert.equal(calls.length, 0);
+});
+
+test('rwgps signed out and missing route errors read well', async () => {
+  answer = () => new Response('', { status: 401 });
+  const out = await worker.fetch(req('/rwgps/api/users/current.json', { headers: { Authorization: 'Bearer T' } }), rwEnv);
+  assert.equal(out.status, 401);
+  assert.match((await rwJson(out)).error, /signed you out/);
+  answer = () => new Response('', { status: 404 });
+  const gone = await worker.fetch(req('/rwgps/api/routes/9.json', { headers: { Authorization: 'Bearer T' } }), rwEnv);
+  assert.equal(gone.status, 404);
+});
+
+test('rwgps revoke sends the secret and always answers', async () => {
+  answer = () => { throw new Error('offline'); };
+  const res = await worker.fetch(req('/rwgps/revoke', { method: 'POST', body: { token: 'T' } }), rwEnv);
+  assert.equal(res.status, 200);
+  assert.equal(calls[0].url, 'https://rwgps.test/oauth/revoke.json');
+  assert.equal(JSON.parse(calls[0].body).client_secret, RW_SECRET);
+});
+
+test('a request from another site is refused before Ride with GPS is touched', async () => {
+  const res = await worker.fetch(req('/rwgps/config', { origin: 'https://evil.example' }), rwEnv);
+  assert.equal(res.status, 403);
 });

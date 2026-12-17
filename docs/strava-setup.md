@@ -25,8 +25,8 @@ all you need for your own rides.
 You need Node.js on your computer and a free Cloudflare account
 ([dash.cloudflare.com/sign-up](https://dash.cloudflare.com/sign-up)).
 
-1. In `tools/strava_relay/wrangler.toml`, replace `REPLACE_WITH_YOUR_CLIENT_ID` with your Client
-   ID. Leave `ALLOWED_ORIGIN` as it is unless you serve the phone page somewhere else.
+1. In `tools/strava_relay/wrangler.toml`, put your Client ID between the quotes of
+   `STRAVA_CLIENT_ID = ""`. Leave `ALLOWED_ORIGIN` as it is unless you serve the phone page somewhere else.
 2. From `tools/strava_relay/`, run:
 
    ```bash
@@ -38,7 +38,7 @@ You need Node.js on your computer and a free Cloudflare account
    ```
 
    It prints the Worker's address, for example
-   `https://computerhog-strava.<your-name>.workers.dev`. Note it.
+   `https://computerhog-relay.<your-name>.workers.dev`. Note it.
 3. Store the secret in the Worker (paste the Client Secret when asked):
 
    ```bash
