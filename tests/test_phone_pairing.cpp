@@ -106,6 +106,33 @@ TEST_CASE("three wrong codes make a new one") {
   CHECK(f.control(pair(654321, key_of(7), "Mac"))[0] == 0x16);
 }
 
+TEST_CASE("new codes keep the first deadline, and pairing closes after three codes") {
+  Fixture f;
+  f.pairing.open(1000);
+  const Millis until = f.pairing.open_until();
+  for (int code = 1; code <= 2; ++code) {
+    for (int i = 0; i < 3; ++i) f.control(pair(1, key_of(7), "Mac"));
+    CHECK(f.pairing.is_open());
+    CHECK(f.pairing.open_until() == until);
+  }
+  f.control(pair(1, key_of(7), "Mac"));
+  f.control(pair(1, key_of(7), "Mac"));
+  const Bytes n = f.control(pair(1, key_of(7), "Mac"));  // the ninth wrong try
+  CHECK(n[1] == 12);
+  CHECK(message(n) == "too many wrong codes, pairing closed");
+  CHECK_FALSE(f.pairing.is_open());
+  CHECK(f.control(pair(f.pairing.code(), key_of(7), "Mac"))[1] == 11);
+}
+
+TEST_CASE("WELCOME fits the MTU the phone has so far") {
+  Fixture f;
+  f.pairing.open(0);
+  const Outgoing o = f.svc.on_control(pair(123456, key_of(1), "A very long phone name!!"), 23);
+  REQUIRE(o.control.size() == 1);
+  CHECK(o.control[0][0] == 0x16);
+  CHECK(o.control[0].size() <= 20);
+}
+
 TEST_CASE("pairing closes after two minutes") {
   Fixture f;
   f.pairing.open(5000);

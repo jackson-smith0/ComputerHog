@@ -162,7 +162,8 @@
         if (b[1] === 12) {
           const left = /(\d) tr(y|ies) left/.exec(message);
           explain = left ? 'Wrong code. ' + left[1] + (left[1] === '1' ? ' try' : ' tries') + ' left.'
-            : 'Wrong code. The bike computer now shows a new one.';
+            : /closed/.test(message) ? 'Too many wrong codes. Start pairing on the bike computer again.'
+              : 'Wrong code. The bike computer now shows a new one.';
         }
         return { type: 'error', code: b[1], message, explain };
       }

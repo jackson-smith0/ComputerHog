@@ -1,14 +1,20 @@
 #include "core/transfer/transfer_service.hpp"
 
+#include <algorithm>
+
 namespace hog {
 
 using namespace transfer;
 
 namespace {
 
-Bytes welcome(const std::string& name) {
-  Bytes b{kWelcome, static_cast<std::uint8_t>(name.size())};
-  b.insert(b.end(), name.begin(), name.end());
+// The name is cut (at a UTF-8 character boundary) so the notification fits the MTU: before the
+// phone asks for a larger one, 20 bytes of attribute value.
+Bytes welcome(const std::string& name, std::uint16_t mtu) {
+  std::size_t n = std::min<std::size_t>(name.size(), mtu > 5 ? mtu - 5u : 0u);
+  while (n > 0 && n < name.size() && (static_cast<unsigned char>(name[n]) & 0xC0) == 0x80) --n;
+  Bytes b{kWelcome, static_cast<std::uint8_t>(n)};
+  b.insert(b.end(), name.begin(), name.begin() + static_cast<std::ptrdiff_t>(n));
   return b;
 }
 
@@ -38,7 +44,7 @@ Outgoing TransferService::hello(std::span<const std::uint8_t> frame, std::uint16
   Outgoing o;
   const std::size_t room = mtu > 6 ? mtu - 6u : 0u;
   if (pairing_ == nullptr) {
-    o.control.push_back(welcome("Phone"));
+    o.control.push_back(welcome("Phone", mtu));
     return o;
   }
   key_.reset();
@@ -54,7 +60,7 @@ Outgoing TransferService::hello(std::span<const std::uint8_t> frame, std::uint16
   }
   key_.emplace();
   std::copy(key.begin(), key.end(), key_->begin());
-  o.control.push_back(welcome(pairing_->phones()[*i].name));
+  o.control.push_back(welcome(pairing_->phones()[*i].name, mtu));
   return o;
 }
 
@@ -63,7 +69,7 @@ Outgoing TransferService::pair(std::span<const std::uint8_t> frame, std::uint16_
   Outgoing o;
   const std::size_t room = mtu > 6 ? mtu - 6u : 0u;
   if (pairing_ == nullptr) {
-    o.control.push_back(welcome("Phone"));
+    o.control.push_back(welcome("Phone", mtu));
     return o;
   }
   key_.reset();
@@ -80,7 +86,7 @@ Outgoing TransferService::pair(std::span<const std::uint8_t> frame, std::uint16_
       std::copy(key.begin(), key.end(), key_->begin());
       const std::string& n = pairing_->phones()[r.index].name;
       paired_ = n;
-      o.control.push_back(welcome(n));
+      o.control.push_back(welcome(n, mtu));
       break;
     }
     case PhonePairing::PairResult::kNotOpen:
@@ -93,6 +99,9 @@ Outgoing TransferService::pair(std::span<const std::uint8_t> frame, std::uint16_
       break;
     case PhonePairing::PairResult::kNewCode:
       o.control.push_back(error_note(kWrongCode, "wrong code, the unit shows a new one", room));
+      break;
+    case PhonePairing::PairResult::kClosed:
+      o.control.push_back(error_note(kWrongCode, "too many wrong codes, pairing closed", room));
       break;
   }
   return o;

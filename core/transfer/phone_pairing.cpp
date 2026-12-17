@@ -153,18 +153,19 @@ void PhonePairing::forget(std::size_t i) {
   save();
 }
 
-void PhonePairing::new_code(Millis now) {
-  now_ = now;
+void PhonePairing::new_code() {
   // 2^32 is not a multiple of a million; the bias this leaves (under 0.03%) does not matter.
   code_ = random_() % 1000000u;
-  until_ = now + kCodeMs;
   tries_ = kTries;
+  ++codes_;
   ++revision_;
 }
 
 void PhonePairing::open(Millis now) {
   open_ = true;
-  new_code(now);
+  until_ = now + kCodeMs;
+  codes_ = 0;
+  new_code();
 }
 
 void PhonePairing::close() {
@@ -174,7 +175,6 @@ void PhonePairing::close() {
 }
 
 bool PhonePairing::tick(Millis now) {
-  now_ = now;
   if (!open_ || now < until_) return false;
   close();
   return true;
@@ -192,8 +192,11 @@ PhonePairing::Pair PhonePairing::pair(std::uint32_t code, std::span<const std::u
   Pair r;
   if (!open_ || key.size() != 16) return r;
   if (code != code_) {
-    if (--tries_ <= 0) {
-      new_code(now_);
+    if (--tries_ <= 0 && codes_ >= kCodes) {
+      close();
+      r.result = PairResult::kClosed;
+    } else if (tries_ <= 0) {
+      new_code();
       r.result = PairResult::kNewCode;
     } else {
       r.result = PairResult::kWrongCode;

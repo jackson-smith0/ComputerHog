@@ -69,9 +69,11 @@
       await device.pair(code());
     } catch (err) {
       setStatus((err && err.explain) || 'Could not pair. Try again.', 'bad');
-      $('pair-hint').textContent = err && err.code === 12 && /new one/.test(err.message || '')
-        ? 'The bike computer now shows a new code. Type that one.'
-        : 'Check the code on the bike computer and type it again. After 3 wrong tries it shows a new code.';
+      const msg = (err && err.code === 12 && err.message) || '';
+      $('pair-hint').textContent = /closed/.test(msg)
+        ? 'On the bike computer open Settings, then Phone, then Pair a phone or computer, and type the new code.'
+        : /new one/.test(msg) ? 'The bike computer now shows a new code. Type that one.'
+          : 'Check the code on the bike computer and type it again. After 3 wrong tries it shows a new code.';
       $('pair-steps').hidden = true;
       for (const b of boxes) b.value = '';
       boxes[0].focus();

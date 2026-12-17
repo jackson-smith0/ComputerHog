@@ -54,7 +54,7 @@ Device to phone, as notifications on the control characteristic:
 | ERROR | `0x13`, `u8 code`, `u8 msg_len`, a short English message (UTF-8, cut to fit the MTU) |
 | OUT_START | `0x14`, `u32 size`, `u32 crc32`, `u8 kind` (0 ride list, 1 ride FIT file, 2 settings.json) |
 | OUT_END | `0x15`; sent after the last Out frame |
-| WELCOME | `0x16`, `u8 name_len`, the name the device knows this phone by; HELLO or PAIR went through |
+| WELCOME | `0x16`, `u8 name_len`, the name the device knows this phone by (cut to fit the MTU); HELLO or PAIR went through |
 
 Device to phone, as notifications on the Out characteristic:
 
@@ -80,7 +80,7 @@ The CRC is CRC-32 as in zip and PNG (reflected, polynomial `0xEDB88320`, check v
 | 9 | file has errors | a settings.json or pages.json that the device cannot use in full; it keeps its current file. The message is the first problem found, for example `max_hr: 300 is outside 100 to 230, using 190` |
 | 10 | no such ride | GET or MARK_SYNCED names a ride that is not on the device, is not a ride file name or cannot be read, or the ride was deleted while being sent |
 | 11 | not paired | HELLO with a key the device does not know, PAIR while pairing is not open (message `pairing is not open on the unit`), or any other frame before HELLO or PAIR went through on this connection |
-| 12 | wrong code | PAIR with a code that is not the one on screen; the message says `wrong code, 2 tries left`, or `wrong code, the unit shows a new one` after the third |
+| 12 | wrong code | PAIR with a code that is not the one on screen; the message says `wrong code, 2 tries left`, `wrong code, the unit shows a new one` after the third, or `too many wrong codes, pairing closed` after the third code |
 
 After any error the device deletes what it received and is ready for a new START. DATA frames that
 arrive after an error are ignored. A phone that goes quiet without disconnecting does not keep the
@@ -97,7 +97,9 @@ it. On every connection, after enabling notifications, the phone writes HELLO wi
   which shows a 6 digit code for 2 minutes, and types it on the phone. The phone writes PAIR with
   the code, its key and a name (`iPhone`, `Mac`). WELCOME means the device saved the phone in
   `phones.json` (at most 4; a fifth replaces the oldest, the same key replaces itself). ERROR 12
-  means a wrong code; after 3 the device shows a new one. Pairing closes after 2 minutes, after a
+  means a wrong code; after 3 the device shows a new one (good until the same 2 minutes are up),
+  and after 3 codes pairing closes (`too many wrong codes, pairing closed`), so at most 9 guesses
+  are checked each time the rider opens pairing. Pairing also closes after 2 minutes, after a
   phone paired, or when the rider leaves the code screen.
 
 Until HELLO or PAIR goes through, every other frame is answered ERROR 11 and DATA frames are

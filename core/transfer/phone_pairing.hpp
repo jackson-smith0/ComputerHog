@@ -37,6 +37,8 @@ class PhonePairing {
   static constexpr std::size_t kMaxPhones = 4;
   static constexpr Millis kCodeMs = 120000;
   static constexpr int kTries = 3;
+  // Codes shown per pairing: after kTries wrong tries on the last one, pairing closes.
+  static constexpr int kCodes = 3;
   static constexpr std::size_t kMaxNameBytes = 24;
 
   // `random` gives 32 random bits (the radio's own generator on the unit). `storage` may be
@@ -63,7 +65,7 @@ class PhonePairing {
   // HELLO: the paired phone with this key, if any.
   std::optional<std::size_t> find(std::span<const std::uint8_t> key) const;
 
-  enum class PairResult { kPaired, kNotOpen, kWrongCode, kNewCode };
+  enum class PairResult { kPaired, kNotOpen, kWrongCode, kNewCode, kClosed };
   struct Pair {
     PairResult result = PairResult::kNotOpen;
     int tries_left = 0;     // kWrongCode
@@ -71,7 +73,8 @@ class PhonePairing {
   };
   // PAIR: checks the code and, if right, remembers the phone (replacing one with the same key,
   // or the oldest when kMaxPhones are paired) and closes pairing. The kTries-th wrong code
-  // shows a new one (kNewCode).
+  // shows a new one (kNewCode), valid until the same deadline as the first; after kCodes codes
+  // pairing closes (kClosed), so at most kCodes * kTries guesses are ever checked.
   // Expiry is left to tick(), which the owner calls with its clock.
   Pair pair(std::uint32_t code, std::span<const std::uint8_t> key, std::string_view name);
 
@@ -79,7 +82,7 @@ class PhonePairing {
   std::uint32_t revision() const { return revision_; }
 
  private:
-  void new_code(Millis now);
+  void new_code();
   void save();
 
   Storage* storage_;
@@ -88,8 +91,8 @@ class PhonePairing {
   bool open_ = false;
   std::uint32_t code_ = 0;
   Millis until_ = 0;
-  Millis now_ = 0;  // as of the last open() or tick()
   int tries_ = 0;
+  int codes_ = 0;  // shown since open()
   std::uint32_t revision_ = 0;
 };
 

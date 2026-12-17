@@ -71,9 +71,24 @@ class Lock {
   ~Lock() { xSemaphoreGive(g_lock); }
 };
 
+// Events waiting for the main loop at most. Past it (the main loop not taking them, as in USB
+// drive mode) the phone is dropped rather than memory filled: its transfer could not go on anyway.
+constexpr std::size_t kMaxEvents = 256;
+
 void emit(PhoneRadioEvent e) {
-  Lock l;
-  g_events.push_back(std::move(e));
+  bool overflow = false;
+  {
+    Lock l;
+    if (g_events.size() < kMaxEvents || e.kind == PhoneRadioEvent::Kind::kDisconnected) {
+      g_events.push_back(std::move(e));
+    } else {
+      overflow = true;
+    }
+  }
+  if (overflow && g_conn >= 0) {
+    ESP_LOGW(TAG, "phone events not taken: dropping the phone");
+    ble_gap_terminate(static_cast<std::uint16_t>(g_conn), BLE_ERR_REM_USER_CONN_TERM);
+  }
 }
 
 void drop_notes() {
@@ -168,8 +183,16 @@ void apply(ble_npl_event* = nullptr) {
   ESP_LOGI(TAG, "advertising as %s (%s)", g_name, fast ? "fast" : "slow");
 }
 
-// Sends queued notifications until the radio runs out of buffers.
+// Sends queued notifications until the radio runs out of buffers (then the retry timer carries
+// on). NimBLE reports BLE_GAP_EVENT_NOTIFY_TX from inside ble_gatts_notify_custom(), so nothing
+// here may be started from that event: the guard keeps a call from running inside another.
 void send_notes(ble_npl_event* = nullptr) {
+  static bool sending = false;
+  if (sending) return;
+  sending = true;
+  struct Done {
+    ~Done() { sending = false; }
+  } done;
   for (;;) {
     Note n;
     {
@@ -236,10 +259,6 @@ int gap_event(ble_gap_event* event, void*) {
     case BLE_GAP_EVENT_ADV_COMPLETE:
       g_advertising = PhoneRadio::Advertise::kOff;
       apply();
-      return 0;
-    case BLE_GAP_EVENT_NOTIFY_TX:
-      // A buffer came free: carry on with what is queued.
-      if (event->notify_tx.status == 0) send_notes();
       return 0;
     default:
       return 0;

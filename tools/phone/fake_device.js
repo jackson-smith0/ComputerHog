@@ -110,10 +110,11 @@
   const errorNote = (code, text) => { const m = enc(text); notify([0x13, code, m.length, ...m]); };
 
   // ?unpaired=1: the fake does not know this phone. HELLO is answered "not paired" and PAIR
-  // wants the code 482913 (?paircode=N), 3 tries, then a new code (123123).
+  // wants the code 482913 (?paircode=N), 3 tries, then a new code (123123); after 3 codes pairing closes.
   let paired = !params.has('unpaired');
   let code = Number(params.get('paircode') || 482913);
   let tries = 3;
+  let codes = 0;
   window.__fakePaired = () => paired;
   let welcomed = false;
   const welcome = () => { welcomed = true; const n = enc('iPhone'); notify([0x16, n.length, ...n]); };
@@ -125,12 +126,16 @@
       return;
     }
     if (b[0] === 0x0a) {
+      if (code < 0) { errorNote(11, 'pairing is not open on the unit'); return; }
       const got = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(1, true);
       if (got === code) {
         paired = true;
         welcome();
       } else if (--tries > 0) {
         errorNote(12, 'wrong code, ' + tries + (tries === 1 ? ' try left' : ' tries left'));
+      } else if (++codes >= 3) {
+        code = -1;  // pairing closed
+        errorNote(12, 'too many wrong codes, pairing closed');
       } else {
         code = 123123;
         tries = 3;
