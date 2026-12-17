@@ -36,11 +36,13 @@ add_executable(hog_tests
   test_transfer_service.cpp
   test_ws.cpp
   test_cc700pro_inputs.cpp
+  test_cc700pro_sounds.cpp
   test_update.cpp
   test_wifi_manager.cpp
   test_map_render.cpp
   test_mapsforge.cpp
   map_fixtures.cpp
+  ${PROJECT_SOURCE_DIR}/platform/cc700pro/main/buzzer_sounds.cpp
   ${PROJECT_SOURCE_DIR}/platform/cc700pro/main/device_inputs.cpp
   ${PROJECT_SOURCE_DIR}/platform/cc700pro/main/fat_storage.cpp
   ride_fixtures.cpp

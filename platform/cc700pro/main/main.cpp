@@ -49,6 +49,7 @@ extern "C" {
 #include "hal/buzzer.hpp"
 #include "hal/mem_storage.hpp"
 #include "platform/cc700pro/main/ble_nimble.hpp"
+#include "platform/cc700pro/main/buzzer_sounds.hpp"
 #include "platform/cc700pro/main/device_inputs.hpp"
 #include "platform/cc700pro/main/fat_storage.hpp"
 #include "platform/cc700pro/main/ota_updater.hpp"
@@ -84,10 +85,39 @@ std::optional<std::int64_t> wall_utc() {
   return g_clock.now(now_ms());
 }
 
-// The buzzer is driven by the helper chip, with a command not found yet (Phase 4 plan, Task 8).
+// Ride beeps are only logged until the HOG_TEST_SOUNDS scan shows which of the helper chip's
+// buzzer sounds this unit plays (buzzer_sounds.hpp).
 class LogBuzzer : public hog::Buzzer {
  public:
   void beep(int count) override { ESP_LOGI(TAG, "beep x%d", count); }
+};
+
+// Plays sound steps on the helper chip's buzzer from a task of its own, so the waits between
+// sounds never hold the main loop. A step with a sound past kLastSound only logs its label.
+class SoundPlayer {
+ public:
+  bool start() {
+    steps_ = xQueueCreate(kQueue, sizeof(hog::cc700::SoundStep));
+    return steps_ != nullptr &&
+           xTaskCreatePinnedToCore(&SoundPlayer::loop, "sound", 3 * 1024, this, 2, nullptr, tskNO_AFFINITY) == pdPASS;
+  }
+  bool play(const hog::cc700::SoundStep& s) { return steps_ != nullptr && xQueueSend(steps_, &s, 0) == pdTRUE; }
+
+ private:
+  static constexpr UBaseType_t kQueue = 64;
+  static void loop(void* self) {
+    auto* p = static_cast<SoundPlayer*>(self);
+    hog::cc700::SoundStep s;
+    for (;;) {
+      if (xQueueReceive(p->steps_, &s, portMAX_DELAY) != pdTRUE) continue;
+      if (s.label != nullptr) ESP_LOGI("sound", "%s", s.label);
+      if (s.sound <= hog::cc700::kLastSound) {
+        nrf_link_send_ctrl(NRF_TYPE_SET, hog::cc700::kBuzzerGroup, s.sound, 0);
+      }
+      vTaskDelay(pdMS_TO_TICKS(s.wait_ms));
+    }
+  }
+  QueueHandle_t steps_ = nullptr;
 };
 
 hog::cc700::NmeaState nmea_state(const gps_fix_t& g) {
@@ -355,6 +385,12 @@ extern "C" void app_main(void) {
   const hog::Millis confirm_at = now_ms() + 5000;
   bool confirmed = false;
   std::uint32_t last_sentences = 0;
+#if HOG_TEST_SOUNDS
+  // The sound scan starts a few seconds after the helper chip answers, once per start.
+  static SoundPlayer sounds;
+  hog::Millis helper_alive_at = -1;
+  bool scan_started = false;
+#endif
 
   for (;;) {
     const hog::Millis now = now_ms();
@@ -410,12 +446,30 @@ extern "C" void app_main(void) {
         case K::kPowerAck:
           if (!helper_alive) ESP_LOGI(TAG, "helper chip answered the power-on command");
           helper_alive = true;
+#if HOG_TEST_SOUNDS
+          if (helper_alive_at < 0) helper_alive_at = now;
+#endif
           break;
         case K::kOther: break;
       }
     }
 
     sensors.poll(now);
+
+#if HOG_TEST_SOUNDS
+    if (!scan_started && helper_alive_at >= 0 && now - helper_alive_at >= 5000) {
+      scan_started = true;
+      const std::vector<hog::cc700::SoundStep> steps = hog::cc700::sound_scan_steps();
+      long total_ms = 0;
+      for (const auto& st : steps) total_ms += st.wait_ms;
+      ESP_LOGI("sound", "HOG_TEST_SOUNDS build: sound scan starts, %u steps, about %ld s",
+               static_cast<unsigned>(steps.size()), total_ms / 1000);
+      bool queued = sounds.start();
+      for (const auto& st : steps) queued = queued && sounds.play(st);
+      queued = queued && sounds.play({0xFF, 0, "sound scan finished"});
+      if (!queued) ESP_LOGE("sound", "sound scan could not be queued");
+    }
+#endif
 
     // Holding Power asks "Turn off?"; the app says when the rider confirmed (a ride open is
     // saved first).

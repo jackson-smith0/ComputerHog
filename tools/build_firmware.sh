@@ -3,7 +3,8 @@
 # but Docker or Podman is needed. The image ends up in platform/cc700pro/build/computerhog.bin.
 #   tools/build_firmware.sh            build
 #   tools/build_firmware.sh menuconfig any other idf.py command
-# HOG_VERSION and HOG_TEST_CRASH (tools/ota/README.md) are passed on; they are read when the build
+# HOG_VERSION, HOG_TEST_CRASH (tools/ota/README.md) and HOG_TEST_SOUNDS (platform/cc700pro/main/
+# buzzer_sounds.hpp) are passed on; they are read when the build
 # folder is configured, so use a fresh one with them (-B build-crash build).
 set -euo pipefail
 # Same image as the CI firmware job, pinned by digest.
@@ -17,4 +18,4 @@ fi
 tty=()
 [ -t 0 ] && tty=(-it)
 exec "$engine" run --rm "${tty[@]}" -v "$root:/project" -w /project/platform/cc700pro \
-  -e HOME=/tmp -e HOG_VERSION="${HOG_VERSION:-}" -e HOG_TEST_CRASH="${HOG_TEST_CRASH:-}" --user "$(id -u):$(id -g)" "$IDF_IMAGE" idf.py "${@:-build}"
+  -e HOME=/tmp -e HOG_VERSION="${HOG_VERSION:-}" -e HOG_TEST_CRASH="${HOG_TEST_CRASH:-}" -e HOG_TEST_SOUNDS="${HOG_TEST_SOUNDS:-}" --user "$(id -u):$(id -g)" "$IDF_IMAGE" idf.py "${@:-build}"
