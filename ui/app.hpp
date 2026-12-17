@@ -82,6 +82,7 @@ class App {
   App(RideEngine& engine, ThemeMode initial, LocalTime local = LocalTime{},
       std::vector<PageLayout> pages = default_pages(), Recorder* recorder = nullptr,
       Buzzer* buzzer = nullptr, RouteLibrary* routes = nullptr);
+  ~App();
   App(const App&) = delete;
   App& operator=(const App&) = delete;
 
@@ -158,9 +159,11 @@ class App {
   }
   // True once the rider confirmed switching off (a ride open was saved first).
   bool power_off_requested() const { return power_off_requested_; }
-  // Display sleep: a short Power press turns the backlight off and stops touch; the next button
-  // press wakes it and does nothing else, except a Power hold, which still asks to turn off.
-  // With no ride running, the display also sleeps after kSleepAfterMs without input.
+  // Display sleep: a short Power press turns the backlight off. The next button press or a tap
+  // on the glass wakes it and does nothing else, except a Power hold, which still asks to turn
+  // off. With no ride running, the display also sleeps after kSleepAfterMs without input; a
+  // display a tap woke during a ride does too (rain or a glove brushing it lights it a minute
+  // at most), until a button is pressed.
   bool asleep() const { return asleep_; }
   void sleep_display();
   void wake_display();
@@ -353,6 +356,11 @@ class App {
   bool power_off_requested_ = false;
   bool zones_set_ = false;  // the rider set FTP or max heart rate on the device
   bool asleep_ = false;
+  // While asleep: a clear object over everything on the top layer that takes every touch, so a
+  // tap only wakes the display (wake_on_touch).
+  lv_obj_t* wake_catcher_ = nullptr;
+  bool touch_woke_ = false;  // woken by a tap, and no button pressed since
+  static void wake_on_touch(lv_event_t* e);
   std::optional<Millis> cue_wake_until_;
   std::optional<Millis> last_input_;  // the last button press (touches are counted by LVGL)
   Millis last_now_ = 0;  // for taps, which come without a time

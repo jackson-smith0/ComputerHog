@@ -24,9 +24,11 @@ picks the time zone (summer time follows by itself), a 12 or 24-hour clock, and 
 from GPS. With GPS time off, Set by hand moves the clock with - and + buttons. The unit's own clock can't
 be written, so the device saves how far it is off instead.
 
-A short press of **Power** puts the display to sleep (backlight off, touch ignored). Any button wakes
-it, and that press does nothing else, so a ride can't be paused, lapped or ended on a dark screen.
-With no ride running, the display also sleeps after a minute without a touch or press. During a
+A short press of **Power** puts the display to sleep (backlight off). Any button or a tap on the glass
+wakes it, and that press or tap does nothing else, so a ride can't be paused, lapped or ended on a dark
+screen. With no ride running, the display also sleeps after a minute without a touch or press. During a
+ride, a display woken by a tap goes dark again after a minute without input (so rain can't keep it lit),
+unless a button is pressed. During a
 ride, a turn or off-course cue lights a sleeping display for 15 seconds. Holding
 **Power** anywhere asks before switching off, even on a dark screen, and saves a ride that is open.
 During a ride, swipe down from the top of the screen for the ride menu: routes, sensors, brightness and
@@ -388,7 +390,7 @@ Keys stand in for the three buttons:
 
 | Key | Button | Short press | Long press (hold 1 s) |
 |---|---|---|---|
-| `1` | Power | Display sleep; any key wakes it | Turn off? (hold again to confirm) |
+| `1` | Power | Display sleep; any key or a tap wakes it | Turn off? (hold again to confirm) |
 | `2` | Lap | Lap during a ride, previous page otherwise; next option in lists | Next page during a ride, home otherwise |
 | `3` | Start | Start, pause or resume | End the ride: Save, Discard or Resume |
 
