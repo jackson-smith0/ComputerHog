@@ -26,6 +26,20 @@ const char* signal_word(int rssi) {
   return "weak signal";
 }
 
+// The sound for the prompter's beeps (core/nav/prompter.hpp): one beep is a turn coming up or
+// the route's end, two are the turn itself or an off course / wrong way alert.
+Sound nav_sound(int beeps, NavAlert alert) {
+  switch (alert) {
+    case NavAlert::kTurn: return beeps >= 2 ? Sound::kTurnNow : Sound::kTurnAhead;
+    case NavAlert::kOffCourse:
+    case NavAlert::kWrongWay: return Sound::kRouteAlert;
+    case NavAlert::kFinished: return Sound::kRouteFinished;
+    case NavAlert::kNone:
+    case NavAlert::kBackOnCourse: break;
+  }
+  return beeps >= 2 ? Sound::kRouteAlert : Sound::kRouteFinished;
+}
+
 constexpr double kMetersPerMile = 1609.344;
 constexpr double kFeetPerMeter = 3.2808399;
 
@@ -179,6 +193,7 @@ void App::watch_state(Millis now) {
   if (*before == S::kRunning && st == S::kAutoPaused) alert = RideScreen::StateAlert::kAutoPaused;
   if (was_paused && st == S::kRunning) alert = RideScreen::StateAlert::kResumed;
   if (!alert) return;
+  play(*alert == RideScreen::StateAlert::kResumed ? Sound::kResume : Sound::kPause);
   screen_.show_state_alert(*alert);
   alert_until_ = now + kStateAlertMs;
 }
@@ -1018,6 +1033,7 @@ void App::open_discard_confirm() {
 
 void App::save(Millis now) {
   engine_.stop(now);
+  play(Sound::kRideEnd);
   std::string title = "Ride ended";
   summary_ride_.clear();
   if (recorder_ != nullptr) {
@@ -1042,8 +1058,13 @@ void App::save(Millis now) {
 
 void App::discard(Millis now) {
   engine_.stop(now);
+  play(Sound::kRideEnd);
   if (recorder_ != nullptr) recorder_->discard();
   after_ride();
+}
+
+void App::play(Sound s) {
+  if (buzzer_ != nullptr) buzzer_->play(s);
 }
 
 void App::back_to_ride() {
@@ -1379,7 +1400,7 @@ void App::tick(Millis now) {
   if (mode_ == AppMode::kWifi || mode_ == AppMode::kUpdates) show_wireless_page(false);
   wireless_upkeep();
   const int beeps = prompter_.update(engine_.snapshot(), now);
-  if (beeps > 0 && buzzer_ != nullptr) buzzer_->beep(beeps);
+  if (beeps > 0) play(nav_sound(beeps, prompter_.prompt().alert));
   // A turn or off-course cue lights a sleeping display for a while, then it goes dark again
   // unless the rider pressed something.
   if (beeps > 0 && asleep_) {
