@@ -145,9 +145,25 @@ simplification (100 km is about 80 KB). Reversing it cuts out loops wherever the
 within 30 m of an earlier part of itself, so a lap of a park or a wrong turn isn't ridden again.
 The result is a normal `Course`, so the tracker, cues, beeps and map line all work unchanged.
 
+## Routes page on the unit
+
+**Decided (Jackson, 2026-12-17):** mockups approved (project files `route-import/unit-routes-board.png`).
+A Routes button on the home screen next to Ride and Settings (it leaves Settings). Choosing a route
+there to start also starts the ride. The ride menu keeps Routes (switch or stop mid-ride) and gets
+"Route home".
+
+- **List:** the route being followed first, then nearest first; outline, distance, climbing, distance away.
+- **Details:** preview with the rider's position and a dashed line to the start, distance, climbing,
+  turns, climbing profile, Navigate and Delete.
+- **Start options** (only when more than 200 m from the route): Go to start, Join nearest point,
+  Just start. Go to start is a straight arrow and distance until the road graph exists.
+- **Delete:** asks first, Keep selected by default; only removes the file from the unit.
+
 ## Phased plan
 
 Each step is one PR with host tests and an independent review before merge.
+
+0. **Routes page on the unit** as above, with Go to start as an arrow for now. No dependencies.
 
 1. **Ride with GPS on the phone page.** Sign in (OAuth, token exchange in the Worker), route
    list with search, paste a link, preview, send as now. Phone page screenshots updated.
