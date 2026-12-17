@@ -264,6 +264,13 @@ test('rwgps tcx download keeps the file and privacy code', async () => {
   assert.equal(calls[0].url, 'https://rwgps.test/api/v1/routes/123.tcx?privacy_code=abc');
 });
 
+test('rwgps route outline passes through', async () => {
+  answer = () => Response.json({ polyline: { data: 'abc' } });
+  const res = await worker.fetch(req('/rwgps/api/routes/12/polyline.json', { headers: { Authorization: 'Bearer T' } }), rwEnv);
+  assert.equal(res.status, 200);
+  assert.equal(calls[0].url, 'https://rwgps.test/api/v1/routes/12/polyline.json');
+});
+
 test('rwgps refuses other paths, writes and missing tokens', async () => {
   for (const p of ['/rwgps/api/routes/1.json/../../users', '/rwgps/api/trips.json', '/rwgps/api/routes/abc.tcx', '/rwgps/api/routes/1.gpx']) {
     const res = await worker.fetch(req(p, { headers: { Authorization: 'Bearer T' } }), rwEnv);
