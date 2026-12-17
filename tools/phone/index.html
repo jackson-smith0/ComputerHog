@@ -62,15 +62,68 @@
     </div>
 
     <div id="panel-routes" role="tabpanel" aria-labelledby="tab-routes" hidden>
-      <p class="lede">Load a GPX, TCX or FIT file from Strava or RideWithGPS and send it to your bike computer.</p>
-      <section class="card" aria-labelledby="file-h">
-        <div class="step"><span class="num">1</span><h2 id="file-h">Route file</h2></div>
+      <div class="src" role="group" aria-label="Where the route comes from">
+        <button id="src-rwgps" type="button" aria-pressed="true">Ride with GPS</button>
+        <button id="src-file" type="button" aria-pressed="false">File</button>
+      </div>
+
+      <div id="rw-panel">
+        <section id="rw-setup-card" class="card" aria-labelledby="rw-h">
+          <h2 id="rw-h">Ride with GPS</h2>
+          <p id="rw-status" class="hint">Sign in once and pick any of your routes or pinned routes. They arrive with Ride with GPS's own turn cues.</p>
+          <form id="rw-setup-form" hidden>
+            <label class="field">Relay address
+              <input id="rw-relay-url" type="url" inputmode="url" autocomplete="off" placeholder="https://computerhog-relay.you.workers.dev" required>
+            </label>
+            <button id="rw-save" type="submit" class="secondary wide">Set up Ride with GPS</button>
+            <p class="hint">One-time setup with your own free relay. <a href="https://github.com/jackson-smith0/ComputerHog/blob/main/docs/ridewithgps-setup.md" target="_blank" rel="noopener">How to set it up</a></p>
+          </form>
+          <button id="rw-connect" type="button" class="dark wide" hidden>Connect Ride with GPS</button>
+          <button id="rw-forget" type="button" class="link" hidden>Use another relay</button>
+        </section>
+
+        <section id="rw-list-card" class="card" aria-labelledby="rw-list-h" hidden>
+          <div class="row">
+            <h2 id="rw-list-h">Your routes</h2>
+            <button id="rw-signout" type="button" class="link">Sign out</button>
+          </div>
+          <p id="rw-who" class="hint rw-who"></p>
+          <input id="rw-search" class="search-box" type="search" placeholder="Search routes" autocomplete="off" aria-label="Search routes">
+          <div class="src small" role="group" aria-label="Which routes">
+            <button id="rw-mine" type="button" aria-pressed="true">My routes</button>
+            <button id="rw-pinned" type="button" aria-pressed="false">Pinned</button>
+          </div>
+          <p id="rw-list-status" class="hint" hidden></p>
+          <ul id="rw-list" class="rl"></ul>
+          <button id="rw-more" type="button" class="secondary wide" hidden>Show more</button>
+        </section>
+
+        <section id="rw-link-card" class="card" aria-labelledby="rw-link-h" hidden>
+          <h2 id="rw-link-h">Or paste a route link</h2>
+          <form id="rw-link-form" class="search">
+            <input id="rw-link" type="text" inputmode="url" autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="ridewithgps.com/routes/..." aria-label="Route link">
+            <button id="rw-open" type="submit" class="secondary">Open</button>
+          </form>
+          <p id="rw-link-status" class="hint" hidden></p>
+        </section>
+
+        <section id="rw-route-card" class="card" aria-label="Chosen route" hidden>
+          <button id="rw-back" type="button" class="link back">‹ Your routes</button>
+          <p id="rw-route-status" class="status muted" hidden></p>
+          <div id="rw-preview-slot"></div>
+          <p id="rw-route-note" class="hint"></p>
+        </section>
+      </div>
+
+      <section id="file-card" class="card" aria-labelledby="file-h" hidden>
+        <h2 id="file-h">Route file</h2>
+        <p class="hint file-hint">Load a GPX, TCX or FIT file and send it to your bike computer.</p>
         <label class="file-pick">
           <input id="file" type="file" accept=".gpx,.tcx,.fit,application/gpx+xml,application/octet-stream">
           <span>Choose a file</span>
         </label>
         <p id="file-status" class="status muted">No file chosen</p>
-
+        <div id="file-preview-slot">
         <div id="preview" hidden>
           <canvas id="route-canvas" aria-label="Route line"></canvas>
           <p id="route-name" class="route-name"></p>
@@ -84,15 +137,16 @@
             <button id="units-mi" type="button" aria-pressed="false">mi</button>
           </div>
         </div>
+        </div>
       </section>
 
-      <section class="card" aria-labelledby="send-h">
-        <div class="step"><span class="num">2</span><h2 id="send-h">Send</h2></div>
+      <section id="send-card" class="card" aria-labelledby="send-h" hidden>
+        <h2 id="send-h">Send</h2>
         <button id="send" type="button" class="primary" disabled>Send to device</button>
         <div class="bar"><div id="progress" class="fill" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
         <p id="result" class="result" role="status" hidden></p>
       </section>
-      <footer>Routes stay on your phone and the device.</footer>
+      <footer>Routes and your Ride with GPS sign-in stay on this phone and the device.</footer>
     </div>
 
     <div id="panel-device" role="tabpanel" aria-labelledby="tab-device" hidden>
@@ -149,7 +203,9 @@
   <script src="fake_device.js"></script>
   <script src="bridge.js"></script>
   <script src="fake_strava.js"></script>
+  <script src="fake_rwgps.js"></script>
   <script src="strava.js"></script>
+  <script src="rwgps.js"></script>
   <script src="device.js"></script>
   <script src="app.js"></script>
   <script src="routes.js"></script>

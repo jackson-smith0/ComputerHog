@@ -195,14 +195,23 @@ the device side included, is built and tested on a computer.
 
 ## Send routes from your phone
 
-The same page sends a route file to the bike computer over Bluetooth. Download the route from the Strava
-or RideWithGPS app to Files, open the page's **Routes** tab, choose the file, check the preview and tap
-**Send to device**. The device saves it and asks whether to navigate it now. During a ride the
+The same page sends routes to the bike computer over Bluetooth. Open the page's **Routes** tab and
+either:
+
+- **Ride with GPS:** sign in once (through the same kind of free relay as Strava uploads,
+  [docs/ridewithgps-setup.md](docs/ridewithgps-setup.md)), then search your routes or your pinned
+  routes, or paste a route link someone shared. Routes come as TCX, so Ride with GPS's own cue sheet
+  comes along.
+- **File:** download the route from the Strava or RideWithGPS app to Files and choose it.
+
+Check the preview and tap **Send to device**. The device saves it and asks whether to navigate it now. During a ride the
 question keeps out of the way: a short **Start** or **Lap** closes it and pauses or laps as usual; tap
 Navigate or hold **Start** to follow the route. To end the ride, close the question first,
 then hold **Start**. It closes by itself after 10 seconds.
 
-<img src="docs/phone-routes.png" width="300" alt="The Routes tab after sending a route">
+| Ride with GPS | A file |
+|---|---|
+| <img src="docs/phone-rwgps.png" width="300" alt="The Routes tab listing Ride with GPS routes"> | <img src="docs/phone-routes.png" width="300" alt="The Routes tab after sending a route file"> |
 
 - **iPhone:** use the free Bluefy browser from the App Store. Safari and Chrome on iPhone can't use
   Bluetooth from a web page.
@@ -213,7 +222,7 @@ then hold **Start**. It closes by itself after 10 seconds.
 
 The phone talks to the device with a small protocol of its own, described in
 [docs/phone-transfer-protocol.md](docs/phone-transfer-protocol.md). Routes never leave your phone and the
-device. A native iPhone app with a Share button from the Strava and RideWithGPS apps is planned.
+device, apart from Ride with GPS reads passing through your own relay. A native iPhone app with a Share button from the Strava and RideWithGPS apps is planned.
 
 ## Recording rides
 

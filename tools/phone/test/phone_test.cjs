@@ -55,6 +55,7 @@ async function connect(page) {
 
 async function sendFile(page, file) {
   await page.click('#tab-routes');
+  await page.click('#src-file');
   await page.setInputFiles('#file', path.join(fixtures, file));
   await page.waitForSelector('#preview:not([hidden])');
   await page.click('#send');
@@ -79,6 +80,7 @@ async function sendFile(page, file) {
     check(await page.$eval('#panel-device', (e) => !e.hidden), 'Device tab shows its panel');
     await page.click('#tab-rides');
     await page.click('#tab-routes');
+    await page.click('#src-file');
     check(await page.$eval('#panel-routes', (e) => !e.hidden), 'Routes tab shows its panel');
     check(await page.$eval('#tab-routes', (e) => e.getAttribute('aria-selected')) === 'true', 'Routes tab selected');
     check(/Connected/.test(await page.$eval('#device-status', (e) => e.textContent)), 'still connected after switching tabs');
@@ -144,6 +146,7 @@ async function sendFile(page, file) {
     const { page, errors } = await open(browser, '?fake=1&faildata=6');
     await connect(page);
     await page.click('#tab-routes');
+    await page.click('#src-file');
     await page.setInputFiles('#file', path.join(fixtures, 'nav_route.gpx'));
     await page.waitForSelector('#preview:not([hidden])');
     const t0 = Date.now();
@@ -191,6 +194,7 @@ async function sendFile(page, file) {
   {
     const { page } = await open(browser, '?fake=1');
     await page.click('#tab-routes');
+    await page.click('#src-file');
     await page.setInputFiles('#file', { name: 'photo.gpx', mimeType: 'image/jpeg', buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]) });
     await page.waitForFunction(() => /not a route/.test(document.querySelector('#file-status').textContent));
     check(await page.$eval('#preview', (e) => e.hidden), 'no preview for a bad file');
@@ -673,6 +677,110 @@ async function sendFile(page, file) {
     await page.click('#pages-send');
     await page.waitForFunction(() => /Saved on the device/.test(document.querySelector('#pages-result').textContent), null, { timeout: 15000 });
     check(await sentFile(page, 4) === pages, 'pages.json sent as is');
+    await page.close();
+  }
+
+  // Ride with GPS: set up the relay, sign in, list, search, pinned, pick, send, paste a link,
+  // sign out.
+  const rwSignIn = async (page) => {
+    await page.click('#tab-routes');
+    check(await page.$eval('#src-rwgps', (e) => e.getAttribute('aria-pressed')) === 'true', 'Ride with GPS is the first source');
+    await page.fill('#rw-relay-url', 'https://rwrelay.fake/');
+    await page.click('#rw-save');
+    await page.waitForSelector('#rw-connect:not([hidden])');
+    await page.click('#rw-connect');
+    await page.waitForSelector('#rw-list li', { timeout: 15000 });
+  };
+  {
+    const { page, errors } = await open(browser, '?fake=1&fake_rwgps=1');
+    await connect(page);
+    await rwSignIn(page);
+    check(!/code=/.test(page.url()), 'code removed from the address: ' + page.url());
+    check(await page.$eval('#panel-routes', (e) => !e.hidden), 'back on the Routes tab after signing in');
+    const who = await page.$eval('#rw-who', (e) => e.textContent);
+    check(/Signed in as Jackson/.test(who) && /45 routes/.test(who), 'who: ' + who);
+    check(await page.$$eval('#rw-list li', (l) => l.length) === 20, 'first page of 20');
+    check(!(await page.$eval('#rw-more', (e) => e.hidden)), 'show more offered');
+    await page.click('#rw-more');
+    await page.waitForFunction(() => document.querySelectorAll('#rw-list li').length === 40);
+    await page.click('#rw-more');
+    await page.waitForFunction(() => document.querySelectorAll('#rw-list li').length === 45);
+    check(await page.$eval('#rw-more', (e) => e.hidden), 'no more after the last page');
+    await page.fill('#rw-search', 'blue');
+    await page.waitForFunction(() => document.querySelectorAll('#rw-list li').length === 1);
+    check(await page.$eval('#rw-list .n', (e) => e.textContent) === 'Blue Hills climbs', 'search finds the route');
+    await page.fill('#rw-search', 'nothing like this');
+    await page.waitForFunction(() => /No routes match/.test(document.querySelector('#rw-list-status').textContent));
+    await page.fill('#rw-search', '');
+    await page.waitForFunction(() => document.querySelectorAll('#rw-list li').length === 20);
+    await page.click('#rw-pinned');
+    await page.waitForFunction(() => document.querySelectorAll('#rw-list li').length === 2);
+    check(await page.$eval('#rw-search', (e) => e.hidden), 'no search box for pinned routes');
+    await page.click('#rw-list li:first-child button');
+    await page.waitForSelector('#preview:not([hidden])');
+    check(await page.$eval('#route-name', (e) => e.textContent) === 'Blue Hills climbs', 'preview of the picked route');
+    check(await page.$eval('#stat-turns', (e) => e.textContent) === '2', 'cues from Ride with GPS counted');
+    check(/Turn cues from Ride with GPS/.test(await page.$eval('#rw-route-note', (e) => e.textContent)), 'cue note');
+    await page.click('#send');
+    await page.waitForSelector('#result:not([hidden])', { timeout: 15000 });
+    const result = await page.$eval('#result', (e) => e.textContent);
+    check(/^Saved as Blue_Hills_climbs\.tcx/.test(result), 'rwgps send result: ' + result);
+    const reads = await page.evaluate(() => window.__fakeRwReads);
+    check(reads.includes('routes/1001.tcx'), 'downloaded as TCX: ' + reads.join(' '));
+    await page.click('#rw-back');
+    await page.waitForSelector('#rw-list li');
+    check(/Sent/.test(await page.$eval('#rw-list li:first-child', (e) => e.textContent)), 'sent route marked');
+    // A shared private link.
+    await page.fill('#rw-link', 'https://ridewithgps.com/routes/777?privacy_code=abc');
+    await page.click('#rw-open');
+    await page.waitForSelector('#preview:not([hidden])');
+    check(await page.$eval('#route-name', (e) => e.textContent) === 'Shared secret loop', 'pasted private link opens');
+    await page.click('#rw-back');
+    await page.fill('#rw-link', 'https://example.com/routes/5');
+    await page.click('#rw-open');
+    check(/Paste a link like/.test(await page.$eval('#rw-link-status', (e) => e.textContent)), 'bad link explained');
+    await page.fill('#rw-link', 'ridewithgps.com/routes/5');
+    await page.click('#rw-open');
+    await page.waitForFunction(() => /no such route/.test(document.querySelector('#rw-route-status').textContent));
+    await page.click('#rw-back');
+    // The file source keeps its own route and Send follows the source shown.
+    await page.click('#src-file');
+    check(await page.$eval('#send', (e) => e.disabled), 'no file picked yet, so nothing to send');
+    await page.click('#src-rwgps');
+    await page.click('#rw-signout');
+    await page.waitForSelector('#rw-connect:not([hidden])');
+    check((await page.evaluate(() => window.__fakeRwRevoked)).join() === 'RWTOKEN', 'token revoked on sign out');
+    check(errors.length === 0, 'rwgps errors: ' + errors.join('; '));
+    await page.close();
+  }
+  // A Ride with GPS sign-in that ended, and one the rider refused. A Strava answer is not taken for
+  // a Ride with GPS one.
+  {
+    const { page } = await open(browser, '?fake=1&fake_rwgps=expired');
+    await page.click('#tab-routes');
+    await page.fill('#rw-relay-url', 'https://rwrelay.fake');
+    await page.click('#rw-save');
+    await page.waitForSelector('#rw-connect:not([hidden])');
+    await page.click('#rw-connect');
+    await page.waitForFunction(() => /signed you out/.test(document.querySelector('#rw-status').textContent), null, { timeout: 15000 });
+    check(!(await page.$eval('#rw-connect', (e) => e.hidden)), 'connect offered again');
+    await page.close();
+  }
+  {
+    const { page } = await open(browser, '?fake=1&fake_rwgps=denied');
+    await page.click('#tab-routes');
+    await page.fill('#rw-relay-url', 'https://rwrelay.fake');
+    await page.click('#rw-save');
+    await page.waitForSelector('#rw-connect:not([hidden])');
+    await page.click('#rw-connect');
+    await page.waitForFunction(() => /not allowed/.test(document.querySelector('#rw-status').textContent), null, { timeout: 15000 });
+    await page.close();
+  }
+  {
+    const { page } = await open(browser, '?fake=1&fake_rwgps=1&code=STRAVACODE&state=xyz&scope=activity:write',
+      () => localStorage.setItem('hog.rwgps.pending', String(Date.now())));
+    await page.waitForTimeout(300);
+    check(await page.evaluate(() => !window.HogRwgps.pendingReturn() && !window.HogRwgps.connected()), 'a Strava answer is left to Strava');
     await page.close();
   }
 

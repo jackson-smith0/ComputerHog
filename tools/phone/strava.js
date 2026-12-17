@@ -115,6 +115,7 @@
 
     // Finishes connecting when Strava sent the rider back here. True if it did.
     async finishConnect() {
+      if (window.HogRwgps && window.HogRwgps.pendingReturn()) return false;  // Ride with GPS's answer
       const q = new URLSearchParams(location.search);
       if (!q.has('code') && !q.has('error')) return false;
       history.replaceState(null, '', pageUrl());

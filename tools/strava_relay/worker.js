@@ -16,12 +16,14 @@
 const DEFAULT_BASE = 'https://www.strava.com';
 const RWGPS_BASE = 'https://ridewithgps.com';
 // The Ride with GPS reads the page may make, and nothing else: the signed-in user, their routes,
-// their pinned collection, one route's details and its TCX file (which keeps the cue sheet).
+// their pinned collection, one route's details, its outline and its TCX file (which keeps the
+// cue sheet).
 const RWGPS_READS = [
   /^users\/current\.json$/,
   /^routes\.json$/,
   /^collections\/pinned\.json$/,
   /^routes\/\d+\.(json|tcx)$/,
+  /^routes\/\d+\/polyline\.json$/,
 ];
 const RWGPS_QUERY = new Set(['page', 'page_size', 'name', 'privacy_code']);
 // A gzipped ride is far smaller: the device keeps rides of at most 4 MiB before compression.

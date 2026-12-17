@@ -22,7 +22,10 @@ You do this once. It takes about 20 minutes and costs nothing.
 2. Create a client:
    - **Name:** ComputerHog
    - **Redirect URI:** `https://jackson-smith0.github.io/ComputerHog/` (exactly, with the slash at the end)
-3. Note the **Client ID**, **Client Secret** and **API key**. Keep the secret private.
+3. Open the client's own page (click it, or Edit). It shows an **API key** and the OAuth
+   **Client ID** and **Client Secret**. Note all three and keep the secret private. If it shows
+   only an **API key** and an **API secret**, use the API key as the Client ID too and the API
+   secret as the Client Secret.
 
 ## 3. Deploy the relay
 
@@ -56,8 +59,8 @@ your route list.
 ## What the relay trusts
 
 The relay answers only requests whose `Origin` header is in `ALLOWED_ORIGIN`, and for Ride with GPS
-it passes on only reads: you, your routes, your pinned collection, one route's details and its TCX
-file. It never forwards a change to your account.
+it passes on only reads: you, your routes, your pinned collection, one route's details, its
+outline and its TCX file. It never forwards a change to your account.
 
 Ride with GPS tokens don't expire. The page keeps yours in the phone browser's storage for
 `https://jackson-smith0.github.io`, which every GitHub Pages site of the same account shares.
