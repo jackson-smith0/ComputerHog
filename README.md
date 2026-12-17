@@ -17,8 +17,9 @@ The check compares PNG bytes, which depend on the floating-point maths of the ma
 regenerate them on x86-64 Linux, as CI uses. Images made on macOS or an ARM machine can differ by a
 pixel and fail the check.
 
-Home, settings and switching off. The device starts on home: tap **Ride** or **Settings** (or move with
-**Lap** and choose with **Start**). Settings sets the brightness, theme, date and time, opens the route
+Home, settings and switching off. While the unit starts, Sir Loin waves from the startup screen (one
+3 second wave, longer if starting takes longer). Then comes home: tap **Ride** or **Settings** (or move
+with **Lap** and choose with **Start**). Settings sets the brightness, theme, date and time, opens the route
 list, joins Wi-Fi networks, installs firmware updates over Wi-Fi and turns the device off. Date and time
 picks the time zone (summer time follows by itself), a 12 or 24-hour clock, and whether the time comes
 from GPS. With GPS time off, Set by hand moves the clock with - and + buttons. The unit's own clock can't
@@ -33,9 +34,9 @@ During a ride, swipe down from the top of the screen for the ride menu: routes, 
 theme, while the ride keeps recording. Start and Lap still pause and lap (and close the menu), and it
 closes by itself after 10 seconds, as "Turn off?" does.
 
-| Home | Home, dark | Settings | Turn off? | Ride menu |
-|---|---|---|---|---|
-| <img src="docs/screens/HOME-light.png" width="150" alt="Home screen with Ride and Settings"> | <img src="docs/screens/HOME-dark.png" width="150" alt="Home screen, dark theme"> | <img src="docs/screens/SETTINGS-dark.png" width="150" alt="Settings list"> | <img src="docs/screens/TURNOFF-dark.png" width="150" alt="Turn off question"> | <img src="docs/screens/MENU-dark.png" width="150" alt="Ride menu opened by a swipe down"> |
+| Starting | Home | Home, dark | Settings | Turn off? | Ride menu |
+|---|---|---|---|---|---|
+| <img src="docs/screens/SPLASH-dark.png" width="150" alt="Startup screen with Sir Loin waving"> | <img src="docs/screens/HOME-light.png" width="150" alt="Home screen with Ride and Settings"> | <img src="docs/screens/HOME-dark.png" width="150" alt="Home screen, dark theme"> | <img src="docs/screens/SETTINGS-dark.png" width="150" alt="Settings list"> | <img src="docs/screens/TURNOFF-dark.png" width="150" alt="Turn off question"> | <img src="docs/screens/MENU-dark.png" width="150" alt="Ride menu opened by a swipe down"> |
 
 | Date and time | Set by hand |
 |---|---|

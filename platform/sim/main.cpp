@@ -41,6 +41,7 @@
 #include "ui/map_layer.hpp"
 #include "ui/nav_banner.hpp"
 #include "ui/pages_file.hpp"
+#include "ui/splash_screen.hpp"
 
 namespace {
 
@@ -373,6 +374,15 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
       if (!ok) std::fprintf(stderr, "failed to write %s\n", path.c_str());
       return ok;
     };
+    {
+      // The startup screen, on its first frame, then back to what the app shows.
+      lv_obj_t* before = lv_screen_active();
+      hog::SplashScreen splash{m, updater.running_version()};
+      splash.show_frame(0);
+      lv_screen_load(splash.root());
+      if (!shot("SPLASH")) return 1;
+      lv_screen_load(before);
+    }
     // Laps at 5 and 10 minutes; the banner is captured 2 s after the second one.
     const hog::Millis end = 900000;
     for (hog::Millis t = 0; t <= end; t += 1000) {
@@ -477,7 +487,7 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     if (!shot("SENSORS")) return 1;
     app.set_sensors(nullptr);
   }
-  std::printf("wrote 36 flow screenshots to %s\n", o.out.c_str());
+  std::printf("wrote 38 flow screenshots to %s\n", o.out.c_str());
   return 0;
 }
 

@@ -22,6 +22,7 @@
 #include "ui/field_view.hpp"
 #include "ui/layout.hpp"
 #include "ui/map_layer.hpp"
+#include "ui/splash_screen.hpp"
 #include "ui/status_bar.hpp"
 
 #include <string>
@@ -2676,6 +2677,46 @@ TEST_CASE("ui: a data screen can become a map from Layout, and back") {
   ed->done();
   CHECK(app.ride_screen().page_index() == 3);  // the edited screen, now a map
   CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
+}
+
+TEST_CASE("splash: every frame decodes and the wave counts its loops") {
+  make_display();
+  // The frames are RLE compressed I8 images: they decode only with LV_USE_RLE and
+  // LV_BIN_DECODER_RAM_LOAD, and need about 175 KB from LVGL's heap while drawn.
+  REQUIRE(hog::SplashScreen::frame_count() == 30);
+  CHECK(hog::SplashScreen::loop_ms() == 3000);
+  {
+    // Each frame drawn: plenty of the picture's pixels differ from the background.
+    hog::SplashScreen splash{hog::ThemeMode::kLight, "v1.2.3"};
+    for (int i = 0; i < hog::SplashScreen::frame_count(); ++i) {
+      splash.show_frame(i);
+      lv_draw_buf_t* shot = lv_snapshot_take(splash.root(), LV_COLOR_FORMAT_RGB565);
+      REQUIRE(shot != nullptr);
+      int drawn = 0;
+      for (std::uint32_t y = 0; y < 150; ++y) {
+        const auto* row = reinterpret_cast<const std::uint16_t*>(shot->data + y * shot->header.stride);
+        for (std::uint32_t x = 0; x < 240; ++x) drawn += row[x] != 0xFFFF;
+      }
+      lv_draw_buf_destroy(shot);
+      CHECK_MESSAGE(drawn > 240 * 150 / 4, "frame ", i);
+    }
+  }
+
+  lv_obj_t* before = lv_screen_active();
+  {
+    hog::SplashScreen splash{hog::ThemeMode::kDark, "v1.2.3"};
+    lv_screen_load(splash.root());
+    splash.play();
+    lv_refr_now(nullptr);
+    CHECK(splash.loops_done() == 0);
+    for (int ms = 0; ms < hog::SplashScreen::loop_ms() + 50; ms += 10) {
+      lv_tick_inc(10);
+      lv_timer_handler();
+    }
+    CHECK(splash.loops_done() == 1);
+    lv_screen_load(before);
+  }
+  lv_refr_now(nullptr);
 }
 
 TEST_CASE("ui: buzzer plays pause and resume, and ride end on save") {
