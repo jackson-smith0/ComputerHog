@@ -202,8 +202,22 @@ the device and serves the page. With your relay
 set up, the ride goes to your real Strava account. Add `&fake_strava=1` to try it against a pretend Strava
 instead. The `sim_bridge` test runs this whole path in CI.
 
-**Still needs the device:** the phone link over Bluetooth (sensors already use the radio, Phase 5). Everything else in this section,
-the device side included, is built and tested on a computer.
+## Pair your phone with the bike computer
+
+Do this once for each phone or computer, before the page can reach the unit:
+
+1. On the bike computer open **Settings**, then **Phone**, then **Pair a phone or computer**. It shows a
+   6 digit code for 2 minutes.
+2. On the phone page tap **Connect** and pick **ComputerHog** with four letters and digits after it.
+3. Type the code. The unit says **Paired**, and from then on **Connect** goes straight through, even mid ride.
+
+**Settings, Phone** lists the paired phones; tap one to forget it. The unit only shows up in a phone's
+Bluetooth list while a phone is paired or the code is on screen. In the interactive simulator,
+`hog_sim --bridge 8765` pairs the same way (its name is ComputerHog SIM); the headless bridge needs no pairing.
+
+| The code | Paired | Settings, Phone |
+|---|---|---|
+| <img src="docs/screens/PAIRCODE-light.png" width="240" alt="Pair a phone, with the code 482 913"> | <img src="docs/screens/PAIRED-light.png" width="240" alt="Paired: iPhone can now send routes and get rides"> | <img src="docs/screens/PHONE-light.png" width="240" alt="The Phone page listing a connected iPhone"> |
 
 ## Send routes from your phone
 

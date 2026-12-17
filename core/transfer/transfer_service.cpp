@@ -4,6 +4,100 @@ namespace hog {
 
 using namespace transfer;
 
+namespace {
+
+Bytes welcome(const std::string& name) {
+  Bytes b{kWelcome, static_cast<std::uint8_t>(name.size())};
+  b.insert(b.end(), name.begin(), name.end());
+  return b;
+}
+
+std::uint32_t read_u32(std::span<const std::uint8_t> b, std::size_t at) {
+  return static_cast<std::uint32_t>(b[at]) | static_cast<std::uint32_t>(b[at + 1]) << 8 |
+         static_cast<std::uint32_t>(b[at + 2]) << 16 | static_cast<std::uint32_t>(b[at + 3]) << 24;
+}
+
+}  // namespace
+
+std::optional<std::string> TransferService::phone() const {
+  if (pairing_ == nullptr || !key_) return std::nullopt;
+  const auto i = pairing_->find(*key_);
+  if (!i) return std::nullopt;
+  return pairing_->phones()[*i].name;
+}
+
+bool TransferService::trusted() {
+  if (pairing_ == nullptr) return true;
+  if (key_ && pairing_->find(*key_)) return true;
+  key_.reset();
+  return false;
+}
+
+// HELLO: u8 key_len (16), key.
+Outgoing TransferService::hello(std::span<const std::uint8_t> frame, std::uint16_t mtu) {
+  Outgoing o;
+  const std::size_t room = mtu > 6 ? mtu - 6u : 0u;
+  if (pairing_ == nullptr) {
+    o.control.push_back(welcome("Phone"));
+    return o;
+  }
+  key_.reset();
+  if (frame.size() != 18 || frame[1] != 16) {
+    o.control.push_back(error_note(kNotPaired, {}, room));
+    return o;
+  }
+  const auto key = frame.subspan(2, 16);
+  const auto i = pairing_->find(key);
+  if (!i) {
+    o.control.push_back(error_note(kNotPaired, {}, room));
+    return o;
+  }
+  key_.emplace();
+  std::copy(key.begin(), key.end(), key_->begin());
+  o.control.push_back(welcome(pairing_->phones()[*i].name));
+  return o;
+}
+
+// PAIR: u32 code, 16 byte key, u8 name_len, name.
+Outgoing TransferService::pair(std::span<const std::uint8_t> frame, std::uint16_t mtu) {
+  Outgoing o;
+  const std::size_t room = mtu > 6 ? mtu - 6u : 0u;
+  if (pairing_ == nullptr) {
+    o.control.push_back(welcome("Phone"));
+    return o;
+  }
+  key_.reset();
+  if (frame.size() < 22 || frame.size() != 22u + frame[21]) {
+    o.control.push_back(error_note(kNotPaired, "bad pairing request", room));
+    return o;
+  }
+  const auto key = frame.subspan(5, 16);
+  const std::string_view name(reinterpret_cast<const char*>(frame.data() + 22), frame[21]);
+  const PhonePairing::Pair r = pairing_->pair(read_u32(frame, 1), key, name);
+  switch (r.result) {
+    case PhonePairing::PairResult::kPaired: {
+      key_.emplace();
+      std::copy(key.begin(), key.end(), key_->begin());
+      const std::string& n = pairing_->phones()[r.index].name;
+      paired_ = n;
+      o.control.push_back(welcome(n));
+      break;
+    }
+    case PhonePairing::PairResult::kNotOpen:
+      o.control.push_back(error_note(kNotPaired, "pairing is not open on the unit", room));
+      break;
+    case PhonePairing::PairResult::kWrongCode:
+      o.control.push_back(error_note(
+          kWrongCode, "wrong code, " + std::to_string(r.tries_left) + (r.tries_left == 1 ? " try left" : " tries left"),
+          room));
+      break;
+    case PhonePairing::PairResult::kNewCode:
+      o.control.push_back(error_note(kWrongCode, "wrong code, the unit shows a new one", room));
+      break;
+  }
+  return o;
+}
+
 Outgoing TransferService::tick(std::uint32_t now_ms) {
   Outgoing o;
   if (touched_ || !(receiver_.busy() || sync_.busy())) {
@@ -12,7 +106,7 @@ Outgoing TransferService::tick(std::uint32_t now_ms) {
     return o;
   }
   if (now_ms - last_ms_ < kStallMs) return o;
-  on_disconnect();
+  drop();
   o.control.push_back(error_note(kAborted, "timed out"));
   last_ms_ = now_ms;
   return o;
@@ -22,6 +116,14 @@ Outgoing TransferService::on_control(std::span<const std::uint8_t> frame, std::u
   touched_ = true;
   Outgoing o;
   if (frame.empty()) return o;
+  if (frame[0] == kHello) return hello(frame, mtu);
+  if (frame[0] == kPair) return pair(frame, mtu);
+  if (!trusted()) {
+    // A transfer running when the phone was forgotten ends too.
+    if (receiver_.busy() || sync_.busy()) drop();
+    o.control.push_back(error_note(kNotPaired, {}, mtu > 6 ? mtu - 6u : 0u));
+    return o;
+  }
   switch (frame[0]) {
     case kStart:
       if (sync_.busy()) {
@@ -56,11 +158,21 @@ Outgoing TransferService::on_control(std::span<const std::uint8_t> frame, std::u
 Outgoing TransferService::on_data(std::span<const std::uint8_t> frame) {
   touched_ = true;
   Outgoing o;
+  if (!trusted()) {
+    // Data from a phone that is not (or no longer) paired is dropped; its transfer ends.
+    if (receiver_.busy()) receiver_.on_disconnect();
+    return o;
+  }
   o.control = receiver_.on_data(frame);
   return o;
 }
 
 void TransferService::on_disconnect() {
+  key_.reset();
+  drop();
+}
+
+void TransferService::drop() {
   receiver_.on_disconnect();
   sync_.on_disconnect();
 }

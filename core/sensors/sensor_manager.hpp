@@ -65,7 +65,8 @@ class SensorManager {
  public:
   static constexpr const char* kFile = "sensors.json";
   // One heart rate strap, one power meter and two speed/cadence sensors: as many as the radio
-  // keeps links (CONFIG_BT_NIMBLE_MAX_CONNECTIONS), so every paired sensor can be connected.
+  // keeps for sensors (CONFIG_BT_NIMBLE_MAX_CONNECTIONS less the phone link), so every paired
+  // sensor can be connected.
   static constexpr std::size_t kMaxPaired = 4;
   static constexpr std::size_t kMaxSpeedCadence = 2;
   static constexpr std::size_t kMaxFound = 20;

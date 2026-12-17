@@ -35,6 +35,7 @@ add_executable(hog_tests
   test_ride_index.cpp
   test_sync_server.cpp
   test_transfer_service.cpp
+  test_phone_pairing.cpp
   test_ws.cpp
   test_cc700pro_inputs.cpp
   test_cc700pro_sounds.cpp

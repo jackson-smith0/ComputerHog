@@ -18,6 +18,7 @@
 #include "host/ble_hs.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
+#include "platform/cc700pro/main/ble_phone.hpp"
 
 namespace hog::cc700 {
 namespace {
@@ -445,12 +446,14 @@ void on_sync() {
   if (ble_hs_id_infer_auto(0, &g_own_addr_type) != 0) g_own_addr_type = BLE_OWN_ADDR_PUBLIC;
   ESP_LOGI(TAG, "radio ready");
   g_synced = true;
+  phone_on_sync(g_own_addr_type);
 }
 
 void on_reset(int reason) {
   ESP_LOGW(TAG, "host reset (%d)", reason);
   g_synced = false;
   g_scanning = false;
+  phone_on_reset();
 }
 
 void host_task(void*) {
@@ -470,6 +473,7 @@ NimbleCentral::NimbleCentral() {
   ble_hs_cfg.sync_cb = on_sync;
   ble_hs_cfg.reset_cb = on_reset;
   ble_npl_event_init(&g_command_event, run_commands, nullptr);
+  phone_gatt_register();  // the phone link's service, before the host starts
   nimble_port_freertos_init(host_task);
   started_ = true;
 }

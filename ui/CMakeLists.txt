@@ -28,6 +28,7 @@ if(HOG_BUILD_SIM)
     route_pages.cpp
     route_list_screen.cpp
     route_detail_screen.cpp
+    app_phone.cpp
     ride_screen.cpp
     choice_screen.cpp
     summary_screen.cpp

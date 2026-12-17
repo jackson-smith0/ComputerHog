@@ -32,6 +32,8 @@ enum Op : std::uint8_t {
   kMarkSynced = 0x06,
   kAckIn = 0x07,
   kReadSettings = 0x08,
+  kHello = 0x09,
+  kPair = 0x0A,
 };
 enum Note : std::uint8_t {
   kReady = 0x10,
@@ -40,6 +42,7 @@ enum Note : std::uint8_t {
   kError = 0x13,
   kOutStart = 0x14,
   kOutEnd = 0x15,
+  kWelcome = 0x16,
 };
 enum OutKind : std::uint8_t { kOutKindIndex = 0, kOutKindFit = 1, kOutKindSettings = 2 };
 enum Error : std::uint8_t {
@@ -53,6 +56,8 @@ enum Error : std::uint8_t {
   kAborted = 8,
   kBadSettings = 9,
   kNoSuchRide = 10,
+  kNotPaired = 11,
+  kWrongCode = 12,
 };
 
 // An ERROR notification: [0x13, code, len, message]. The message is the code's own unless one

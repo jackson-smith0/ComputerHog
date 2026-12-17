@@ -216,3 +216,11 @@ footer { margin-top: 18px; text-align: center; color: var(--muted); font-size: 1
 .back { padding: 0; margin-bottom: 8px; }
 .file-hint { margin: 6px 0 12px; }
 #rw-route-card #preview { margin-top: 4px; }
+
+/* Pairing with the bike computer: six code boxes */
+.steps { margin: 6px 0 0 18px; padding: 0; color: var(--muted); }
+.steps li { margin: 4px 0; }
+.code6 { display: flex; gap: 6px; margin: 12px 0; }
+.code6 input { flex: 1; min-width: 0; height: 52px; padding: 0; border: 1px solid var(--line); border-radius: 10px;
+  text-align: center; font: 700 24px system-ui, sans-serif; background: #fff; color: var(--ink); }
+.code6 input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(255, 107, 26, .2); }

@@ -6,6 +6,32 @@
   'use strict';
   const P = window.HogProtocol;
   const STORE_KEY = 'hog.device';
+  // This phone's pairing key (16 random bytes, hex), made once and sent in HELLO on every
+  // connection. The bike computer remembers it when the rider pairs with the code it shows.
+  const PAIR_KEY = 'hog.pairKey';
+
+  function pairKey() {
+    let hex = null;
+    try { hex = localStorage.getItem(PAIR_KEY); } catch (e) { /* private mode */ }
+    if (!hex || !/^[0-9a-f]{32}$/.test(hex)) {
+      const k = new Uint8Array(16);
+      crypto.getRandomValues(k);
+      hex = Array.from(k, (b) => b.toString(16).padStart(2, '0')).join('');
+      try { localStorage.setItem(PAIR_KEY, hex); } catch (e) { /* kept for this visit only */ }
+    }
+    return Uint8Array.from(hex.match(/../g), (h) => parseInt(h, 16));
+  }
+
+  // What the bike computer lists this phone as.
+  function phoneName() {
+    const ua = navigator.userAgent || '';
+    if (/iPhone/.test(ua)) return 'iPhone';
+    if (/iPad/.test(ua)) return 'iPad';
+    if (/Android/.test(ua)) return 'Android phone';
+    if (/Macintosh|Mac OS X/.test(ua)) return 'Mac';
+    if (/Windows/.test(ua)) return 'Windows computer';
+    return 'Computer';
+  }
   const ACK_EVERY = P.ACK_EVERY;
 
   const fail = (explain) => ({ explain });
@@ -18,6 +44,7 @@
       this.device = null;
       this.control = this.data = this.out = null;
       this.name = '';
+      this.welcomed = false;  // HELLO or PAIR went through on this connection
       this.queue = Promise.resolve();
       this.writes = Promise.resolve();
       this.waiters = [];
@@ -35,7 +62,9 @@
     }
 
     get available() { return !!navigator.bluetooth; }
-    get connected() { return !!this.control; }
+    get connected() { return !!this.control && this.welcomed; }
+    // Connected, but the bike computer does not know this phone yet: pair() with its code.
+    get needsPairing() { return !!this.control && !this.welcomed; }
 
     emit(state, text) {
       this.dispatchEvent(new CustomEvent('status', { detail: { state, text } }));
@@ -81,7 +110,7 @@
       if (this.out) this.out.removeEventListener('characteristicvaluechanged', this.onOutEvent);
       const old = this.device;
       const pending = this.waiters;
-      Object.assign(this, { device: null, control: null, data: null, out: null, waiters: [], unclaimedError: null });
+      Object.assign(this, { device: null, control: null, data: null, out: null, waiters: [], unclaimedError: null, welcomed: false });
       for (const w of pending) w({ type: 'error', explain: GONE });
       if (this.incoming) this.incoming.fail(fail(GONE));
       if (old && old.gatt.connected) old.gatt.disconnect();
@@ -99,15 +128,58 @@
       control.addEventListener('characteristicvaluechanged', this.onControlEvent);
       await out.startNotifications();
       out.addEventListener('characteristicvaluechanged', this.onOutEvent);
-      Object.assign(this, { device, control, data, out, name: device.name || 'ComputerHog' });
+      Object.assign(this, { device, control, data, out, name: device.name || 'ComputerHog', welcomed: false });
       try { if (device.id) localStorage.setItem(STORE_KEY, device.id); } catch (e) { /* private mode */ }
+      // Say who this is. A bike computer that does not know this phone answers "not paired".
+      const answer = this.waitFor((m) => m.type === 'welcome');
+      answer.catch(() => {});
+      await this.write(P.helloFrame(pairKey()));
+      try {
+        await answer;
+      } catch (e) {
+        if (e && e.type === 'error' && e.code === 11) {
+          this.emit('pair', 'Found ' + this.name);
+          return;
+        }
+        throw e;
+      }
+      this.welcomed = true;
       this.emit('connected', 'Connected to ' + this.name);
+    }
+
+    // Leaves without pairing.
+    cancelPairing() {
+      this.dropConnection();  // its disconnect event is ignored: the device is no longer ours
+      this.emit('idle', 'Not connected');
+    }
+
+    // Pairs with the 6 digit code the bike computer shows. Rejects with { explain } on a wrong
+    // code (the connection stays, so the rider can try again).
+    async pair(code) {
+      if (!this.control) throw fail(GONE);
+      this.waiters = [];
+      this.unclaimedError = null;
+      const answer = this.waitFor((m) => m.type === 'welcome');
+      answer.catch(() => {});
+      await this.write(P.pairFrame(code, pairKey(), phoneName()));
+      try {
+        await answer;
+      } catch (e) {
+        if (e && e.type === 'error' && e.code === 11) {
+          throw fail('Pairing is not open on the bike computer. Open Settings, then Phone, then Pair a phone or computer.');
+        }
+        throw e;
+      }
+      this.welcomed = true;
+      this.emit('connected', 'Connected to ' + this.name);
+      return true;
     }
 
     detach() {
       if (this.control) this.control.removeEventListener('characteristicvaluechanged', this.onControlEvent);
       if (this.out) this.out.removeEventListener('characteristicvaluechanged', this.onOutEvent);
       this.control = this.data = this.out = null;
+      this.welcomed = false;
       const pending = this.waiters;
       this.waiters = [];
       for (const w of pending) w({ type: 'error', explain: GONE });

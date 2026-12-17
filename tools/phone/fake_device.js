@@ -109,7 +109,36 @@
   const nameOf = (b) => new TextDecoder().decode(b.subarray(2, 2 + b[1]));
   const errorNote = (code, text) => { const m = enc(text); notify([0x13, code, m.length, ...m]); };
 
+  // ?unpaired=1: the fake does not know this phone. HELLO is answered "not paired" and PAIR
+  // wants the code 482913 (?paircode=N), 3 tries, then a new code (123123).
+  let paired = !params.has('unpaired');
+  let code = Number(params.get('paircode') || 482913);
+  let tries = 3;
+  window.__fakePaired = () => paired;
+  let welcomed = false;
+  const welcome = () => { welcomed = true; const n = enc('iPhone'); notify([0x16, n.length, ...n]); };
+
   function onControl(b) {
+    if (b[0] === 0x09) {
+      welcomed = false;
+      if (paired) welcome(); else errorNote(11, 'not paired');
+      return;
+    }
+    if (b[0] === 0x0a) {
+      const got = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(1, true);
+      if (got === code) {
+        paired = true;
+        welcome();
+      } else if (--tries > 0) {
+        errorNote(12, 'wrong code, ' + tries + (tries === 1 ? ' try left' : ' tries left'));
+      } else {
+        code = 123123;
+        tries = 3;
+        errorNote(12, 'wrong code, the unit shows a new one');
+      }
+      return;
+    }
+    if (!welcomed) { errorNote(11, 'not paired'); return; }
     if (b[0] === 0x04 || b[0] === 0x05 || b[0] === 0x06 || b[0] === 0x08) {
       if (out || t) { errorNote(7, 'busy'); return; }
       if (b[0] === 0x08) {

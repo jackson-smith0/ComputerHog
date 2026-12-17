@@ -12,7 +12,7 @@ else()
 endif()
 idf_component_register(
   SRCS main.cpp device_inputs.cpp fat_storage.cpp wifi_esp.cpp https_fetch.cpp ota_updater.cpp
-       ble_nimble.cpp buzzer_sounds.cpp power.cpp
+       ble_nimble.cpp ble_phone.cpp buzzer_sounds.cpp power.cpp
   INCLUDE_DIRS "${root}"
   REQUIRES board hog lvgl esp_timer freertos esp_wifi esp_netif esp_event esp_http_client
            esp_http_server app_update mbedtls esp_app_format bt esp_pm

@@ -1,6 +1,5 @@
 #include "platform/sim/phone_bridge.hpp"
 
-#include <chrono>
 #include <span>
 
 namespace hog {
@@ -12,61 +11,42 @@ constexpr std::uint8_t kDataWrite = 0x01;
 constexpr std::uint8_t kControlNote = 0x10;
 constexpr std::uint8_t kOutNote = 0x11;
 
-bool is_out_end(const Bytes& note) {
-  return !note.empty() && note[0] == transfer::kOutEnd;
-}
-
 }  // namespace
 
-void PhoneBridge::send(const Outgoing& out) {
-  auto frame = [&](std::uint8_t channel, const Bytes& body) {
-    Bytes msg;
-    msg.reserve(body.size() + 1);
-    msg.push_back(channel);
-    msg.insert(msg.end(), body.begin(), body.end());
-    ws_.send(msg);
-  };
-  // A phone sees OUT_START before the first Out frame and OUT_END after the last one, as the
-  // radio code will order them: notes first, then Out frames, then OUT_END.
-  for (const Bytes& n : out.control) {
-    if (!is_out_end(n)) frame(kControlNote, n);
-  }
-  for (const Bytes& f : out.out) frame(kOutNote, f);
-  for (const Bytes& n : out.control) {
-    if (is_out_end(n)) frame(kControlNote, n);
+void WsPhoneRadio::serve(int timeout_ms) {
+  for (WsServer::Event& ev : ws_.poll(timeout_ms)) {
+    PhoneRadioEvent e;
+    if (ev.kind == WsServer::Event::kConnected) {
+      e.kind = PhoneRadioEvent::Kind::kConnected;
+      e.mtu = kMtu;
+    } else if (ev.kind == WsServer::Event::kClosed) {
+      e.kind = PhoneRadioEvent::Kind::kDisconnected;
+    } else if (!ev.data.empty() && (ev.data[0] == kControlWrite || ev.data[0] == kDataWrite)) {
+      e.kind = ev.data[0] == kControlWrite ? PhoneRadioEvent::Kind::kControl : PhoneRadioEvent::Kind::kData;
+      e.data.assign(ev.data.begin() + 1, ev.data.end());
+    } else {
+      continue;
+    }
+    events_.push_back(std::move(e));
   }
 }
 
-PhoneBridge::Result PhoneBridge::poll(int timeout_ms) {
-  Result r;
-  for (WsServer::Event& ev : ws_.poll(timeout_ms)) {
-    if (ev.kind == WsServer::Event::kConnected) {
-      r.connected = true;
-    } else if (ev.kind == WsServer::Event::kClosed) {
-      service_.on_disconnect();
-      r.closed = true;
-    } else if (!ev.data.empty()) {
-      const std::span<const std::uint8_t> body{ev.data.data() + 1, ev.data.size() - 1};
-      if (ev.data[0] == kControlWrite) {
-        send(service_.on_control(body, kMtu));
-      } else if (ev.data[0] == kDataWrite) {
-        send(service_.on_data(body));
-      }
-    }
-  }
-  const auto now = std::chrono::steady_clock::now().time_since_epoch();
-  send(service_.tick(static_cast<std::uint32_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(now).count())));
-  if (ws_.has_client()) {
-    for (;;) {
-      Outgoing more = service_.pump();
-      if (more.control.empty() && more.out.empty()) break;
-      send(more);
-    }
-  }
-  r.received = service_.take_received();
-  r.synced = service_.take_synced();
-  return r;
+void WsPhoneRadio::poll(std::vector<PhoneRadioEvent>& out) {
+  for (PhoneRadioEvent& e : events_) out.push_back(std::move(e));
+  events_.clear();
+}
+
+void WsPhoneRadio::notify(bool out, std::span<const std::uint8_t> bytes) {
+  std::vector<std::uint8_t> msg;
+  msg.reserve(bytes.size() + 1);
+  msg.push_back(out ? kOutNote : kControlNote);
+  msg.insert(msg.end(), bytes.begin(), bytes.end());
+  ws_.send(msg);
+}
+
+PhoneBridge::Result PhoneBridge::poll(int timeout_ms, Millis now) {
+  radio_.serve(timeout_ms);
+  return link_.poll(now);
 }
 
 }  // namespace hog

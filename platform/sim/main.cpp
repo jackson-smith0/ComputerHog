@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -238,6 +240,35 @@ hog::PagesLoad load_pages_file(const std::string& path) {
 
 std::vector<hog::PageLayout> load_pages(const std::string& path) { return load_pages_file(path).pages; }
 
+// A phone link radio for the screenshots: a phone that connects and pairs when told to.
+class ScriptedPhoneRadio : public hog::PhoneRadio {
+ public:
+  void pair_with(std::uint32_t code, const std::string& name) {
+    hog::PhoneRadioEvent c;
+    c.kind = hog::PhoneRadioEvent::Kind::kConnected;
+    c.mtu = 247;
+    events_.push_back(c);
+    hog::PhoneRadioEvent p;
+    p.kind = hog::PhoneRadioEvent::Kind::kControl;
+    p.data = {0x0A};
+    for (int i = 0; i < 4; ++i) p.data.push_back(static_cast<std::uint8_t>(code >> (8 * i)));
+    p.data.insert(p.data.end(), 16, 0x5A);
+    p.data.push_back(static_cast<std::uint8_t>(name.size()));
+    p.data.insert(p.data.end(), name.begin(), name.end());
+    events_.push_back(p);
+  }
+  void set_advertising(Advertise) override {}
+  void poll(std::vector<hog::PhoneRadioEvent>& out) override {
+    for (auto& e : events_) out.push_back(std::move(e));
+    events_.clear();
+  }
+  void notify(bool, std::span<const std::uint8_t>) override {}
+  std::size_t queued() const override { return 0; }
+
+ private:
+  std::vector<hog::PhoneRadioEvent> events_;
+};
+
 std::optional<std::int64_t> host_utc() { return static_cast<std::int64_t>(std::time(nullptr)); }
 
 // Settings from <data-dir>/settings.json, printing any problems.
@@ -439,6 +470,28 @@ int run_flow(const Options& o, const std::vector<hog::TrackPoint>& track, hog::H
     updater.set_status({hog::UpdateStage::kAvailable, "v0.5.0", 0, "", ""});
     app.tick(t);
     if (!shot("UPDATES")) return 1;
+    // Settings > Phone: the code to type on the phone page, "Paired" once the phone sent it,
+    // the Phone page with it connected, and "Forget iPhone?".
+    hog::PhonePairing phones{&storage, [] { return 482913u; }};
+    ScriptedPhoneRadio phone_radio;
+    hog::RouteLibrary phone_routes{storage};
+    hog::RideIndex phone_index{storage};
+    hog::PhoneLink phone{phone_radio, storage, phone_routes, phone_index, hog::device_config_checks(), &phones};
+    app.set_phone(&phones, &phone, [] { return std::string("ComputerHog 4F2A"); });
+    app.open_settings();
+    app.open_phone();
+    app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // Pair a phone or computer
+    if (!shot("PAIRCODE")) return 1;
+    phone_radio.pair_with(482913, "iPhone");
+    if (const auto r = phone.poll(t); r.paired) app.phone_paired(*r.paired);
+    if (!shot("PAIRED")) return 1;
+    app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // OK
+    app.tick(t);
+    if (!shot("PHONE")) return 1;
+    app.handle({hog::Key::kLap, hog::Press::kShort}, t);
+    app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // iPhone
+    if (!shot("FORGETPHONE")) return 1;
+    app.handle({hog::Key::kStart, hog::Press::kShort}, t);  // Keep
     // Settings, joined to Wi-Fi: its icon is in the status bar.
     app.open_settings();
     app.tick(t);
@@ -718,8 +771,8 @@ int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
 
 // Starts the phone bridge and prints where the page should connect. Null if the port is taken.
 std::unique_ptr<hog::PhoneBridge> start_bridge(const Options& o, hog::Storage& st, hog::RouteLibrary& lib,
-                                               hog::RideIndex& index) {
-  auto bridge = std::make_unique<hog::PhoneBridge>(st, lib, index, hog::device_config_checks());
+                                               hog::RideIndex& index, hog::PhonePairing* pairing) {
+  auto bridge = std::make_unique<hog::PhoneBridge>(st, lib, index, hog::device_config_checks(), pairing);
   if (!bridge->listen(static_cast<std::uint16_t>(o.bridge))) {
     std::fprintf(stderr, "could not listen on port %d\n", o.bridge);
     return nullptr;
@@ -733,6 +786,7 @@ std::unique_ptr<hog::PhoneBridge> start_bridge(const Options& o, hog::Storage& s
 
 void report(const hog::PhoneBridge::Result& r) {
   if (r.received) std::printf("received %s\n", r.received->c_str());
+  if (r.paired) std::printf("paired with %s\n", r.paired->c_str());
   for (const std::string& name : r.synced) std::printf("%s marked synced\n", name.c_str());
   std::fflush(stdout);
 }
@@ -742,14 +796,17 @@ int run_bridge(const Options& o) {
   hog::DirStorage storage{o.data_dir};
   hog::RouteLibrary routes{storage};
   hog::RideIndex index{storage};
-  auto bridge = start_bridge(o, storage, routes, index);
+  // No pairing: the bridge is a local tool, and its address carries a secret token.
+  auto bridge = start_bridge(o, storage, routes, index, nullptr);
   if (!bridge) return 1;
   bool served = false;
+  const auto start = std::chrono::steady_clock::now();
   for (;;) {
-    const hog::PhoneBridge::Result r = bridge->poll(100);
-    served = served || r.connected;
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    const hog::PhoneBridge::Result r = bridge->poll(100, ms.count());
+    served = served || bridge->link().connected();
     report(r);
-    if (served && r.closed) return 0;
+    if (served && !bridge->link().connected()) return 0;
   }
 }
 
@@ -852,11 +909,16 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
   app.set_wireless(&wifi, &updater);
   app.show_home();
   hog::ButtonDecoder buttons;
+  // Phones paired with the simulator (Settings > Phone), kept in its data folder.
+  std::random_device entropy;
+  hog::PhonePairing phones{&storage, [&entropy] { return static_cast<std::uint32_t>(entropy()); }};
+  for (const std::string& e : phones.load()) std::fprintf(stderr, "phones.json: %s\n", e.c_str());
   std::unique_ptr<hog::PhoneBridge> bridge;
   if (o.bridge >= 0) {
-    bridge = start_bridge(o, storage, routes, index);
+    bridge = start_bridge(o, storage, routes, index, &phones);
     if (!bridge) return 1;
   }
+  app.set_phone(&phones, bridge ? &bridge->link() : nullptr, [] { return std::string("ComputerHog SIM"); });
 
   const Uint32 wall_start = SDL_GetTicks();
   hog::Millis next_tick = 0;
@@ -869,8 +931,9 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
     }
     if (auto ev = buttons.poll(wall)) app.handle(*ev, sim);
     if (bridge) {
-      const hog::PhoneBridge::Result r = bridge->poll(0);
+      const hog::PhoneBridge::Result r = bridge->poll(0, sim);
       report(r);
+      if (r.paired) app.phone_paired(*r.paired);
       if (r.received) {
         if (*r.received == "pages.json") {
           app.pages_received(load_pages_file((std::filesystem::path(o.data_dir) / "pages.json").string()).configs, sim);

@@ -32,6 +32,8 @@ add_library(hog_core STATIC
   transfer/route_receiver.cpp
   transfer/ride_index.cpp
   transfer/sync_server.cpp
+  transfer/phone_link.cpp
+  transfer/phone_pairing.cpp
   transfer/transfer_service.cpp
   nav/navigator.cpp
   nav/prompter.cpp

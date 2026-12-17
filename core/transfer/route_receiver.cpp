@@ -37,6 +37,8 @@ const char* message(Error e) {
     case kAborted: return "aborted";
     case kBadSettings: return "file has errors";
     case kNoSuchRide: return "no such ride";
+    case kNotPaired: return "not paired";
+    case kWrongCode: return "wrong code";
   }
   return "";
 }

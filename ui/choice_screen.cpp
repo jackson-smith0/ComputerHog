@@ -110,6 +110,37 @@ ChoiceScreen::ChoiceScreen(const std::string& title, const std::string& subtitle
   select(initial);
 }
 
+void ChoiceScreen::set_body(const std::string& big, const std::string& note) {
+  const Palette& p = palette(mode_);
+  body_ = big;
+  int y = 62;
+  if (!big.empty()) {
+    lv_obj_t* b = lv_label_create(root_);
+    lv_obj_set_style_text_font(b, &hog_num_44, 0);
+    lv_obj_set_style_text_color(b, p.accent, 0);
+    lv_label_set_text(b, big.c_str());
+    lv_obj_align(b, LV_ALIGN_TOP_MID, 0, 84);
+    y = 84 + lv_font_get_line_height(&hog_num_44) + 10;
+  }
+  int bottom = y;
+  if (!note.empty()) {
+    lv_obj_t* n = lv_label_create(root_);
+    lv_obj_set_style_text_font(n, &hog_text_14, 0);
+    lv_obj_set_style_text_color(n, p.text_muted, 0);
+    lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(n, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_width(n, kScreenW - 2 * kMargin);
+    lv_label_set_text(n, note.c_str());
+    lv_obj_align(n, LV_ALIGN_TOP_MID, 0, y);
+    lv_point_t size;
+    lv_text_get_size(&size, note.c_str(), &hog_text_14, 0, 0, kScreenW - 2 * kMargin, LV_TEXT_FLAG_NONE);
+    bottom = y + size.y;
+  }
+  const int top = std::max(kListTop, bottom + 14);
+  lv_obj_set_pos(list_, 0, top);
+  lv_obj_set_size(list_, kScreenW, kListBottom - top);
+}
+
 ChoiceScreen::~ChoiceScreen() {
   if (tap_queued_) lv_async_call_cancel(run_tap, this);
   if (root_ != nullptr) lv_obj_delete(root_);

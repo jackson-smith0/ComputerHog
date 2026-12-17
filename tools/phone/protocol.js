@@ -27,6 +27,8 @@
     8: 'Sending was cancelled.',
     9: 'The device found errors in that file and kept its current one.',
     10: 'That ride is no longer on the device.',
+    11: 'This phone is not paired with the bike computer.',
+    12: 'That code is not the one on the bike computer.',
   };
 
   let table = null;
@@ -110,6 +112,34 @@
     return b;
   }
 
+  // HELLO: the key this phone paired with (16 bytes).
+  function helloFrame(key) {
+    const b = new Uint8Array(2 + key.length);
+    b[0] = 0x09;
+    b[1] = key.length;
+    b.set(key, 2);
+    return b;
+  }
+
+  // PAIR: the 6 digit code the unit shows, this phone's new key and what to call it (at most 24
+  // bytes, cut at a character boundary).
+  function pairFrame(code, key, name) {
+    const enc = new TextEncoder();
+    let s = String(name || 'Phone');
+    let n = enc.encode(s);
+    while (n.length > 24) {
+      s = Array.from(s).slice(0, -1).join('');
+      n = enc.encode(s);
+    }
+    const b = new Uint8Array(22 + n.length);
+    b[0] = 0x0a;
+    new DataView(b.buffer).setUint32(1, Number(code) >>> 0, true);
+    b.set(key, 5);
+    b[21] = n.length;
+    b.set(n, 22);
+    return b;
+  }
+
   // A frame from the Out characteristic: u16 sequence number, then payload.
   function parseOutFrame(bytes) {
     const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes.buffer || bytes, bytes.byteOffset || 0, bytes.byteLength);
@@ -127,13 +157,18 @@
       case 0x13: {
         const message = text(3, b[2]);
         // For a refused settings or pages file the device says what is wrong with it.
-        const explain = b[1] === 9 && message && message !== 'file has errors'
-          ? 'The device kept its current file. It found: ' + message
-          : ERRORS[b[1]] || 'The device reported an error.';
+        let explain = ERRORS[b[1]] || 'The device reported an error.';
+        if (b[1] === 9 && message && message !== 'file has errors') explain = 'The device kept its current file. It found: ' + message;
+        if (b[1] === 12) {
+          const left = /(\d) tr(y|ies) left/.exec(message);
+          explain = left ? 'Wrong code. ' + left[1] + (left[1] === '1' ? ' try' : ' tries') + ' left.'
+            : 'Wrong code. The bike computer now shows a new one.';
+        }
         return { type: 'error', code: b[1], message, explain };
       }
       case 0x14: return { type: 'outStart', size: v.getUint32(1, true), crc: v.getUint32(5, true), kind: OUT_KINDS[b[9]] || 'unknown' };
       case 0x15: return { type: 'outEnd' };
+      case 0x16: return { type: 'welcome', name: text(2, b[1]) };
       default: return { type: 'unknown' };
     }
   }
@@ -150,6 +185,6 @@
   return {
     SERVICE, CONTROL, DATA, OUT, ACK_EVERY, MAX_FILE_BYTES, MAX_CONFIG_BYTES, MAX_NAME_BYTES, FORMATS, ERRORS,
     crc32, nameBytes, startFrame, dataFrames, endFrame, abortFrame, listFrame, readSettingsFrame, getFrame, markFrame,
-    ackInFrame, parseOutFrame, parseNotification, sniffFormat,
+    ackInFrame, helloFrame, pairFrame, parseOutFrame, parseNotification, sniffFormat,
   };
 });
