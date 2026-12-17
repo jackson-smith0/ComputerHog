@@ -1,5 +1,7 @@
 #include "core/nav/route_library.hpp"
 
+#include "core/nav/route_summary.hpp"
+
 #include <algorithm>
 #include <cctype>
 
@@ -7,6 +9,7 @@ namespace hog {
 namespace {
 
 constexpr std::size_t kMaxNameChars = 40;
+constexpr int kOutlinePoints = 32;
 
 std::string lower(std::string_view s) {
   std::string out(s);
@@ -23,6 +26,11 @@ std::string extension(std::string_view file) {
 std::string stem(std::string_view file) {
   const std::size_t dot = file.rfind('.');
   return std::string(dot == std::string_view::npos ? file : file.substr(0, dot));
+}
+
+bool is_route_file(std::string_view file) {
+  const std::string ext = extension(file);
+  return ext == "gpx" || ext == "tcx" || ext == "fit";
 }
 
 }  // namespace
@@ -49,6 +57,8 @@ std::vector<RouteEntry> RouteLibrary::list() {
       if (!c->name.empty()) e.name = c->name;
       e.length_m = c->length_m();
       e.ascent_m = c->total_ascent_m();
+      if (!c->pts.empty()) e.start = c->pts.front().pos;
+      e.outline = route_outline(*c, kOutlinePoints);
     }
     out.push_back(std::move(e));
   }
@@ -57,6 +67,23 @@ std::vector<RouteEntry> RouteLibrary::list() {
     return la != lb ? la < lb : a.path < b.path;
   });
   return out;
+}
+
+std::size_t RouteLibrary::count() {
+  std::size_t n = 0;
+  for (const std::string& file : st_.list(kDir)) n += is_route_file(file) ? 1 : 0;
+  return n;
+}
+
+bool RouteLibrary::remove(const std::string& path) {
+  const std::string prefix = std::string(kDir) + "/";
+  if (path.rfind(prefix, 0) != 0) return false;
+  const std::string file = path.substr(prefix.size());
+  if (file.empty() || file.find('/') != std::string::npos || file.find("..") != std::string::npos ||
+      !is_route_file(file)) {
+    return false;
+  }
+  return st_.remove(path);
 }
 
 std::optional<Course> RouteLibrary::load(const std::string& path) {

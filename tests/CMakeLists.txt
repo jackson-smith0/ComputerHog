@@ -28,6 +28,7 @@ add_executable(hog_tests
   test_navigator.cpp
   test_prompter.cpp
   test_route_library.cpp
+  test_route_summary.cpp
   test_crc32.cpp
   test_route_receiver.cpp
   test_nav_robustness.cpp

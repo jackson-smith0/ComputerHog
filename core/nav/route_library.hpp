@@ -16,6 +16,8 @@ struct RouteEntry {
   double length_m = 0;
   float ascent_m = 0;
   bool readable = false;
+  std::optional<LatLon> start;  // the first point, for "3.2 km away"
+  std::vector<LatLon> outline;  // a few points along it, for the small drawing in the list
 };
 
 // The routes the rider can follow: GPX, TCX and FIT files in the routes/ folder.
@@ -28,6 +30,11 @@ class RouteLibrary {
   // Every route file, sorted by name with case ignored. Files that can't be read are listed
   // with readable = false so the rider sees them.
   std::vector<RouteEntry> list();
+  // How many route files there are, without reading them.
+  std::size_t count();
+  // Deletes a route file. Only paths under routes/ with a route extension; false otherwise or
+  // when the storage refuses.
+  bool remove(const std::string& path);
   std::optional<Course> load(const std::string& path);
   // A safe path under routes/ for a received file that never overwrites one: ASCII letters,
   // digits, '-' and '_' kept, spaces become '_', everything else is dropped, '_' trimmed from
