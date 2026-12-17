@@ -7,6 +7,13 @@
 #include <cstdlib>
 #include <utility>
 
+#include "core/nav/climbs.hpp"
+#include "core/nav/cues.hpp"
+#include "core/nav/route_geometry.hpp"
+#include "core/nav/route_summary.hpp"
+#include "ui/route_pages.hpp"
+#include "core/util/geo.hpp"
+
 namespace hog {
 namespace {
 
@@ -18,6 +25,7 @@ enum DiscardOption { kConfirmDiscard, kKeepRide };
 enum ReceivedOption { kNavigate, kLater };
 enum PowerOption { kTurnOffOption, kCancelOption };
 enum ForgetOption { kForgetOption, kKeepOption };
+constexpr const char* kHowToStartHint = "Tap, or Lap moves    hold Lap goes back";
 
 // "strong signal" and so on, from the received signal strength in dBm.
 const char* signal_word(int rssi) {
@@ -35,6 +43,7 @@ Sound nav_sound(int beeps, NavAlert alert) {
     case NavAlert::kWrongWay: return Sound::kRouteAlert;
     case NavAlert::kFinished: return Sound::kRouteFinished;
     case NavAlert::kNone:
+    case NavAlert::kLeadIn:
     case NavAlert::kBackOnCourse: break;
   }
   return beeps >= 2 ? Sound::kRouteAlert : Sound::kRouteFinished;
@@ -148,7 +157,12 @@ void App::handle(ButtonEvent e, Millis now) {
     case AppMode::kUsbDrive:
       handle_choice(e, now);
       break;
-    case AppMode::kRoutePicker:
+    case AppMode::kRouteList:
+    case AppMode::kRouteDetail:
+      handle_route_screens(e, now);
+      break;
+    case AppMode::kRouteStart:
+    case AppMode::kRouteDelete:
     case AppMode::kRouteReceived:
     case AppMode::kTimeZone:
       handle_route_choice(e, now);
@@ -252,6 +266,10 @@ void App::choose_home(int option, Millis /*now*/) {
     open_settings();
     return;
   }
+  if (option == HomeScreen::kRoutes) {
+    open_routes();
+    return;
+  }
   base_ = Base::kRide;
   show_base();
 }
@@ -287,9 +305,6 @@ void App::choose_setting(int row, Millis /*now*/) {
       break;
     case SettingsItem::kDateTime:
       open_date_time();
-      break;
-    case SettingsItem::kRoutes:
-      open_route_picker();
       break;
     case SettingsItem::kSensors:
       open_sensors();
@@ -639,7 +654,7 @@ void App::choose(int pick, Millis now) {
           open_page_editor(screen_.page_config_index() < 0 ? 0 : screen_.page_config_index());
           break;
         case RideMenuItem::kRoutes:
-          open_route_picker();
+          open_routes();
           break;
         case RideMenuItem::kSensors:
           open_sensors();
@@ -671,26 +686,19 @@ void App::choose(int pick, Millis now) {
       close_choice();
       break;
     }
-    case AppMode::kRoutePicker: {
-      if (picker_has_stop_ && pick == 0) {
-        stop_navigation();
-        close_choice();
-        break;
-      }
-      const int index = pick - (picker_has_stop_ ? 1 : 0);
-      if (index < 0 || index >= static_cast<int>(picker_entries_.size())) {
-        close_choice();  // "Close"
-        break;
-      }
-      const RouteEntry& entry = picker_entries_[static_cast<std::size_t>(index)];
-      if (picker_has_stop_ && entry.path == active_route_path_) {
-        close_choice();  // already following it: reloading would reset the progress along it
-        break;
-      }
-      if (!entry.readable || !follow(entry.path)) break;
-      close_choice();
+    case AppMode::kRouteStart:
+      if (pick == 0) begin_route(StartWay::kToStart, now);
+      if (pick == 1) begin_route(StartWay::kToNearest, now);
+      if (pick == 2) begin_route(StartWay::kJustStart, now);
+      if (pick < 0 || pick > 2) open_route_detail(list_index_);
       break;
-    }
+    case AppMode::kRouteDelete:
+      if (pick == 1) {
+        delete_route();
+      } else {
+        open_route_detail(list_index_);
+      }
+      break;
     case AppMode::kWifi:
       choose_wifi(pick);
       break;
@@ -716,6 +724,8 @@ void App::load_choice(std::unique_ptr<ChoiceScreen> next, AppMode mode) {
   lv_screen_load(next->root());
   choice_ = std::move(next);
   sensors_screen_.reset();
+  route_list_.reset();
+  route_detail_.reset();
   mode_ = mode;
 }
 
@@ -734,11 +744,11 @@ void App::show_base() {
           refresh();
         });
       }
+      if (routes_ != nullptr) home_->set_routes_value(std::to_string(routes_->count()) + " saved");
       lv_screen_load(home_->root());
       mode_ = AppMode::kHome;
       break;
     case Base::kSettings:
-      settings_->set_value(static_cast<int>(SettingsItem::kRoutes), route_value());
       settings_->set_value(static_cast<int>(SettingsItem::kWifi), wifi_value());
       settings_->set_value(static_cast<int>(SettingsItem::kSensors), sensors_value(true));
       settings_->set_value(static_cast<int>(SettingsItem::kDateTime), local_.zone_label());
@@ -762,6 +772,8 @@ void App::show_base() {
   keyboard_.reset();
   page_editor_.reset();
   zones_screen_.reset();
+  route_list_.reset();
+  route_detail_.reset();
 }
 
 void App::close_choice() {
@@ -796,7 +808,6 @@ void App::open_settings() {
       {LV_SYMBOL_LIST, "Data screens", data_screens_value()},
       {LV_SYMBOL_CHARGE, "Zones", zones_value()},
       {LV_SYMBOL_BELL, "Date and time", local_.zone_label()},
-      {LV_SYMBOL_GPS, "Routes", route_value()},
       {LV_SYMBOL_BLUETOOTH, "Sensors", sensors_value(true)},
       {LV_SYMBOL_WIFI, "Wi-Fi", wifi_value()},
       {LV_SYMBOL_DOWNLOAD, "Updates", updater_ != nullptr ? updater_->running_version() : "Not available"},
@@ -813,7 +824,7 @@ void App::open_settings() {
   refresh();
 }
 
-void App::open_routes() { open_route_picker(); }
+void App::open_routes() { open_route_list(0); }
 
 // Data screens and zones ----------------------------------------------------------------------
 
@@ -1013,7 +1024,6 @@ std::string App::ride_detail() const {
   return out;
 }
 
-std::string App::route_value() const { return active_route_name_.empty() ? "None" : active_route_name_; }
 
 void App::open_end_prompt() {
   const RideSnapshot& s = engine_.snapshot();
@@ -1077,57 +1087,278 @@ void App::back_to_ride() {
   summary_.reset();
 }
 
-void App::open_route_picker() {
+// Routes ---------------------------------------------------------------------------------------
+
+namespace {
+
+// "3.2 km away" from `here` to `p`, or "Here" within the lead-in distance.
+std::string away_text(LatLon here, LatLon p, Units u) {
+  const double d = haversine_m(here, p);
+  if (d <= kLeadInArriveM) return "Here";
+  const FormattedField f = format_short_distance(d, u);
+  return f.value + " " + f.unit + " away";
+}
+
+}  // namespace
+
+void App::open_route_list(int initial) {
   if (routes_ == nullptr) return;
   const Units u = engine_.profile().units;
-  picker_entries_ = routes_->list();
-  const std::size_t total_routes = picker_entries_.size();
-  picker_has_stop_ = engine_.navigator() != nullptr;
-  if (picker_entries_.size() > kMaxPickerRoutes) {
-    const auto active = std::find_if(picker_entries_.begin(), picker_entries_.end(),
-                                     [&](const RouteEntry& e) { return e.path == active_route_path_; });
-    if (picker_has_stop_ && active != picker_entries_.end() &&
-        active - picker_entries_.begin() >= static_cast<std::ptrdiff_t>(kMaxPickerRoutes)) {
-      picker_entries_[kMaxPickerRoutes - 1] = *active;
+  const std::optional<LatLon> here = engine_.snapshot().rider_pos;
+  list_entries_ = routes_->list();
+  order_routes(list_entries_, here, active_route_path_);
+  const std::size_t total = list_entries_.size();
+  if (list_entries_.size() > kMaxPickerRoutes) list_entries_.resize(kMaxPickerRoutes);
+  std::vector<RouteListRow> rows;
+  for (const RouteEntry& e : list_entries_) {
+    RouteListRow r;
+    r.name = e.name;
+    r.detail = e.readable ? route_detail(e.length_m, e.ascent_m, u) : "Can't read";
+    r.outline = e.outline;
+    if (!active_route_path_.empty() && e.path == active_route_path_ && engine_.navigator() != nullptr) {
+      r.tag = "Following";
+      r.tag_ok = true;
+    } else if (here && e.start) {
+      r.tag = away_text(*here, *e.start, u);
     }
-    picker_entries_.resize(kMaxPickerRoutes);
+    rows.push_back(std::move(r));
   }
-  std::vector<ChoiceOption> options;
-  if (picker_has_stop_) options.push_back({"Stop navigation", active_route_name_});
-  // Never start on "Stop navigation": one Start press would end it. Start on the route being
-  // followed, or on "Close".
-  int initial = 0;
-  for (std::size_t i = 0; i < picker_entries_.size(); ++i) {
-    const RouteEntry& e = picker_entries_[i];
-    if (picker_has_stop_ && !active_route_path_.empty() && e.path == active_route_path_) {
-      initial = static_cast<int>(options.size());
+  std::string count;
+  if (total > list_entries_.size()) {
+    count = std::to_string(list_entries_.size()) + " of " + std::to_string(total);
+  } else if (total > 0) {
+    count = std::to_string(total) + " saved";
+  }
+  const std::string order = total == 0 ? "" : here ? "Nearest first" : "By name";
+  auto next = std::make_unique<RouteListScreen>(std::move(rows), count, order,
+                                                "No routes yet. Send one from your phone.", theme_,
+                                                &local_, initial);
+  next->set_on_tap([this](int row) {
+    choice_input_at_ = last_now_;
+    choose_route_list(row);
+    refresh();
+  });
+  if (sensors_ != nullptr) sensors_->stop_search();
+  choice_input_at_ = last_now_;
+  lv_screen_load(next->root());
+  route_list_ = std::move(next);
+  route_detail_.reset();
+  choice_.reset();
+  sensors_screen_.reset();
+  mode_ = AppMode::kRouteList;
+}
+
+void App::choose_route_list(int row) {
+  if (row == RouteListScreen::kBack || row < 0 || row >= static_cast<int>(list_entries_.size())) {
+    close_choice();
+    return;
+  }
+  open_route_detail(row);
+}
+
+void App::open_route_detail(int index) {
+  if (routes_ == nullptr || index < 0 || index >= static_cast<int>(list_entries_.size())) {
+    open_route_list(0);
+    return;
+  }
+  list_index_ = index;
+  const RouteEntry& e = list_entries_[static_cast<std::size_t>(index)];
+  const Units u = engine_.profile().units;
+  const bool metric = u == Units::kMetric;
+  RouteDetail d;
+  d.name = e.name;
+  const bool active = e.path == active_route_path_ && engine_.navigator() != nullptr;
+  d.primary = active ? "Stop navigating" : "Navigate";
+  if (std::optional<Course> c = routes_->load(e.path)) {
+    ensure_cues(*c);
+    d.line = route_outline(*c, 200);
+    const double len = c->length_m();
+    const FormattedField dist = format_short_distance(len, u);
+    // Whole kilometres or miles from 10 up; format_short_distance gives metres under 1 km.
+    char buf[24];
+    std::snprintf(buf, sizeof buf, "%.1f", metric ? len / 1000 : len / 1609.344);
+    d.stats[0] = {len >= 1000 ? buf : dist.value, len >= 1000 ? (metric ? "km" : "mi") : dist.unit};
+    std::snprintf(buf, sizeof buf, "%.0f", metric ? c->total_ascent_m() : c->total_ascent_m() * 3.2808399);
+    d.stats[1] = {buf, metric ? "m climb" : "ft climb"};
+    int turns = 0;
+    for (const Cue& q : c->cues) turns += is_turn(q.kind) && q.kind != CueKind::kStraight ? 1 : 0;
+    d.stats[2] = {std::to_string(turns), turns == 1 ? "turn" : "turns"};
+    if (c->has_elevation) {
+      constexpr int kColumns = 112;  // 2 px each across the 224 px chart
+      d.heights = sample_profile(*c, 0, len, kColumns);
+      for (int i = 0; i < kColumns; ++i) {
+        const double a = len * i / kColumns, b = len * (i + 1) / kColumns;
+        const auto e0 = elevation_at(*c, a);
+        const auto e1 = elevation_at(*c, b);
+        const float grade = (e0 && e1 && b > a) ? static_cast<float>((*e1 - *e0) / (b - a) * 100) : 0.f;
+        d.colors.push_back(grade_band_color(grade_band(grade)));
+      }
     }
-    options.push_back({e.name, e.readable ? route_detail(e.length_m, e.ascent_m, u) : "Can't read"});
-  }
-  const bool add_close = picker_entries_.empty() || (picker_has_stop_ && initial == 0);
-  if (add_close) {
-    if (picker_has_stop_) initial = static_cast<int>(options.size());
-    options.push_back({"Close", ""});
-  }
-  std::string subtitle;
-  if (picker_has_stop_) {
-    subtitle = "Following " + active_route_name_;
-  } else if (picker_entries_.empty()) {
-    subtitle = "No routes yet. Send one from your phone.";
-  } else if (total_routes > picker_entries_.size()) {
-    subtitle = std::to_string(picker_entries_.size()) + " of " + std::to_string(total_routes) + " routes";
+    // The rider is drawn with the route only when close enough not to shrink it to a dot.
+    const std::optional<LatLon> here = engine_.snapshot().rider_pos;
+    if (here && !d.line.empty()) {
+      double extent = 0;
+      for (const LatLon& p : d.line) extent = std::max(extent, haversine_m(d.line.front(), p));
+      if (haversine_m(*here, d.line.front()) <= std::max(2000.0, extent)) d.you = here;
+    }
   } else {
-    subtitle = std::to_string(picker_entries_.size()) +
-               (picker_entries_.size() == 1 ? " route" : " routes");
+    d.stats = {{{"--", metric ? "km" : "mi"}, {"--", metric ? "m climb" : "ft climb"}, {"--", "turns"}}};
+    d.no_profile = "This route can't be read";
   }
-  auto next = std::make_unique<ChoiceScreen>("Routes", subtitle, std::move(options),
-                                             picker_has_stop_ ? 0 : -1, theme_,
-                                             "Tap, or Lap moves    hold Lap closes", initial);
-  load_choice(std::move(next), AppMode::kRoutePicker);
+  auto next = std::make_unique<RouteDetailScreen>(std::move(d), theme_, &local_);
+  next->set_on_tap([this](int button) {
+    choice_input_at_ = last_now_;
+    choose_route_detail(button, last_now_);
+    refresh();
+  });
+  choice_input_at_ = last_now_;
+  lv_screen_load(next->root());
+  route_detail_ = std::move(next);
+  route_list_.reset();
+  choice_.reset();
+  mode_ = AppMode::kRouteDetail;
+}
+
+void App::choose_route_detail(int button, Millis now) {
+  if (button == RouteDetailScreen::kDelete) {
+    open_route_delete();
+    return;
+  }
+  if (button != RouteDetailScreen::kPrimary) {
+    open_route_list(list_index_);
+    return;
+  }
+  const RouteEntry& e = list_entries_[static_cast<std::size_t>(list_index_)];
+  if (e.path == active_route_path_ && engine_.navigator() != nullptr) {
+    stop_navigation();
+    open_route_list(list_index_);
+    return;
+  }
+  if (!e.readable) return;
+  const std::optional<LatLon> here = engine_.snapshot().rider_pos;
+  if (here) {
+    if (std::optional<Course> c = routes_->load(e.path)) {
+      const auto near = nearest_on_route(*c, *here);
+      if (near && near->off_m > kAskHowToStartM) {
+        open_route_start(near->off_m);
+        return;
+      }
+    }
+  }
+  begin_route(StartWay::kJustStart, now);
+}
+
+void App::open_route_start(double off_m) {
+  const RouteEntry& e = list_entries_[static_cast<std::size_t>(list_index_)];
+  const Units u = engine_.profile().units;
+  const std::optional<LatLon> here = engine_.snapshot().rider_pos;
+  const FormattedField off = format_short_distance(off_m, u);
+  std::string to_start = "Arrow to the first point";
+  if (here && e.start) {
+    const FormattedField f = format_short_distance(haversine_m(*here, *e.start), u);
+    to_start = f.value + " " + f.unit + ", arrow to the first point";
+  }
+  std::vector<ChoiceOption> options{
+      {"Go to start", to_start},
+      {"Join nearest point", off.value + " " + off.unit + ", then on along the route"},
+      {"Just start", "Off course until you reach it"},
+  };
+  auto next = std::make_unique<ChoiceScreen>("Start " + e.name, "You're " + off.value + " " + off.unit + " from this route.",
+                                             std::move(options), -1, theme_, kHowToStartHint, 0);
+  load_choice(std::move(next), AppMode::kRouteStart);
+}
+
+void App::begin_route(StartWay way, Millis now) {
+  const RouteEntry& e = list_entries_[static_cast<std::size_t>(list_index_)];
+  const std::optional<LatLon> here = engine_.snapshot().rider_pos;
+  std::optional<LatLon> target;
+  if (way == StartWay::kToStart) target = e.start;
+  if (way == StartWay::kToNearest && here) {
+    if (std::optional<Course> c = routes_->load(e.path)) {
+      if (const auto near = nearest_on_route(*c, *here)) target = near->at;
+    }
+  }
+  if (!follow(e.path)) return;
+  lead_to_ = target;
+  lead_to_start_ = way == StartWay::kToStart;
+  // Choosing a route to ride starts the ride, unless one is already going.
+  if (engine_.snapshot().state == RideTimer::State::kIdle) engine_.start(now);
+  back_to_ride();
+  lead_in(now);
+}
+
+bool App::lead_in(Millis /*now*/) {
+  if (!lead_to_) return false;
+  const RideSnapshot& s = engine_.snapshot();
+  if (engine_.navigator() == nullptr) {
+    lead_to_.reset();
+    return false;
+  }
+  NavPrompt p;
+  p.alert = NavAlert::kLeadIn;
+  p.note = lead_to_start_ ? "TO START" : "TO ROUTE";
+  p.distance_m = -1;  // no fix yet: no distance
+  if (s.rider_pos) {
+    const double d = haversine_m(*s.rider_pos, *lead_to_);
+    if (d <= kLeadInArriveM) {
+      // There: follow the route from here, as if it had just been chosen.
+      // The tracker may have locked onto the wrong part of the route on the way here.
+      lead_to_.reset();
+      follow(active_route_path_);
+      prompter_.reset();
+      return false;
+    }
+    p.distance_m = d;
+    const double bearing = initial_bearing_deg(*s.rider_pos, *lead_to_);
+    p.pointer_deg = static_cast<float>(std::fmod(bearing - s.heading_deg.value_or(0) + 360.0, 360.0));
+  }
+  screen_.show_nav(p, engine_.profile().units);
+  return true;
+}
+
+void App::open_route_delete() {
+  const RouteEntry& e = list_entries_[static_cast<std::size_t>(list_index_)];
+  std::vector<ChoiceOption> options{{"Keep", ""}, {"Delete", "It can't be undone"}};
+  auto next = std::make_unique<ChoiceScreen>("Delete route?", e.name, std::move(options), 1, theme_,
+                                             ChoiceScreen::kDefaultHint, 0);
+  load_choice(std::move(next), AppMode::kRouteDelete);
+}
+
+void App::delete_route() {
+  const RouteEntry e = list_entries_[static_cast<std::size_t>(list_index_)];
+  if (e.path == active_route_path_) stop_navigation();
+  if (routes_ != nullptr) routes_->remove(e.path);
+  open_route_list(std::max(0, list_index_ - 1));
+}
+
+void App::handle_route_screens(ButtonEvent e, Millis now) {
+  const bool list = mode_ == AppMode::kRouteList;
+  if (e.press == Press::kLong) {
+    if (e.key != Key::kLap) return;
+    if (list) {
+      close_choice();
+    } else {
+      open_route_list(list_index_);
+    }
+    return;
+  }
+  if (e.key == Key::kLap) {
+    if (list) {
+      route_list_->next();
+    } else {
+      route_detail_->next();
+    }
+    return;
+  }
+  if (list) {
+    if (route_list_->row_count() > 0) choose_route_list(route_list_->selected());
+  } else {
+    choose_route_detail(route_detail_->selected(), now);
+  }
 }
 
 void App::route_received(const std::string& path) {
-  if (mode_ != AppMode::kRide && mode_ != AppMode::kRoutePicker && mode_ != AppMode::kHome &&
+  if (mode_ != AppMode::kRide && mode_ != AppMode::kRouteList && mode_ != AppMode::kHome &&
       mode_ != AppMode::kSettings) {
     pending_received_ = path;
     return;
@@ -1164,6 +1395,7 @@ void App::stop_navigation() {
   active_route_name_.clear();
   active_route_path_.clear();
   prompter_.reset();
+  lead_to_.reset();
 }
 
 void App::handle_route_choice(ButtonEvent e, Millis now) {
@@ -1181,7 +1413,12 @@ void App::handle_route_choice(ButtonEvent e, Millis now) {
     return;
   }
   if (e.press == Press::kLong) {
-    if (e.key == Key::kLap) close_choice();
+    if (e.key != Key::kLap) return;
+    if (mode_ == AppMode::kRouteStart || mode_ == AppMode::kRouteDelete) {
+      open_route_detail(list_index_);
+    } else {
+      close_choice();
+    }
     return;
   }
   if (e.key == Key::kLap) {
@@ -1399,7 +1636,8 @@ void App::tick(Millis now) {
   }
   if (mode_ == AppMode::kWifi || mode_ == AppMode::kUpdates) show_wireless_page(false);
   wireless_upkeep();
-  const int beeps = prompter_.update(engine_.snapshot(), now);
+  // While leading the rider to the route the banner points there, and the route stays quiet.
+  const int beeps = lead_in(now) ? 0 : prompter_.update(engine_.snapshot(), now);
   if (beeps > 0) play(nav_sound(beeps, prompter_.prompt().alert));
   // A turn or off-course cue lights a sleeping display for a while, then it goes dark again
   // unless the rider pressed something.
@@ -1411,7 +1649,7 @@ void App::tick(Millis now) {
     cue_wake_until_.reset();
     sleep_display();
   }
-  screen_.show_nav(prompter_.prompt(), engine_.profile().units);
+  if (!lead_to_) screen_.show_nav(prompter_.prompt(), engine_.profile().units);
   refresh();
 }
 
@@ -1439,6 +1677,8 @@ void App::refresh() {
   if (mode_ == AppMode::kRide) screen_.update(s);
   if (mode_ == AppMode::kHome) home_->update(s, ride_detail());
   if (mode_ == AppMode::kSettings) settings_->update(s);
+  if (mode_ == AppMode::kRouteList && route_list_) route_list_->update(s);
+  if (mode_ == AppMode::kRouteDetail && route_detail_) route_detail_->update(s);
   if (mode_ == AppMode::kDateTime) {
     date_time_->update(s);
     refresh_date_time_values();

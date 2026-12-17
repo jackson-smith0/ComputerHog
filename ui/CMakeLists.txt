@@ -26,6 +26,8 @@ if(HOG_BUILD_SIM)
     nav_banner.cpp
     map_layer.cpp
     route_pages.cpp
+    route_list_screen.cpp
+    route_detail_screen.cpp
     ride_screen.cpp
     choice_screen.cpp
     summary_screen.cpp

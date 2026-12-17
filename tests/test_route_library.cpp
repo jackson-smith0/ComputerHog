@@ -83,3 +83,33 @@ TEST_CASE("library: unique_path sanitizes and never overwrites") {
   const std::string long_name(80, 'a');
   CHECK(lib.unique_path(long_name, CourseFormat::kGpx) == "routes/" + std::string(40, 'a') + ".gpx");
 }
+
+TEST_CASE("library: start, outline, count and remove") {
+  MemStorage st;
+  put(st, "routes/loop.gpx", navfix::read("nav_route.gpx"));
+  put(st, "routes/junk.gpx", std::string("<gpx>not a route</gpx>"));
+  put(st, "routes/notes.txt", std::string("not a route"));
+  RouteLibrary lib{st};
+  CHECK(lib.count() == 2);
+  const std::vector<RouteEntry> list = lib.list();
+  const RouteEntry* loop = nullptr;
+  for (const RouteEntry& e : list) {
+    if (e.readable) loop = &e;
+    if (!e.readable) {
+      CHECK_FALSE(e.start.has_value());
+      CHECK(e.outline.empty());
+    }
+  }
+  REQUIRE(loop != nullptr);
+  REQUIRE(loop->start.has_value());
+  CHECK(loop->outline.size() == 32);
+  CHECK(haversine_m(loop->outline.front(), *loop->start) < 1);
+
+  CHECK_FALSE(lib.remove("rides/ride.fit"));
+  CHECK_FALSE(lib.remove("routes/notes.txt"));
+  CHECK_FALSE(lib.remove("routes/../rides/x.gpx"));
+  CHECK_FALSE(lib.remove("routes/sub/x.gpx"));
+  CHECK(lib.remove("routes/junk.gpx"));
+  CHECK(lib.count() == 1);
+  CHECK_FALSE(lib.remove("routes/junk.gpx"));  // gone already
+}

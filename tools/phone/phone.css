@@ -186,3 +186,33 @@ footer { margin-top: 18px; text-align: center; color: var(--muted); font-size: 1
 .bad-text { color: var(--alert); }
 
 .hint a { color: var(--accent); font-weight: 600; }
+
+/* Routes tab: where the route comes from, Ride with GPS list */
+.src { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin: 0 0 12px; border-radius: 12px; background: #e6e9ee; }
+.src button { min-height: 36px; border-radius: 9px; background: transparent; color: var(--muted); font-size: 15px; padding: 0 8px; }
+.src button[aria-pressed="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 1px 3px rgba(11, 13, 16, .12); }
+.src.small { margin: 10px 0 2px; }
+.card h2 + .hint { margin-top: 6px; }
+.dark { margin-top: 12px; background: var(--ink); color: #fff; min-height: 48px; }
+.rw-who { margin: 0 0 10px; }
+.search-box, .search input {
+  display: block; width: 100%; min-width: 0; min-height: 44px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 10px; font: inherit; color: var(--ink); background: var(--panel);
+}
+.search { display: flex; gap: 8px; margin: 10px 0 0; }
+.search input { flex: 1; }
+.rl { list-style: none; margin: 6px 0 0; padding: 0; }
+.rl li { border-top: 1px solid var(--line); }
+.rl li:first-child { border-top: 0; }
+.rl button {
+  display: flex; gap: 12px; align-items: center; width: 100%; padding: 10px 0; min-height: 72px;
+  background: none; border-radius: 0; text-align: left; color: var(--ink); font-weight: 400;
+}
+.rl canvas { flex: 0 0 52px; width: 52px; height: 52px; border-radius: 8px; background: #f7f8fa; }
+.rl .t { flex: 1; min-width: 0; }
+.rl .n { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rl .s { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.rl .tag { font-size: 12px; font-weight: 700; color: var(--ok); white-space: nowrap; }
+.back { padding: 0; margin-bottom: 8px; }
+.file-hint { margin: 6px 0 12px; }
+#rw-route-card #preview { margin-top: 4px; }

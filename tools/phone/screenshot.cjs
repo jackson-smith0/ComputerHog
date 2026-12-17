@@ -1,6 +1,6 @@
 // Writes the README pictures of the phone page, one per tab: node screenshot.cjs <out dir>
 // phone-rides.png: two rides synced to the fake Strava; phone-routes.png: after sending the
-// test route; phone-device.png: the settings form. Uses ?fake=1 and ?fake_strava=1.
+// test route file; phone-device.png: the settings form; phone-rwgps.png: Ride with GPS routes. Uses ?fake=1 and ?fake_strava=1.
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
@@ -30,6 +30,7 @@ const STRAVA = { relay: 'https://relay.fake', client_id: '999', access_token: 'A
   await shot('phone-rides.png');
 
   await page.click('#tab-routes');
+  await page.click('#src-file');
   await page.setInputFiles('#file', path.join(__dirname, '..', '..', 'tests', 'fixtures', 'nav_route_cues.tcx'));
   await page.waitForSelector('#preview:not([hidden])');
   await page.click('#send');
@@ -39,5 +40,23 @@ const STRAVA = { relay: 'https://relay.fake', client_id: '999', access_token: 'A
   await page.click('#tab-device');
   await page.waitForSelector('#settings-send:not([disabled])');
   await shot('phone-device.png');
+
+  // Ride with GPS, signed in to the fake relay, on its own page.
+  const rw = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  await rw.addInitScript(() => {
+    if (sessionStorage.getItem('rwshot')) return;
+    sessionStorage.setItem('rwshot', '1');
+    localStorage.setItem('hog.rwgps', JSON.stringify({ relay: 'https://rwrelay.fake', client_id: 'rw1', redirect_uri: 'x', token: 'RWTOKEN', user_name: 'Sam' }));
+    localStorage.setItem('hog-units', 'km');
+  });
+  await rw.goto('file://' + path.join(__dirname, 'index.html') + '?fake=1&fake_rwgps=1');
+  await rw.click('#connect');
+  await rw.click('#tab-routes');
+  await rw.click('#src-rwgps');
+  await rw.waitForFunction(() => document.querySelectorAll('#rw-list li').length === 20);
+  await rw.waitForTimeout(500);
+  await rw.evaluate(() => { for (const li of [...document.querySelectorAll('#rw-list li')].slice(5)) li.remove(); document.querySelector('#rw-more').hidden = false; });
+  await rw.evaluate(() => document.fonts.ready);
+  await rw.screenshot({ path: path.join(dir, 'phone-rwgps.png'), fullPage: true });
   await browser.close();
 })();

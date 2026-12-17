@@ -22,6 +22,8 @@
 #include "ui/keyboard_screen.hpp"
 #include "ui/layout.hpp"
 #include "ui/page_editor.hpp"
+#include "ui/route_detail_screen.hpp"
+#include "ui/route_list_screen.hpp"
 #include "ui/pages_file.hpp"
 #include "ui/ride_screen.hpp"
 #include "ui/sensors_screen.hpp"
@@ -39,7 +41,10 @@ enum class AppMode {
   kEndPrompt,
   kDiscardConfirm,
   kSummary,
-  kRoutePicker,
+  kRouteList,    // the saved routes
+  kRouteDetail,  // one of them
+  kRouteStart,   // how to start it when far from it
+  kRouteDelete,  // "Delete route?"
   kRouteReceived,
   kPowerConfirm,
   kRideMenu,
@@ -63,7 +68,7 @@ enum class RideMenuItem { kEditScreen, kRoutes, kSensors, kBrightness, kTheme, k
 
 // Rows of the settings list, in order.
 enum class SettingsItem {
-  kBrightness, kTheme, kDataScreens, kZones, kDateTime, kRoutes, kSensors, kWifi, kUpdates, kUsbDrive, kTurnOff
+  kBrightness, kTheme, kDataScreens, kZones, kDateTime, kSensors, kWifi, kUpdates, kUsbDrive, kTurnOff
 };
 
 // Rows of the date and time page, in order.
@@ -85,7 +90,8 @@ class App {
   void show_home();
   // Opens the settings list (from home, or directly for tests and screenshots).
   void open_settings();
-  // Opens the route list over the current screen.
+  // Opens the saved routes over the current screen (from home or the ride menu). Choosing one
+  // and Navigate follows it and, when no ride is open, starts the ride.
   void open_routes();
   // The menu a swipe down from the top of a ride page opens: routes, sensors, brightness and
   // theme without leaving the ride.
@@ -196,9 +202,14 @@ class App {
   // keeps recording underneath) and closed as "Later" after 10 s; there short Start and Lap
   // still pause and lap (and close it), tapping chooses and a long Start navigates.
   void route_received(const std::string& path);
-  // Routes listed in the picker at most (three LVGL objects each); the one being followed is
-  // always among them.
+  // Routes listed at most (seven LVGL objects each); the one being followed is always among
+  // them, first.
   static constexpr std::size_t kMaxPickerRoutes = 40;
+  const RouteListScreen* route_list() const { return route_list_.get(); }
+  const RouteDetailScreen* route_detail_screen() const { return route_detail_.get(); }
+  // Where a lead-in is taking the rider (the route's start or its nearest point), if any.
+  const std::optional<LatLon>& lead_target() const { return lead_to_; }
+  const std::string& active_route_path() const { return active_route_path_; }
   const std::string& active_route_name() const { return active_route_name_; }
   // Names a route given to the engine directly (not from the route list), for the picker.
   void set_active_route_name(std::string name) { active_route_name_ = std::move(name); }
@@ -243,7 +254,6 @@ class App {
   void settings_changed();
   void toggle_theme();
   std::string ride_detail() const;
-  std::string route_value() const;
   void open_end_prompt();
   void open_discard_confirm();
   void play(Sound s);  // on the buzzer, when there is one
@@ -252,7 +262,20 @@ class App {
   void back_to_ride();
   // Shows the big pause or resume alert when the ride state changes on the ride screen.
   void watch_state(Millis now);
-  void open_route_picker();
+  // The saved routes, with row `initial` highlighted (or the first).
+  void open_route_list(int initial = 0);
+  void open_route_detail(int index);
+  void open_route_start(double off_m);
+  void open_route_delete();
+  void handle_route_screens(ButtonEvent e, Millis now);
+  void choose_route_list(int row);
+  void choose_route_detail(int button, Millis now);
+  // How to start the route on the details page.
+  enum class StartWay { kToStart, kToNearest, kJustStart };
+  void begin_route(StartWay way, Millis now);
+  // Shows the lead-in on the banner, and ends it near its target. True while it lasts.
+  bool lead_in(Millis now);
+  void delete_route();
   bool sensor_mode() const;
   void open_sensor_forget(int index);
   void choose_sensor(int pick);
@@ -292,8 +315,12 @@ class App {
   std::uint32_t sensors_seen_ = 0;  // SensorManager::revision() when the screen was drawn
   std::vector<BleAddress> search_shown_;  // the found sensors listed, in order
   int forget_index_ = -1;
-  std::vector<RouteEntry> picker_entries_;
-  bool picker_has_stop_ = false;
+  std::vector<RouteEntry> list_entries_;  // the rows of the route list, in order
+  int list_index_ = 0;                    // the row whose details are open
+  std::unique_ptr<RouteListScreen> route_list_;
+  std::unique_ptr<RouteDetailScreen> route_detail_;
+  std::optional<LatLon> lead_to_;
+  bool lead_to_start_ = true;  // to the start, else to the nearest point
   std::string received_path_;
   std::optional<std::string> pending_received_;
   std::string active_route_name_;
