@@ -291,8 +291,8 @@ TEST_CASE("lap banner shows the lap number and last lap time for 3 s") {
 namespace {
 
 struct FakeBuzzer : hog::Buzzer {
-  std::vector<int> counts;
-  void beep(int count) override { counts.push_back(count); }
+  std::vector<hog::Sound> sounds;
+  void play(hog::Sound s) override { sounds.push_back(s); }
 };
 
 hog::Course nav_route() {
@@ -345,7 +345,7 @@ TEST_CASE("ui: turn banner floats over a data page") {
   CHECK_FALSE(app.ride_screen().nav_visible());
 }
 
-TEST_CASE("ui: buzzer gets one then two beeps") {
+TEST_CASE("ui: buzzer plays turn ahead, then turn now") {
   make_display();
   FakeBuzzer buzzer;
   hog::RideEngine engine{hog::UserProfile{}};
@@ -353,7 +353,7 @@ TEST_CASE("ui: buzzer gets one then two beeps") {
   hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, &buzzer};
   hog::Replay r = nav_replay();
   nav_ride(app, engine, r, 0, 560);
-  CHECK(buzzer.counts == std::vector<int>{1, 2});
+  CHECK(buzzer.sounds == std::vector<hog::Sound>{hog::Sound::kTurnAhead, hog::Sound::kTurnNow});
 }
 
 TEST_CASE("ui: off course banner replaces the turn and clears") {
@@ -385,7 +385,7 @@ TEST_CASE("ui: no route, no banner") {
   hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, &buzzer};
   ride_for(app, engine, 30);
   CHECK_FALSE(app.ride_screen().nav_visible());
-  CHECK(buzzer.counts.empty());
+  CHECK(buzzer.sounds.empty());
 }
 
 TEST_CASE("ui: map page renders with a route and says No route loaded without one") {

@@ -43,3 +43,22 @@ TEST_CASE("cc700 buzzer: every scan test starts with a label and ends with a pau
   CHECK(labels.size() == 7);  // tests A to G
   CHECK(steps.back().wait_ms >= 3000);
 }
+
+TEST_CASE("cc700 buzzer: Jackson's picks and a sound for every ride event") {
+  using hog::Sound;
+  CHECK(steps_for(Sound::kTurnAhead).front().sound == 0x02);
+  CHECK(steps_for(Sound::kPause).front().sound == 0x0A);
+  CHECK(steps_for(Sound::kResume).front().sound == 0x0A);
+  const auto end = steps_for(Sound::kRideEnd);  // scan test F
+  REQUIRE(end.size() == 3);
+  for (const auto& st : end) CHECK(st.sound == 0x00);
+  for (Sound s : {Sound::kTurnAhead, Sound::kTurnNow, Sound::kRouteAlert, Sound::kRouteFinished,
+                  Sound::kPause, Sound::kResume, Sound::kRideEnd}) {
+    const auto steps = steps_for(s);
+    REQUIRE_FALSE(steps.empty());
+    for (const auto& st : steps) {
+      CHECK(st.sound <= kLastSound);
+      CHECK(st.wait_ms >= 100);  // the next sound never cuts this one at once
+    }
+  }
+}

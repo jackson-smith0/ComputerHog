@@ -1,5 +1,8 @@
 #include <doctest/doctest.h>
 
+#include <tuple>
+#include <utility>
+
 #include "core/nav/prompter.hpp"
 
 using namespace hog;
@@ -199,4 +202,63 @@ TEST_CASE("prompter: a cue ridden again after the route position moves back beep
   int again = 0;
   for (double a = 4610; a <= 5010; a += 10) again += p.update(at(a), t += 1000);
   CHECK(again == 3);
+}
+
+namespace {
+
+RideSnapshot at_speed(double along, float mps) {
+  RideSnapshot s = at(along);
+  s.speed_mps = mps;
+  return s;
+}
+
+// Route position of the first beep and of the two beeps, riding to the turn at 5000 m in 1 m
+// steps at a steady speed.
+std::pair<double, double> beep_points(float mps) {
+  Prompter p;
+  Millis t = 0;
+  double first = -1, second = -1;
+  for (double along = 4400; along <= 5000; along += 1) {
+    const int b = p.update(at_speed(along, mps), t += 100);
+    if (b == 1 && first < 0) first = along;
+    if (b == 2 && second < 0) second = along;
+  }
+  return {5000 - first, 5000 - second};
+}
+
+}  // namespace
+
+TEST_CASE("prompter: with a speed the turn sounds about 15 s and 4 s before the turn") {
+  // 30 km/h: 125 m and 33 m.
+  auto [ahead, now] = beep_points(30 / 3.6f);
+  CHECK(ahead == doctest::Approx(125).epsilon(0.01));
+  CHECK(now == doctest::Approx(33).epsilon(0.02));
+  // Slow: no closer than 100 m and 20 m.
+  std::tie(ahead, now) = beep_points(10 / 3.6f);
+  CHECK(ahead == doctest::Approx(100));
+  CHECK(now == doctest::Approx(20));
+  // Fast descent, 72 km/h: 300 m (the banner shows from there too) and 60 m.
+  std::tie(ahead, now) = beep_points(20.0f);
+  CHECK(ahead == doctest::Approx(300));
+  CHECK(now == doctest::Approx(60));
+  // Faster still: no further than 400 m.
+  std::tie(ahead, now) = beep_points(40.0f);
+  CHECK(ahead == doctest::Approx(400));
+}
+
+TEST_CASE("prompter: with a speed the banner still shows from 250 m, quiet until the warning") {
+  Prompter p;
+  Millis t = 0;
+  CHECK(p.update(at_speed(4760, 25 / 3.6f), t += 1000) == 0);  // 240 m at 25 km/h
+  CHECK(p.prompt().alert == NavAlert::kTurn);
+  CHECK(p.update(at_speed(4900, 25 / 3.6f), t += 1000) == 1);  // 100 m: within 15 s
+  CHECK(p.update(at_speed(4950, 25 / 3.6f), t += 1000) == 0);
+  CHECK(p.update(at_speed(4975, 25 / 3.6f), t += 1000) == 2);  // 25 m: within 4 s
+}
+
+TEST_CASE("prompter: stopped at a light, the warning waits until 100 m") {
+  Prompter p;
+  Millis t = 0;
+  CHECK(p.update(at_speed(4800, 0.f), t += 1000) == 0);
+  CHECK(p.update(at_speed(4905, 0.f), t += 1000) == 1);
 }

@@ -85,13 +85,6 @@ std::optional<std::int64_t> wall_utc() {
   return g_clock.now(now_ms());
 }
 
-// Ride beeps are only logged until the HOG_TEST_SOUNDS scan shows which of the helper chip's
-// buzzer sounds this unit plays (buzzer_sounds.hpp).
-class LogBuzzer : public hog::Buzzer {
- public:
-  void beep(int count) override { ESP_LOGI(TAG, "beep x%d", count); }
-};
-
 // Plays sound steps on the helper chip's buzzer from a task of its own, so the waits between
 // sounds never hold the main loop. A step with a sound past kLastSound only logs its label.
 class SoundPlayer {
@@ -112,12 +105,25 @@ class SoundPlayer {
       if (xQueueReceive(p->steps_, &s, portMAX_DELAY) != pdTRUE) continue;
       if (s.label != nullptr) ESP_LOGI("sound", "%s", s.label);
       if (s.sound <= hog::cc700::kLastSound) {
-        nrf_link_send_ctrl(NRF_TYPE_SET, hog::cc700::kBuzzerGroup, s.sound, 0);
+        const auto payload = hog::cc700::buzzer_payload(s.sound);
+        nrf_link_send(NRF_TYPE_SET, NRF_CMD_SYS, payload.data(), payload.size());
       }
       vTaskDelay(pdMS_TO_TICKS(s.wait_ms));
     }
   }
   QueueHandle_t steps_ = nullptr;
+};
+SoundPlayer g_sounds;
+
+// Ride sounds on the helper chip's buzzer (buzzer_sounds.cpp has what each one plays).
+class NrfBuzzer : public hog::Buzzer {
+ public:
+  void play(hog::Sound s) override {
+    ESP_LOGI("sound", "%s", hog::sound_name(s));
+    for (const hog::cc700::SoundStep& st : hog::cc700::steps_for(s)) {
+      if (!g_sounds.play(st)) ESP_LOGW("sound", "sound queue full, dropped");
+    }
+  }
 };
 
 hog::cc700::NmeaState nmea_state(const gps_fix_t& g) {
@@ -319,7 +325,8 @@ extern "C" void app_main(void) {
   ESP_LOGI(TAG, "%u sensor(s) paired; heap after Bluetooth: internal %u KB",
            static_cast<unsigned>(sensors.paired_count()),
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
-  LogBuzzer buzzer;
+  if (!g_sounds.start()) ESP_LOGE(TAG, "sound task not started: no sounds");
+  NrfBuzzer buzzer;
   hog::RouteLibrary routes{*storage};
   ui_lock();
   hog::App app{engine,
@@ -387,7 +394,6 @@ extern "C" void app_main(void) {
   std::uint32_t last_sentences = 0;
 #if HOG_TEST_SOUNDS
   // The sound scan starts a few seconds after the helper chip answers, once per start.
-  static SoundPlayer sounds;
   hog::Millis helper_alive_at = -1;
   bool scan_started = false;
 #endif
@@ -464,9 +470,9 @@ extern "C" void app_main(void) {
       for (const auto& st : steps) total_ms += st.wait_ms;
       ESP_LOGI("sound", "HOG_TEST_SOUNDS build: sound scan starts, %u steps, about %ld s",
                static_cast<unsigned>(steps.size()), total_ms / 1000);
-      bool queued = sounds.start();
-      for (const auto& st : steps) queued = queued && sounds.play(st);
-      queued = queued && sounds.play({0xFF, 0, "sound scan finished"});
+      bool queued = true;
+      for (const auto& st : steps) queued = queued && g_sounds.play(st);
+      queued = queued && g_sounds.play({0xFF, 0, "sound scan finished"});
       if (!queued) ESP_LOGE("sound", "sound scan could not be queued");
     }
 #endif

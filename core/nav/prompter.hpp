@@ -21,8 +21,9 @@ struct NavPrompt {
 };
 
 // Decides from successive snapshots what the banner shows and when to beep. A turn shows
-// from 250 m before it until the tracker moves on (20 m after it), with one beep at 250 m and
-// two at 30 m, each once per turn: cues come in route order, so a cue at or before one that
+// from 250 m before it until the tracker moves on (20 m after it), with one beep about 15 s
+// before it (100 to 400 m, and the banner shows from then if that is further out) and two
+// about 4 s before it (20 to 60 m); without a speed, at 250 m and 30 m. Each sounds once per turn: cues come in route order, so a cue at or before one that
 // already beeped stays quiet when GPS jitter swaps the next cue back (until the rider goes off
 // course or the wrong way, or the route position moves back more than 100 m, so cues ridden
 // again beep again). Off course and wrong way beep twice when raised and win

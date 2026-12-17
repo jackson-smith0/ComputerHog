@@ -8,6 +8,14 @@ namespace {
 
 constexpr double kShowM = 250;
 constexpr double kNearM = 30;
+// With a known speed the warnings come by time instead: the first about 15 s before the turn
+// (100 to 400 m), the second about 4 s before it (20 to 60 m).
+constexpr double kAheadS = 15;
+constexpr double kAheadMinM = 100;
+constexpr double kAheadMaxM = 400;
+constexpr double kNowS = 4;
+constexpr double kNowMinM = 20;
+constexpr double kNowMaxM = 60;
 constexpr Millis kBackMs = 3000;
 constexpr Millis kFinishMs = 5000;
 constexpr double kBackJumpM = 100;  // the route position moving back this far forgets the beeps
@@ -75,7 +83,14 @@ int Prompter::update(const RideSnapshot& s, Millis now) {
     return beeps;
   }
 
-  if (s.turn_distance_m && s.next_cue && *s.turn_distance_m <= kShowM) {
+  double ahead_m = kShowM;
+  double near_m = kNearM;
+  if (s.speed_mps) {
+    const double v = std::max(0.0, static_cast<double>(*s.speed_mps));
+    ahead_m = std::clamp(v * kAheadS, kAheadMinM, kAheadMaxM);
+    near_m = std::clamp(v * kNowS, kNowMinM, kNowMaxM);
+  }
+  if (s.turn_distance_m && s.next_cue && *s.turn_distance_m <= std::max(kShowM, ahead_m)) {
     const double d = *s.turn_distance_m;
     const double cue_at = s.route_along_m + d;
     p_.alert = NavAlert::kTurn;
@@ -83,10 +98,10 @@ int Prompter::update(const RideSnapshot& s, Millis now) {
     p_.distance_m = d < 0 ? 0 : d;
     p_.note = s.next_cue_note;
     if (s.cue_after_gap_m && s.cue_after) p_.then_kind = s.cue_after;
-    if (d <= kNearM && !beeped(beeped_near_, cue_at)) {
+    if (d <= near_m && !beeped(beeped_near_, cue_at)) {
       beeped_near_ = beeped_far_ = cue_at;
       beeps = std::max(beeps, 2);
-    } else if (!beeped(beeped_far_, cue_at) && !beeped(beeped_near_, cue_at)) {
+    } else if (d <= ahead_m && !beeped(beeped_far_, cue_at) && !beeped(beeped_near_, cue_at)) {
       beeped_far_ = cue_at;
       beeps = std::max(beeps, 1);
     }

@@ -168,7 +168,6 @@ std::optional<hog::Course> load_route(const std::string& path) {
   return c;
 }
 
-// The simulator's beeper prints.
 // Covers the window in black on LVGL's top layer while the backlight is off, so a sleeping
 // display goes dark in the simulator as on the device. Other levels leave the window as it is.
 class SimBacklight : public hog::Backlight {
@@ -188,11 +187,11 @@ class SimBacklight : public hog::Backlight {
   lv_obj_t* cover_ = nullptr;
 };
 
+// The simulator's beeper prints what each sound means.
 class ConsoleBuzzer : public hog::Buzzer {
  public:
-  void beep(int count) override {
-    for (int i = 0; i < count; ++i) std::printf("[beep]");
-    std::printf("\n");
+  void play(hog::Sound s) override {
+    std::printf("[beep: %s]\n", hog::sound_name(s));
     std::fflush(stdout);
   }
 };

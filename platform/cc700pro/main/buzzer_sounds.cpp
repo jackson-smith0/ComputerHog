@@ -6,6 +6,20 @@ std::array<std::uint8_t, 8> buzzer_payload(std::uint8_t sound) {
   return {0xE2, kBuzzerGroup, sound, 0x00, 0x00, 0x00, 0x00, 0x00};
 }
 
+std::vector<SoundStep> steps_for(Sound s) {
+  switch (s) {
+    case Sound::kTurnAhead: return {{0x02, 450, nullptr}};  // "ti-dou-di", 350 ms
+    case Sound::kTurnNow: return {{0x00, 150, nullptr}, {0x00, 150, nullptr}};  // two quick beeps
+    case Sound::kRouteAlert: return {{0x05, 650, nullptr}};      // four high beeps, 530 ms
+    case Sound::kRouteFinished: return {{0x03, 550, nullptr}};   // short melody, 460 ms
+    case Sound::kPause:
+    case Sound::kResume: return {{0x0A, 200, nullptr}};          // one 4 kHz beep, 110 ms
+    case Sound::kRideEnd:                                         // three quick beeps (scan test F)
+      return {{0x00, 150, nullptr}, {0x00, 150, nullptr}, {0x00, 150, nullptr}};
+  }
+  return {};
+}
+
 std::vector<SoundStep> sound_scan_steps() {
   // Long enough for the longest sound measured on the CC600 (0x12, 2.9 s) and a pause to
   // write down what was heard.
