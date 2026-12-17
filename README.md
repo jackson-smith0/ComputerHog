@@ -18,9 +18,8 @@ regenerate them on x86-64 Linux, as CI uses. Images made on macOS or an ARM mach
 pixel and fail the check.
 
 Home, settings and switching off. While the unit starts, Sir Loin waves from the startup screen (one
-3 second wave, longer if starting takes longer). Then comes home: tap **Ride** or **Settings** (or move
-with **Lap** and choose with **Start**). Settings sets the brightness, theme, date and time, opens the route
-list, joins Wi-Fi networks, installs firmware updates over Wi-Fi and turns the device off. Date and time
+3 second wave, longer if starting takes longer). Then comes home: tap **Ride**, **Routes** or **Settings** (or move
+with **Lap** and choose with **Start**). Settings sets the brightness, theme, date and time, joins Wi-Fi networks, installs firmware updates over Wi-Fi and turns the device off. Date and time
 picks the time zone (summer time follows by itself), a 12 or 24-hour clock, and whether the time comes
 from GPS. With GPS time off, Set by hand moves the clock with - and + buttons. The unit's own clock can't
 be written, so the device saves how far it is off instead.
@@ -36,7 +35,7 @@ closes by itself after 10 seconds, as "Turn off?" does.
 
 | Starting | Home | Home, dark | Settings | Turn off? | Ride menu |
 |---|---|---|---|---|---|
-| <img src="docs/screens/SPLASH-dark.png" width="150" alt="Startup screen with Sir Loin waving"> | <img src="docs/screens/HOME-light.png" width="150" alt="Home screen with Ride and Settings"> | <img src="docs/screens/HOME-dark.png" width="150" alt="Home screen, dark theme"> | <img src="docs/screens/SETTINGS-dark.png" width="150" alt="Settings list"> | <img src="docs/screens/TURNOFF-dark.png" width="150" alt="Turn off question"> | <img src="docs/screens/MENU-dark.png" width="150" alt="Ride menu opened by a swipe down"> |
+| <img src="docs/screens/SPLASH-dark.png" width="150" alt="Startup screen with Sir Loin waving"> | <img src="docs/screens/HOME-light.png" width="150" alt="Home screen with Ride, Routes and Settings"> | <img src="docs/screens/HOME-dark.png" width="150" alt="Home screen, dark theme"> | <img src="docs/screens/SETTINGS-dark.png" width="150" alt="Settings list"> | <img src="docs/screens/TURNOFF-dark.png" width="150" alt="Turn off question"> | <img src="docs/screens/MENU-dark.png" width="150" alt="Ride menu opened by a swipe down"> |
 
 | Date and time | Set by hand |
 |---|---|
@@ -105,6 +104,11 @@ one to pair it.
 | <img src="docs/screens/ELEVATION-light.png" width="180" alt="Whole route elevation profile"> | <img src="docs/screens/CLIMB-light.png" width="180" alt="Current climb coloured by gradient"> | <img src="docs/screens/ROUTES-light.png" width="180" alt="Route list"> |
 | <img src="docs/screens/ELEVATION-dark.png" width="180" alt="Elevation profile, dark theme"> | <img src="docs/screens/CLIMB-dark.png" width="180" alt="Climb page, dark theme"> | <img src="docs/screens/ROUTES-dark.png" width="180" alt="Route list, dark theme"> |
 
+| Route details | How to start | Delete route? |
+|---|---|---|
+| <img src="docs/screens/ROUTE-light.png" width="180" alt="A route's drawing, distance, climbing, turns and buttons"> | <img src="docs/screens/STARTWAY-light.png" width="180" alt="Go to start, Join nearest point or Just start"> | <img src="docs/screens/DELROUTE-light.png" width="180" alt="Delete route question with Keep highlighted"> |
+| <img src="docs/screens/ROUTE-dark.png" width="180" alt="Route details, dark theme"> | <img src="docs/screens/STARTWAY-dark.png" width="180" alt="How to start, dark theme"> | <img src="docs/screens/DELROUTE-dark.png" width="180" alt="Delete route question, dark theme"> |
+
 ## Bluetooth sensors
 
 Heart rate straps, power meters and speed or cadence sensors that speak standard Bluetooth LE pair on the
@@ -119,10 +123,18 @@ saved FIT file. ANT+ is not supported: the unit's ANT+ radio sits in the closed 
 ## Navigation
 
 Export a route from Strava or RideWithGPS as GPX, TCX or FIT and put it in the `routes/` folder (or send it
-from your phone, below). Open **Settings**, then **Routes** (or swipe down from the top during a ride and
-tap **Routes**), and tap a route (or move with **Lap** and pick
-with **Start**). The list
-shows each route's distance and climbing; "Stop navigation" ends the current one.
+from your phone, below). Tap **Routes** on the home screen (or swipe down from the top during a ride and
+tap **Routes**). The list puts the route you're following first, then the rest by how far away they
+start, each with a small drawing, its distance and climbing. Tap a route (or move with **Lap** and open
+with **Start**) for its details: a drawing with you on it when you're close, distance, climbing, turns and
+the elevation profile coloured by gradient. **Navigate** follows it and starts the ride if none is open;
+on the route you're following the button is **Stop navigating**. **Delete** asks first, with Keep
+highlighted. Hold **Lap** to go back.
+
+- **Getting to the route.** More than 200 m from the route, Navigate asks how to start: **Go to start**
+  or **Join nearest point** show an arrow and the straight-line distance on the banner (TO START or TO
+  ROUTE) until you're within 40 m, then the route takes over; **Just start** goes straight to the route
+  prompts. The unit can't plan a road route there yet.
 
 - **Turns.** TCX and FIT courses and RideWithGPS GPX files with cues carry their own turn list. Strava GPX
   files have none, so the device finds the turns from the route's shape (left, right, slight, sharp,
@@ -337,7 +349,7 @@ a stretch the wrong way) are in `tests/fixtures/`; sounds print as `[beep: turn 
 ./build/platform/sim/hog_sim --route tests/fixtures/nav_route.gpx --replay tests/fixtures/nav_ride.gpx --rate 10
 ```
 
-Routes in the data folder's `routes/` appear in the route list (Settings, then Routes). To check navigation without a
+Routes in the data folder's `routes/` appear in the route list (Routes on the home screen). To check navigation without a
 window, `--nav-check` prints every announcement and alert and fails if a turn was missed:
 
 ```bash

@@ -8,7 +8,9 @@
 
 namespace hog {
 
-enum class NavAlert { kNone, kTurn, kOffCourse, kWrongWay, kBackOnCourse, kFinished };
+// kLeadIn is not raised by the Prompter: the app shows it while leading the rider to a route
+// (to its start, or to its nearest point), with `note` saying which.
+enum class NavAlert { kNone, kTurn, kOffCourse, kWrongWay, kBackOnCourse, kFinished, kLeadIn };
 
 // What the floating navigation banner shows.
 struct NavPrompt {
@@ -17,7 +19,8 @@ struct NavPrompt {
   double distance_m = 0;             // to the turn, or from the route when off course
   std::string note;
   std::optional<CueKind> then_kind;  // the following turn when it is within 100 m
-  float pointer_deg = 0;             // direction back to the route, relative to the heading
+  float pointer_deg = 0;             // direction back to the route (or the lead-in target),
+                                     // relative to the heading
 };
 
 // Decides from successive snapshots what the banner shows and when to beep. A turn shows

@@ -57,8 +57,8 @@ void order_routes(std::vector<RouteEntry>& routes, std::optional<LatLon> here,
                   const std::string& active_path) {
   auto rank = [&](const RouteEntry& e) {
     if (!active_path.empty() && e.path == active_path) return -1.0;
-    if (!here) return 0.0;
     if (!e.readable || !e.start) return 1e300;
+    if (!here) return 0.0;
     return haversine_m(*here, *e.start);
   };
   std::stable_sort(routes.begin(), routes.end(),

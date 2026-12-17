@@ -114,6 +114,14 @@ void NavBanner::show(const NavPrompt& p, Units units, const Palette& palette, bo
       icon_->set_pointer(p.pointer_deg, kInk);
       break;
     }
+    case NavAlert::kLeadIn: {
+      label = p.note;
+      const FormattedField d = format_short_distance(p.distance_m, units);
+      value = d.value;
+      unit = d.unit;
+      icon_->set_pointer(p.pointer_deg, kInk);
+      break;
+    }
     case NavAlert::kWrongWay:
       bg = palette.alert;
       label = "WRONG WAY";

@@ -697,8 +697,22 @@ int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
     }
     app.open_routes();
     if (!shot("ROUTES")) return 1;
+    // The next route's details, how to start it from here, and the question Delete asks.
+    app.handle({hog::Key::kLap, hog::Press::kShort}, 0);
+    app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
+    if (!shot("ROUTE")) return 1;
+    app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // Navigate
+    if (app.mode() != hog::AppMode::kRouteStart) {
+      std::fprintf(stderr, "the second route is too close to ask how to start it\n");
+      return 1;
+    }
+    if (!shot("STARTWAY")) return 1;
+    app.handle({hog::Key::kLap, hog::Press::kLong}, 0);  // back to the details
+    app.handle({hog::Key::kLap, hog::Press::kShort}, 0);
+    app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // Delete
+    if (!shot("DELROUTE")) return 1;
   }
-  std::printf("wrote 18 navigation screenshots to %s\n", o.out.c_str());
+  std::printf("wrote 24 navigation screenshots to %s\n", o.out.c_str());
   return 0;
 }
 

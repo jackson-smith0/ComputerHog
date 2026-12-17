@@ -80,4 +80,12 @@ TEST_CASE("summary: the route followed first, then nearest start, unreadable las
   CHECK(s[0].path == "c");
   CHECK(s[1].path == "a");
   CHECK(s[2].path == "b");
+
+  // ... and unreadable routes still go last.
+  RouteEntry bad;
+  bad.path = "0bad";
+  std::vector<RouteEntry> t{bad, entry("z", here)};
+  order_routes(t, std::nullopt, "");
+  CHECK(t[0].path == "z");
+  CHECK(t[1].path == "0bad");
 }

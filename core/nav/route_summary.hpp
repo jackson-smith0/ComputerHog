@@ -29,8 +29,9 @@ inline constexpr double kAskHowToStartM = 200;
 // A lead-in (to the start or to the nearest point) ends this close to its target.
 inline constexpr double kLeadInArriveM = 40;
 
-// The route being followed first, then the rest by distance from `here` to their start
-// (unreadable routes and routes with no start last), or by name without a position. Stable.
+// The route being followed first, then the rest by distance from `here` to their start, or in
+// their order (by name) without a position; unreadable routes and routes with no start last.
+// Stable.
 void order_routes(std::vector<RouteEntry>& routes, std::optional<LatLon> here,
                   const std::string& active_path);
 

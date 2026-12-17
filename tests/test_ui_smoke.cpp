@@ -465,7 +465,7 @@ void press(hog::App& app, hog::Key k, hog::Press p = hog::Press::kShort, hog::Mi
 
 }  // namespace
 
-TEST_CASE("ui: the route list opens and Start loads the route") {
+TEST_CASE("ui: the route list opens, a route's details show and Navigate starts the ride") {
   make_display();
   hog::MemStorage st;
   put_route(st, "routes/loop.gpx", "nav_route.gpx");
@@ -474,28 +474,60 @@ TEST_CASE("ui: the route list opens and Start loads the route") {
   hog::RideEngine engine{hog::UserProfile{}};
   hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
   app.open_routes();
-  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
-  const hog::ChoiceScreen* picker = app.choice_screen();
-  REQUIRE(picker != nullptr);
-  REQUIRE(picker->option_count() == 2);
-  CHECK(picker->option_text(0) == "broken");
-  CHECK(picker->option_detail(0) == "Can't read");
-  CHECK(picker->option_text(1) == "ComputerHog test route");
-  CHECK(picker->option_detail(1) == "21.0 km, 115 m");  // 2 m hysteresis drops 1 m
+  REQUIRE(app.mode() == hog::AppMode::kRouteList);
+  const hog::RouteListScreen* list = app.route_list();
+  REQUIRE(list != nullptr);
+  REQUIRE(list->row_count() == 2);
+  CHECK(list->row(0).name == "ComputerHog test route");  // readable routes first
+  CHECK(list->row(0).detail == "21.0 km, 115 m");        // 2 m hysteresis drops 1 m
+  CHECK(list->row(0).outline.size() > 2);
+  CHECK(list->row(0).tag.empty());                       // no position yet
+  CHECK(list->row(1).name == "broken");
+  CHECK(list->row(1).detail == "Can't read");
+  CHECK(list->count_text() == "2 saved");
+  CHECK(list->order_text() == "By name");
   lv_refr_now(nullptr);
 
-  press(app, hog::Key::kStart);  // the unreadable one: nothing happens
-  CHECK(app.mode() == hog::AppMode::kRoutePicker);
-  CHECK(engine.navigator() == nullptr);
-  press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kRouteDetail);
+  const hog::RouteDetailScreen* detail = app.route_detail_screen();
+  REQUIRE(detail != nullptr);
+  CHECK(detail->detail().name == "ComputerHog test route");
+  CHECK(detail->detail().stats[0].value == "21.0");
+  CHECK(detail->detail().stats[0].unit == "km");
+  CHECK(detail->detail().stats[1].value == "115");
+  CHECK(detail->detail().primary == "Navigate");
+  CHECK_FALSE(detail->detail().heights.empty());
+  CHECK_FALSE(detail->shows_you());
+  CHECK(detail->selected() == hog::RouteDetailScreen::kPrimary);
+  lv_refr_now(nullptr);
+
+  // A long Lap goes back to the list, on the same row.
+  press(app, hog::Key::kLap, hog::Press::kLong);
+  REQUIRE(app.mode() == hog::AppMode::kRouteList);
+  CHECK(app.route_list()->selected() == 0);
+  press(app, hog::Key::kStart);
+  press(app, hog::Key::kStart);  // Navigate: no position, so no question
   CHECK(app.mode() == hog::AppMode::kRide);
   REQUIRE(engine.navigator() != nullptr);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);  // the ride started
   CHECK(app.active_route_name() == "ComputerHog test route");
   CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);
+
+  // The unreadable one opens but cannot be followed.
+  app.open_routes();
+  REQUIRE(app.route_list()->row(0).tag == "Following");
+  CHECK(app.route_list()->row(0).tag_ok);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kRouteDetail);
+  CHECK(app.route_detail_screen()->detail().stats[0].value == "--");
+  press(app, hog::Key::kStart);
+  CHECK(app.mode() == hog::AppMode::kRouteDetail);
+  CHECK(app.active_route_name() == "ComputerHog test route");
 }
 
-TEST_CASE("ui: stop navigation clears the route") {
+TEST_CASE("ui: Stop navigating on the details page clears the route") {
   make_display();
   hog::MemStorage st;
   put_route(st, "routes/loop.gpx", "nav_route.gpx");
@@ -504,45 +536,206 @@ TEST_CASE("ui: stop navigation clears the route") {
   hog::App app{engine, hog::ThemeMode::kLight, 0, hog::default_pages(), nullptr, nullptr, &lib};
   app.open_routes();
   press(app, hog::Key::kStart);
+  press(app, hog::Key::kStart);
   REQUIRE(engine.navigator() != nullptr);
 
   app.open_routes();
-  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
-  REQUIRE(app.choice_screen()->option_count() == 2);
-  CHECK(app.choice_screen()->option_text(0) == "Stop navigation");
-  CHECK(app.choice_screen()->selected() == 1);  // the route being followed, not "Stop"
-  lv_refr_now(nullptr);
-  press(app, hog::Key::kLap);  // round to "Stop navigation"
   press(app, hog::Key::kStart);
-  CHECK(app.mode() == hog::AppMode::kRide);
+  REQUIRE(app.mode() == hog::AppMode::kRouteDetail);
+  CHECK(app.route_detail_screen()->detail().primary == "Stop navigating");
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kStart);
+  CHECK(app.mode() == hog::AppMode::kRouteList);
   CHECK(engine.navigator() == nullptr);
   CHECK(app.active_route_name().empty());
-  CHECK(app.ride_screen().page_kind() == hog::PageKind::kMap);  // the MAP page stays, without the route
+  CHECK(app.route_list()->row(0).tag.empty());
 
-  // A long Lap press closes the picker without changing anything.
-  app.open_routes();
+  // A long Lap press closes the list without changing anything.
   press(app, hog::Key::kLap, hog::Press::kLong);
   CHECK(app.mode() == hog::AppMode::kRide);
   CHECK(app.theme() == hog::ThemeMode::kLight);
 }
 
-TEST_CASE("ui: choosing the route already followed keeps its progress") {
+TEST_CASE("ui: Delete asks first, Keep is highlighted, and Delete removes the file") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  put_route(st, "routes/flat.gpx", "nav_flat_noele.gpx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  app.open_routes();
+  REQUIRE(app.route_list()->row_count() == 2);
+  const std::string first = app.route_list()->row(0).name;
+  press(app, hog::Key::kStart);
+  press(app, hog::Key::kLap);  // Delete
+  CHECK(app.route_detail_screen()->selected() == hog::RouteDetailScreen::kDelete);
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kRouteDelete);
+  CHECK(app.choice_screen()->subtitle() == first);
+  CHECK(app.choice_screen()->selected() == 0);  // Keep
+  press(app, hog::Key::kStart);                 // Keep
+  REQUIRE(app.mode() == hog::AppMode::kRouteDetail);
+  CHECK(lib.count() == 2);
+
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  press(app, hog::Key::kLap);   // Delete
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kRouteList);
+  CHECK(lib.count() == 1);
+  REQUIRE(app.route_list()->row_count() == 1);
+  CHECK(app.route_list()->row(0).name != first);
+}
+
+TEST_CASE("ui: deleting the route being followed stops navigation") {
   make_display();
   hog::MemStorage st;
   put_route(st, "routes/loop.gpx", "nav_route.gpx");
   hog::RouteLibrary lib{st};
   hog::RideEngine engine{hog::UserProfile{}};
-  hog::App app{engine, hog::ThemeMode::kLight, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
   app.open_routes();
   press(app, hog::Key::kStart);
-  const hog::Navigator* nav = engine.navigator();
-  REQUIRE(nav != nullptr);
+  press(app, hog::Key::kStart);
+  REQUIRE(engine.navigator() != nullptr);
   app.open_routes();
-  REQUIRE(app.choice_screen()->selected() == 1);  // the route being followed
+  press(app, hog::Key::kStart);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  press(app, hog::Key::kLap);   // Delete
+  press(app, hog::Key::kStart);
+  CHECK(engine.navigator() == nullptr);
+  CHECK(app.active_route_name().empty());
+  CHECK(lib.count() == 0);
+  CHECK(app.route_list()->row_count() == 0);
+  lv_refr_now(nullptr);
+}
+
+namespace {
+
+void fix_at(hog::RideEngine& engine, hog::App& app, hog::Millis t, hog::LatLon p) {
+  hog::GnssFix f;
+  f.t = t;
+  f.valid = true;
+  f.pos = p;
+  f.speed_mps = 5;
+  f.course_deg = 0;
+  f.hdop = 1;
+  f.sats = 9;
+  engine.on_gnss(f);
+  engine.tick(t);
+  app.tick(t);
+}
+
+}  // namespace
+
+TEST_CASE("ui: far from a route, Navigate asks how to start, and Go to start leads there") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");  // starts at 45.5, -122.65
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  const hog::LatLon start{45.5, -122.65};
+  hog::Millis t = 0;
+  fix_at(engine, app, t, hog::offset_north_m(start, -1500));  // 1.5 km south of the start
+  REQUIRE(engine.snapshot().rider_pos.has_value());
+
+  app.open_routes();
+  CHECK(app.route_list()->order_text() == "Nearest first");
+  CHECK(app.route_list()->row(0).tag == "1.5 km away");
+  press(app, hog::Key::kStart);
+  CHECK(app.route_detail_screen()->shows_you());
+  press(app, hog::Key::kStart);  // Navigate
+  REQUIRE(app.mode() == hog::AppMode::kRouteStart);
+  REQUIRE(app.choice_screen()->option_count() == 3);
+  CHECK(app.choice_screen()->option_text(0) == "Go to start");
+  CHECK(app.choice_screen()->option_text(1) == "Join nearest point");
+  CHECK(app.choice_screen()->option_text(2) == "Just start");
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kLap, hog::Press::kLong);  // back to the details
+  REQUIRE(app.mode() == hog::AppMode::kRouteDetail);
+  press(app, hog::Key::kStart);
+  press(app, hog::Key::kStart, hog::Press::kShort, t);  // Go to start
+  REQUIRE(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+  REQUIRE(app.lead_target().has_value());
+  CHECK(app.ride_screen().nav_text().find("TO START") != std::string::npos);
+
+  // Ride north to the start: the lead-in ends there and the route takes over.
+  for (int i = 1; i <= 160 && app.lead_target(); ++i) {
+    t += 1000;
+    fix_at(engine, app, t, hog::offset_north_m(start, -1500 + 10.0 * i));
+  }
+  CHECK_FALSE(app.lead_target().has_value());
+  REQUIRE(engine.navigator() != nullptr);
+  CHECK(app.ride_screen().nav_text().find("TO START") == std::string::npos);
+}
+
+TEST_CASE("ui: close to a route, Navigate starts at once") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  fix_at(engine, app, 0, hog::offset_north_m({45.5, -122.65}, -50));
+  app.open_routes();
+  press(app, hog::Key::kStart);
   press(app, hog::Key::kStart);
   CHECK(app.mode() == hog::AppMode::kRide);
-  CHECK(engine.navigator() == nav);  // not reloaded, so the tracker was not reset
-  CHECK(app.active_route_name() == "ComputerHog test route");
+  CHECK(engine.navigator() != nullptr);
+  CHECK_FALSE(app.lead_target().has_value());
+}
+
+TEST_CASE("ui: Routes on the home screen opens the list, and Navigate starts the ride") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  app.show_home();
+  REQUIRE(app.home_screen() != nullptr);
+  CHECK(app.home_screen()->routes_value() == "1 saved");
+  press(app, hog::Key::kLap);  // Routes
+  CHECK(app.home_screen()->selected() == hog::HomeScreen::kRoutes);
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kRouteList);
+  press(app, hog::Key::kLap, hog::Press::kLong);  // back home
+  CHECK(app.mode() == hog::AppMode::kHome);
+  press(app, hog::Key::kStart);
+  press(app, hog::Key::kStart);  // the route
+  press(app, hog::Key::kStart);  // Navigate
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+  CHECK(engine.navigator() != nullptr);
+}
+
+TEST_CASE("ui: the route list during a ride keeps recording") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::Recorder rec{st, test_clock};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), &rec, nullptr, &lib};
+  hog::Millis t = ride_for(app, engine, 15);
+  const std::size_t before = st.read(hog::Recorder::kCurrentFit).value_or(std::vector<std::uint8_t>{}).size();
+  app.open_routes();
+  REQUIRE(app.mode() == hog::AppMode::kRouteList);
+  t = ride_for(app, engine, 25, t);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+  CHECK(st.read(hog::Recorder::kCurrentFit).value_or(std::vector<std::uint8_t>{}).size() > before);
+  CHECK(app.mode() == hog::AppMode::kRouteList);
+  press(app, hog::Key::kStart, hog::Press::kShort, t);  // the route, mid-ride
+  press(app, hog::Key::kStart, hog::Press::kShort, t);  // Navigate
+  CHECK(app.mode() == hog::AppMode::kRide);
+  CHECK(engine.navigator() != nullptr);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
 }
 
 TEST_CASE("ui: route received prompt Navigate and Later") {
@@ -570,28 +763,6 @@ TEST_CASE("ui: route received prompt Navigate and Later") {
   CHECK(app.mode() == hog::AppMode::kRide);
   REQUIRE(engine.navigator() != nullptr);
   CHECK(engine.navigator()->course().cues_from_file);
-}
-
-TEST_CASE("ui: the route list during a ride keeps recording") {
-  make_display();
-  hog::MemStorage st;
-  put_route(st, "routes/loop.gpx", "nav_route.gpx");
-  hog::RouteLibrary lib{st};
-  hog::Recorder rec{st, test_clock};
-  hog::RideEngine engine{hog::UserProfile{}};
-  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), &rec, nullptr, &lib};
-  hog::Millis t = ride_for(app, engine, 15);
-  const std::size_t before = st.read(hog::Recorder::kCurrentFit).value_or(std::vector<std::uint8_t>{}).size();
-  app.open_routes();
-  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
-  t = ride_for(app, engine, 25, t);
-  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
-  CHECK(st.read(hog::Recorder::kCurrentFit).value_or(std::vector<std::uint8_t>{}).size() > before);
-  CHECK(app.mode() == hog::AppMode::kRoutePicker);
-  press(app, hog::Key::kStart, hog::Press::kShort, t);  // the route, mid-ride
-  CHECK(app.mode() == hog::AppMode::kRide);
-  CHECK(engine.navigator() != nullptr);
-  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
 }
 
 TEST_CASE("ui: a route with no elevation says so on the elevation and climb pages") {
@@ -773,11 +944,12 @@ TEST_CASE("ui: a route received mid-ride does not take over Start and Lap") {
   hog::RideEngine engine{hog::UserProfile{}};
   hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
   app.open_routes();
-  press(app, hog::Key::kStart);  // follow loop.gpx, the only route so far
+  press(app, hog::Key::kStart);
+  press(app, hog::Key::kStart);  // follow loop.gpx, the only route so far, and start riding
   put_route(st, "routes/sent.tcx", "nav_route_cues.tcx");
   REQUIRE(engine.navigator() != nullptr);
   REQUIRE_FALSE(engine.navigator()->course().cues_from_file);
-  press(app, hog::Key::kStart, hog::Press::kShort, 0);  // riding
+  REQUIRE(engine.snapshot().state == hog::RideTimer::State::kRunning);
   engine.tick(1000);
   app.tick(1000);
 
@@ -808,7 +980,7 @@ TEST_CASE("ui: a route received mid-ride does not take over Start and Lap") {
   CHECK(engine.navigator()->course().cues_from_file);  // the TCX, not the GPX followed before
 }
 
-TEST_CASE("ui: route picker for a route not in the list starts on Close") {
+TEST_CASE("ui: a route not from the list keeps going when the list opens") {
   make_display();
   hog::MemStorage st;
   put_route(st, "routes/loop.gpx", "nav_route.gpx");
@@ -820,13 +992,10 @@ TEST_CASE("ui: route picker for a route not in the list starts on Close") {
   hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
   app.set_active_route_name("Flat");
   app.open_routes();
-  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
-  const hog::ChoiceScreen* picker = app.choice_screen();
-  REQUIRE(picker->option_count() == 3);
-  CHECK(picker->option_detail(0) == "Flat");
-  CHECK(picker->option_text(2) == "Close");
-  CHECK(picker->selected() == 2);
-  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kRouteList);
+  REQUIRE(app.route_list()->row_count() == 1);
+  CHECK(app.route_list()->row(0).tag.empty());  // not the one followed
+  press(app, hog::Key::kLap, hog::Press::kLong);
   CHECK(app.mode() == hog::AppMode::kRide);
   CHECK(engine.navigator() != nullptr);  // still navigating
 }
@@ -854,7 +1023,7 @@ TEST_CASE("ui: a summary with hundreds of laps lists a bounded number of them") 
   CHECK(count_objects(many.root()) == count_objects(few.root()) + 1);  // and the "more laps" line
 }
 
-TEST_CASE("ui: the route picker lists at most 40 routes, always with the one followed") {
+TEST_CASE("ui: the route list shows at most 40 routes, the one followed first") {
   make_display();
   hog::MemStorage st;
   for (int i = 0; i < 60; ++i) {
@@ -867,22 +1036,22 @@ TEST_CASE("ui: the route picker lists at most 40 routes, always with the one fol
   hog::RideEngine engine{hog::UserProfile{}};
   hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
   app.open_routes();
-  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
-  CHECK(app.choice_screen()->option_count() == 40);
-  CHECK(app.choice_screen()->subtitle() == "40 of 61 routes");
-  for (int i = 0; i < 40; ++i) CHECK(app.choice_screen()->option_text(i) != "Test loop");
+  REQUIRE(app.mode() == hog::AppMode::kRouteList);
+  CHECK(app.route_list()->row_count() == 40);
+  CHECK(app.route_list()->count_text() == "40 of 61");
+  for (int i = 0; i < 40; ++i) CHECK(app.route_list()->row(i).name != "Test loop");
   press(app, hog::Key::kLap, hog::Press::kLong);
-  // Follow the last route by name (sent from the phone), then open the picker again: it is
-  // listed, in the last place shown, and highlighted.
+  // Follow the last route by name (sent from the phone), then open the list again: it is
+  // listed first.
   app.route_received("routes/a.gpx");
   press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);
   REQUIRE(app.active_route_name() == "Test loop");
   app.open_routes();
-  const hog::ChoiceScreen* picker = app.choice_screen();
-  CHECK(picker->option_count() == 41);  // "Stop navigation" and 40 routes
-  CHECK(picker->selected() == 40);
-  CHECK(picker->option_text(40) == "Test loop");
+  CHECK(app.route_list()->row_count() == 40);
+  CHECK(app.route_list()->row(0).name == "Test loop");
+  CHECK(app.route_list()->row(0).tag == "Following");
+  CHECK(app.route_list()->selected() == 0);
 }
 
 namespace {
@@ -992,6 +1161,8 @@ TEST_CASE("ui: home has Ride highlighted, Lap moves and Start chooses") {
   press(app, hog::Key::kLap, hog::Press::kLong);  // idle: back home
   CHECK(app.mode() == hog::AppMode::kHome);
   press(app, hog::Key::kLap);
+  CHECK(app.home_screen()->selected() == hog::HomeScreen::kRoutes);
+  press(app, hog::Key::kLap);
   CHECK(app.home_screen()->selected() == hog::HomeScreen::kSettings);
   press(app, hog::Key::kStart);
   CHECK(app.mode() == hog::AppMode::kSettings);
@@ -1049,7 +1220,7 @@ TEST_CASE("ui: settings change brightness and theme and report them") {
   app.open_settings();
   REQUIRE(app.mode() == hog::AppMode::kSettings);
   const hog::SettingsScreen* s = app.settings_screen();
-  REQUIRE(s->row_count() == 11);
+  REQUIRE(s->row_count() == 10);
   CHECK(s->label(0) == "Brightness");
   CHECK(s->value(0) == "80%");
   CHECK(s->value(1) == "Dark");
@@ -1059,13 +1230,13 @@ TEST_CASE("ui: settings change brightness and theme and report them") {
   CHECK(s->value(3) == "FTP 250 W");
   CHECK(s->label(4) == "Date and time");
   CHECK(s->value(4) == "UTC");
-  CHECK(s->value(5) == "None");
-  CHECK(s->label(7) == "Wi-Fi");
-  CHECK(s->value(7) == "Not available");
-  CHECK(s->label(8) == "Updates");
-  CHECK(s->label(9) == "USB drive");
-  CHECK(s->value(9) == "Not here");  // no USB drive mode in tests
-  CHECK(s->label(10) == "Turn off");
+  CHECK(s->label(5) == "Sensors");  // Routes moved to the home screen
+  CHECK(s->label(6) == "Wi-Fi");
+  CHECK(s->value(6) == "Not available");
+  CHECK(s->label(7) == "Updates");
+  CHECK(s->label(8) == "USB drive");
+  CHECK(s->value(8) == "Not here");  // no USB drive mode in tests
+  CHECK(s->label(9) == "Turn off");
   lv_refr_now(nullptr);
 
   press(app, hog::Key::kStart);  // 80 -> 100
@@ -1080,24 +1251,6 @@ TEST_CASE("ui: settings change brightness and theme and report them") {
   REQUIRE(saved.size() == 3);
   CHECK(saved.back() == std::pair{hog::ThemeMode::kLight, 20});
   lv_refr_now(nullptr);
-}
-
-TEST_CASE("ui: routes from settings come back to settings") {
-  make_display();
-  hog::MemStorage st;
-  put_route(st, "routes/loop.gpx", "nav_route.gpx");
-  hog::RouteLibrary lib{st};
-  hog::RideEngine engine{hog::UserProfile{}};
-  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
-  app.show_home();
-  app.open_settings();
-  for (int i = 0; i < 5; ++i) press(app, hog::Key::kLap);  // Routes
-  press(app, hog::Key::kStart);
-  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
-  press(app, hog::Key::kStart);  // the only route
-  CHECK(app.mode() == hog::AppMode::kSettings);
-  CHECK(app.settings_screen()->value(5) == "ComputerHog test route");
-  CHECK(engine.navigator() != nullptr);
 }
 
 TEST_CASE("ui: holding Power asks before switching off") {
@@ -1248,8 +1401,12 @@ TEST_CASE("ui: a swipe down from the top during a ride opens the ride menu") {
   app.open_ride_menu();
   lv_refr_now(nullptr);
   tap(indev, finger, 120, 104 + 68 + 29);  // Routes
-  REQUIRE(app.mode() == hog::AppMode::kRoutePicker);
-  press(app, hog::Key::kStart, hog::Press::kShort, t);
+  REQUIRE(app.mode() == hog::AppMode::kRouteList);
+  lv_refr_now(nullptr);
+  tap(indev, finger, 120, 80 + 25);  // the route
+  REQUIRE(app.mode() == hog::AppMode::kRouteDetail);
+  lv_refr_now(nullptr);
+  tap(indev, finger, 60, 250 + 19);  // Navigate
   CHECK(app.mode() == hog::AppMode::kRide);
   CHECK(engine.navigator() != nullptr);
   CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
@@ -1509,9 +1666,9 @@ TEST_CASE("ui: Wi-Fi lists networks, joins one with a typed password and remembe
   app.set_wireless(&wifi, nullptr);
   app.show_home();
   app.open_settings();
-  CHECK(app.settings_screen()->value(7) == "Not set up");
+  CHECK(app.settings_screen()->value(6) == "Not set up");
   CHECK_FALSE(radio.powered);
-  for (int i = 0; i < 7; ++i) press(app, hog::Key::kLap);
+  for (int i = 0; i < 6; ++i) press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);  // Wi-Fi
   REQUIRE(app.mode() == hog::AppMode::kWifi);
   CHECK(radio.powered);
@@ -1552,7 +1709,7 @@ TEST_CASE("ui: Wi-Fi lists networks, joins one with a typed password and remembe
 
   press(app, hog::Key::kLap, hog::Press::kLong);  // back to settings: still joined
   CHECK(app.mode() == hog::AppMode::kSettings);
-  CHECK(app.settings_screen()->value(7) == "Hog Barn");
+  CHECK(app.settings_screen()->value(6) == "Hog Barn");
   CHECK(radio.powered);
   CHECK(app.settings_screen()->status_bar().wifi_shown());
   press(app, hog::Key::kLap, hog::Press::kLong);  // home: Wi-Fi off
@@ -1602,7 +1759,7 @@ TEST_CASE("ui: a saved network can be forgotten, and is joined again by itself")
   app.set_wireless(&wifi, nullptr);
   app.show_home();
   app.open_settings();
-  CHECK(app.settings_screen()->value(7) == "Hog Barn");
+  CHECK(app.settings_screen()->value(6) == "Hog Barn");
   app.open_wifi();
   hog::Millis t = 0;
   wireless_second(app, radio, nullptr, t);  // the scan finds it and starts joining
@@ -1637,8 +1794,8 @@ TEST_CASE("ui: Updates checks GitHub, downloads and offers a restart") {
   app.set_wireless(&wifi, &up);
   app.show_home();
   app.open_settings();
-  CHECK(app.settings_screen()->value(8) == "v0.4.0");
-  for (int i = 0; i < 8; ++i) press(app, hog::Key::kLap);
+  CHECK(app.settings_screen()->value(7) == "v0.4.0");
+  for (int i = 0; i < 7; ++i) press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);  // Updates
   REQUIRE(app.mode() == hog::AppMode::kUpdates);
   CHECK(app.choice_screen()->subtitle() == "Running v0.4.0, no Wi-Fi");
