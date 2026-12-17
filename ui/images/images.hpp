@@ -25,4 +25,9 @@ extern const lv_image_dsc_t speed_cadence_icon_16;
 extern const lv_image_dsc_t lap_icon_16;
 extern const lv_image_dsc_t route_icon_16;
 extern const lv_image_dsc_t device_icon_16;
+// The startup screen's waving Sir Loin, 240 px wide with a transparent background, from
+// tools/splash: splash_frame_count frames of splash_frame_ms each (RLE compressed I8).
+extern const lv_image_dsc_t* const splash_frames[];
+extern const uint32_t splash_frame_count;
+extern const uint32_t splash_frame_ms;
 }

@@ -31,6 +31,11 @@ for px in 18 14 12; do
     --font "$cache/BarlowSemiCondensed-Medium.ttf" -r 0x20-0x7E,0xA9,0xB0 \
     --lv-font-name "hog_text_$px" --lv-include lvgl.h -o "$out/hog_text_$px.c"
 done
+# The startup screen's name only: the letters of "ComputerHog", SemiBold.
+$conv --bpp 4 --format lvgl --no-compress --size 38 \
+  --font "$cache/BarlowSemiCondensed-SemiBold.ttf" --symbols "ComputerHog" \
+  --lv-font-name hog_title_38 --lv-include lvgl.h -o "$out/hog_title_38.c"
+
 # Same fonts for the page editor preview.
 python3 "$here/web_fonts.py" "$cache/num.ttf" "$cache/BarlowSemiCondensed-Medium.ttf" \
   "$root/tools/page_editor/fonts.css"

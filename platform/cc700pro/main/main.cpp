@@ -12,6 +12,7 @@
 
 #include <sys/stat.h>
 
+#include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -57,6 +58,7 @@ extern "C" {
 #include "ui/layout.hpp"
 #include "ui/map_layer.hpp"
 #include "ui/pages_file.hpp"
+#include "ui/splash_screen.hpp"
 
 namespace {
 
@@ -242,6 +244,27 @@ extern "C" void app_main(void) {
   const bool emmc = sdcard_mount() == ESP_OK;
   if (emmc) {
     storage = std::make_unique<hog::FatStorage>(kDataDir);
+  } else {
+    ESP_LOGW(TAG, "no eMMC: rides are kept in memory only");
+    storage = std::make_unique<hog::MemStorage>();
+  }
+
+  const hog::SettingsLoad settings = hog::parse_settings_json(text_of(*storage, "settings.json"));
+  for (const std::string& e : settings.errors) ESP_LOGW(TAG, "settings.json: %s", e.c_str());
+  const hog::ThemeMode theme = settings.settings.dark_theme ? hog::ThemeMode::kDark : hog::ThemeMode::kLight;
+
+  // The startup screen (Sir Loin waving) goes up as soon as the theme is known, and the light
+  // comes on with it. It waves at least once; the main loop swaps it for the home screen.
+  ui_lock();
+  auto splash = std::make_unique<hog::SplashScreen>(theme, esp_app_get_description()->version);
+  lv_screen_load(splash->root());
+  splash->play();
+  ui_unlock();
+  vTaskDelay(pdMS_TO_TICKS(100));  // let the first frame reach the panel before the light comes on
+  PanelBacklight backlight;
+  backlight.set_pct(settings.settings.brightness_pct);
+
+  if (emmc) {
     // Street maps: Mapsforge .map files in computerhog/maps, drawn under the route.
     // Decoded map tiles live in PSRAM, keeping internal RAM for Wi-Fi and Bluetooth.
     hog::set_map_memory({[](std::size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); },
@@ -257,13 +280,8 @@ extern "C" void app_main(void) {
     } else {
       ESP_LOGW(TAG, "map task not started: streets are drawn in the UI loop");
     }
-  } else {
-    ESP_LOGW(TAG, "no eMMC: rides are kept in memory only");
-    storage = std::make_unique<hog::MemStorage>();
   }
 
-  const hog::SettingsLoad settings = hog::parse_settings_json(text_of(*storage, "settings.json"));
-  for (const std::string& e : settings.errors) ESP_LOGW(TAG, "settings.json: %s", e.c_str());
   const std::string pages_text = text_of(*storage, "pages.json");
   std::vector<hog::PageLayout> pages = hog::default_pages();
   std::vector<hog::PageConfig> page_configs;  // hidden pages too, for editing on the device
@@ -293,7 +311,7 @@ extern "C" void app_main(void) {
   hog::RouteLibrary routes{*storage};
   ui_lock();
   hog::App app{engine,
-               settings.settings.dark_theme ? hog::ThemeMode::kDark : hog::ThemeMode::kLight,
+               theme,
                settings.settings.utc_offset_min,
                std::move(pages),
                &recorder,
@@ -337,10 +355,7 @@ extern "C" void app_main(void) {
         [] { usb_msc_leave_and_restart(); });
   }
   app.show_home();
-  ui_unlock();
-  vTaskDelay(pdMS_TO_TICKS(100));  // let the first frame reach the panel before the light comes on
-  PanelBacklight backlight;
-  ui_lock();
+  lv_screen_load(splash->root());  // the app loads its own screens: the startup screen stays up
   app.set_backlight(&backlight, settings.settings.brightness_pct);
   ui_unlock();
 
@@ -376,13 +391,19 @@ extern "C" void app_main(void) {
     // Taps run in the LVGL task and can start, pause, save or discard the ride, so everything
     // below that touches the engine, the clock or the app holds the UI lock (it is recursive).
     ui_lock();
+    if (splash && splash->loops_done() >= 1) {
+      app.show_home();
+      splash.reset();
+      ESP_LOGI(TAG, "startup screen done after %lld ms", static_cast<long long>(now));
+    }
     hog::cc700::HelperFrame h;
     while (xQueueReceive(g_frames, &h, 0) == pdTRUE) {
       using K = hog::cc700::HelperFrame::Kind;
       switch (h.kind) {
         case K::kKey:
           ESP_LOGI(TAG, "key %d event %d", h.key, h.key_event);
-          if (auto ev = keys.on_event(h.key, h.key_event, now)) app.handle(*ev, now);
+          // Presses while the startup screen is up are dropped: it has nothing to press.
+          if (auto ev = keys.on_event(h.key, h.key_event, now); ev && !splash) app.handle(*ev, now);
           break;
         case K::kBattery: engine.set_battery_pct(h.battery_pct); break;
         case K::kBaro: engine.on_baro({now, h.pressure_pa, h.temp_c}); break;

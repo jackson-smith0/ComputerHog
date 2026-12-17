@@ -7,7 +7,8 @@
 // The firmware sets its own allocator first (platform/cc700pro/lv_conf/lv_conf.h).
 #ifndef LV_USE_STDLIB_MALLOC
 #define LV_USE_STDLIB_MALLOC LV_STDLIB_BUILTIN
-#define LV_MEM_SIZE (256 * 1024U)
+// 512 KB: decoding a startup screen frame takes about 175 KB at once.
+#define LV_MEM_SIZE (512 * 1024U)
 #endif
 
 #define LV_DEF_REFR_PERIOD 33
@@ -18,6 +19,10 @@
 #define LV_LOG_PRINTF 1
 
 #define LV_USE_SNAPSHOT 1
+
+// The startup screen's frames are RLE compressed (ui/images/splash_frames.c).
+#define LV_USE_RLE 1
+#define LV_BIN_DECODER_RAM_LOAD 1  // LVGL decodes compressed images only with this
 
 // Montserrat only for LVGL's built-in symbol glyphs (status icons). Text uses Barlow.
 #define LV_FONT_MONTSERRAT_14 1
