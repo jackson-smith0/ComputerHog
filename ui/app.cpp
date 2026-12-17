@@ -1309,7 +1309,10 @@ void App::begin_route(StartWay way, Millis now) {
   lead_to_ = target;
   lead_to_start_ = way == StartWay::kToStart;
   // Choosing a route to ride starts the ride, unless one is already going.
-  if (engine_.snapshot().state == RideTimer::State::kIdle) engine_.start(now);
+  if (engine_.snapshot().state == RideTimer::State::kIdle) {
+    engine_.start(now);
+    touch_woke_ = false;  // a ride started by hand keeps the screen lit, as a button start does
+  }
   back_to_ride();
   lead_in(now);
 }
@@ -1685,6 +1688,9 @@ void App::sleep_when_idle(Millis now) {
   using S = RideTimer::State;
   const S st = engine_.snapshot().state;
   const bool riding = st == S::kRunning || st == S::kAutoPaused || st == S::kPaused;
+  // Only a display a tap woke during a ride is put out again: one woken on the home screen
+  // stays as any lit screen does once a ride starts (a route's Navigate starts one by touch).
+  if (!riding) touch_woke_ = false;
   if (asleep_ || (riding && !touch_woke_)) {
     last_input_ = now;  // the minute starts again once the ride ends or the display wakes
     return;

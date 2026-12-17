@@ -2521,6 +2521,29 @@ TEST_CASE("ui: display sleeps after a minute without input when no ride is runni
   lv_indev_delete(indev);
 }
 
+TEST_CASE("ui: a tap that woke the home screen does not put out a ride started by touch") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  FakeBacklight light;
+  app.set_backlight(&light, 60);
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+  app.show_home();
+  app.tick(0);
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 1000);
+  REQUIRE(app.asleep());
+  tap(indev, finger, 120, 160);
+  REQUIRE_FALSE(app.asleep());
+  app.tick(2000);
+  engine.start(2500);  // as a route's Navigate does, with no button pressed
+  lv_tick_inc(5 * 60000);
+  app.tick(2500 + 5 * 60000);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+  CHECK_FALSE(app.asleep());
+  lv_indev_delete(indev);
+}
+
 TEST_CASE("ui: a tap wakes the display during a ride, which goes dark again a minute later") {
   make_display();
   hog::RideEngine engine{hog::UserProfile{}};
@@ -2552,6 +2575,24 @@ TEST_CASE("ui: a tap wakes the display during a ride, which goes dark again a mi
   CHECK(light.set.back() == 60);
   CHECK(app.ride_screen().page_index() == page);
   CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+
+  // A swipe down from the top of a dark screen wakes it and opens no ride menu.
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 2500);
+  REQUIRE(app.asleep());
+  finger.x = 120;
+  finger.y = 4;
+  finger.down = true;
+  lv_indev_read(indev);
+  for (int i = 0; i < 6; ++i) {
+    lv_tick_inc(20);
+    finger.y += 30;
+    lv_indev_read(indev);
+  }
+  finger.down = false;
+  lv_indev_read(indev);
+  lv_timer_handler();
+  CHECK_FALSE(app.asleep());
+  CHECK(app.mode() == hog::AppMode::kRide);
 
   // Woken by a touch (rain, a glove), it goes dark again after a minute without input.
   lv_tick_inc(59000);
