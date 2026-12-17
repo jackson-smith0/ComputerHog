@@ -27,13 +27,13 @@ jobs:
       - name: Assemble the site
         run: |
           mkdir -p _site/editor _site/phone
-          cp tools/phone/{index.html,phone.css,app.js,device.js,routes.js,rides.js,strava.js,settings.js,protocol.js,route_preview.js} _site/
+          cp tools/phone/{index.html,phone.css,app.js,device.js,routes.js,rides.js,strava.js,rwgps.js,settings.js,protocol.js,route_preview.js} _site/
           cp tools/page_editor/{index.html,fonts.css,editor.css,catalog.js,editor.js} _site/editor/
           cp tools/phone/{protocol.js,device.js} _site/phone/
-          # The fake device, the fake Strava and the simulator bridge are for tests and local use
+          # The fake device, the fake Strava and Ride with GPS and the simulator bridge are for tests and local use
           # only: leave them off the live site, so a ?fake=1 link cannot show made-up results and a
           # ?bridge= link cannot point the page at someone else's server.
-          sed -i -e '/fake_device.js/d' -e '/fake_strava.js/d' -e '/bridge.js/d' _site/index.html
+          sed -i -e '/fake_device.js/d' -e '/fake_strava.js/d' -e '/fake_rwgps.js/d' -e '/bridge.js/d' _site/index.html
           sed -i '/fake_device.js/d' _site/editor/index.html
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b  # v5
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa  # v3

@@ -116,9 +116,11 @@ void NavBanner::show(const NavPrompt& p, Units units, const Palette& palette, bo
     }
     case NavAlert::kLeadIn: {
       label = p.note;
-      const FormattedField d = format_short_distance(p.distance_m, units);
-      value = d.value;
-      unit = d.unit;
+      if (p.distance_m >= 0) {
+        const FormattedField d = format_short_distance(p.distance_m, units);
+        value = d.value;
+        unit = d.unit;
+      }
       icon_->set_pointer(p.pointer_deg, kInk);
       break;
     }

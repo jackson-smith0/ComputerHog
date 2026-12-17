@@ -1297,12 +1297,14 @@ bool App::lead_in(Millis /*now*/) {
   NavPrompt p;
   p.alert = NavAlert::kLeadIn;
   p.note = lead_to_start_ ? "TO START" : "TO ROUTE";
+  p.distance_m = -1;  // no fix yet: no distance
   if (s.rider_pos) {
     const double d = haversine_m(*s.rider_pos, *lead_to_);
     if (d <= kLeadInArriveM) {
       // There: follow the route from here, as if it had just been chosen.
+      // The tracker may have locked onto the wrong part of the route on the way here.
       lead_to_.reset();
-      if (lead_to_start_) follow(active_route_path_);
+      follow(active_route_path_);
       prompter_.reset();
       return false;
     }

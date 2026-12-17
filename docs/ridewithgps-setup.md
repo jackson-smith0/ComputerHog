@@ -60,7 +60,10 @@ your route list.
 
 The relay answers only requests whose `Origin` header is in `ALLOWED_ORIGIN`, and for Ride with GPS
 it passes on only reads: you, your routes, your pinned collection, one route's details, its
-outline and its TCX file. It never forwards a change to your account.
+outline and its TCX file. It never forwards a change to your account. The Origin check only keeps
+other web pages out: a script outside a browser can send any Origin, so anyone who knows the relay's
+address can use it to sign in to Ride with GPS as this app. They still need their own Ride with GPS
+account, and they can't reach yours.
 
 Ride with GPS tokens don't expire. The page keeps yours in the phone browser's storage for
 `https://jackson-smith0.github.io`, which every GitHub Pages site of the same account shares.

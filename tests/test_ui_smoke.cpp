@@ -615,13 +615,13 @@ TEST_CASE("ui: deleting the route being followed stops navigation") {
 
 namespace {
 
-void fix_at(hog::RideEngine& engine, hog::App& app, hog::Millis t, hog::LatLon p) {
+void fix_at(hog::RideEngine& engine, hog::App& app, hog::Millis t, hog::LatLon p, float course = 0) {
   hog::GnssFix f;
   f.t = t;
   f.valid = true;
   f.pos = p;
   f.speed_mps = 5;
-  f.course_deg = 0;
+  f.course_deg = course;
   f.hdop = 1;
   f.sats = 9;
   engine.on_gnss(f);
@@ -672,6 +672,44 @@ TEST_CASE("ui: far from a route, Navigate asks how to start, and Go to start lea
   CHECK_FALSE(app.lead_target().has_value());
   REQUIRE(engine.navigator() != nullptr);
   CHECK(app.ride_screen().nav_text().find("TO START") == std::string::npos);
+}
+
+TEST_CASE("ui: Join nearest point leads to the route, then follows it from there") {
+  make_display();
+  hog::MemStorage st;
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");  // north from 45.5, -122.65 for over 1 km
+  hog::RouteLibrary lib{st};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  const hog::LatLon on_route = hog::offset_north_m({45.5, -122.65}, 800);
+  const double deg_per_m = 1 / (111320 * std::cos(on_route.lat_deg * M_PI / 180));
+  hog::Millis t = 0;
+  auto west = [&](double m) { return hog::LatLon{on_route.lat_deg, on_route.lon_deg - m * deg_per_m}; };
+  fix_at(engine, app, t, west(500), 90);
+  app.open_routes();
+  press(app, hog::Key::kStart);
+  press(app, hog::Key::kStart);  // Navigate
+  REQUIRE(app.mode() == hog::AppMode::kRouteStart);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart, hog::Press::kShort, t);  // Join nearest point
+  REQUIRE(app.lead_target().has_value());
+  CHECK(app.ride_screen().nav_text().find("TO ROUTE") != std::string::npos);
+
+  // Ride east to the route: the lead-in ends there and the route is loaded afresh.
+  for (int i = 1; i <= 60 && app.lead_target(); ++i) {
+    t += 1000;
+    fix_at(engine, app, t, west(500 - 10.0 * i), 90);
+  }
+  CHECK_FALSE(app.lead_target().has_value());
+  REQUIRE(engine.navigator() != nullptr);
+  // Then north along it: not the wrong way, and well along the route.
+  for (int i = 1; i <= 20; ++i) {
+    t += 1000;
+    fix_at(engine, app, t, hog::offset_north_m(on_route, 5.0 * i), 0);
+  }
+  CHECK_FALSE(engine.snapshot().wrong_way);
+  CHECK_FALSE(engine.snapshot().off_course);
+  CHECK(engine.snapshot().route_along_m > 700);
 }
 
 TEST_CASE("ui: close to a route, Navigate starts at once") {
