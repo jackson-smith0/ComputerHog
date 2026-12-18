@@ -460,6 +460,7 @@ extern "C" void app_main(void) {
   hog::cc700::KeyTranslator keys;
   bool helper_alive = false;
   bool rtc_seen = false;
+  bool phone_boost = false;  // Boost::kPhone held
   int charge_status = -1;  // none seen yet
   std::optional<int> battery_mv;
   bool log_now = false;  // a power log line at once (the charger came or went)
@@ -552,6 +553,16 @@ extern "C" void app_main(void) {
     // In USB drive mode the computer has the eMMC: the phone link leaves it alone.
     if (!usb_msc_active()) {
       const hog::PhoneLink::Result r = phone.poll(now);
+      // A phone connected keeps the CPU at full speed: with the display dark nothing else does,
+      // and every frame it writes lands in a file on the eMMC from this loop.
+      if (phone.connected() != phone_boost) {
+        phone_boost = phone.connected();
+        if (phone_boost) {
+          hog::cc700::boost_begin(hog::cc700::Boost::kPhone);
+        } else {
+          hog::cc700::boost_end(hog::cc700::Boost::kPhone);
+        }
+      }
       if (r.paired) {
         ESP_LOGI(TAG, "paired with %s", r.paired->c_str());
         app.phone_paired(*r.paired);
