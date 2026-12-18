@@ -33,6 +33,8 @@ class PhoneLink {
   // The paired phone connected now, if any.
   std::optional<std::string> phone() const { return service_.phone(); }
   bool connected() const { return connected_; }
+  // A transfer is running on the connection now.
+  bool busy() const { return connected_ && service_.busy(); }
 
  private:
   void send(const Outgoing& o);

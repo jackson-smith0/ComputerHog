@@ -1709,7 +1709,9 @@ void App::sleep_when_idle(Millis now) {
   // Only a display a tap woke during a ride is put out again: one woken on the home screen
   // stays as any lit screen does once a ride starts (a route's Navigate starts one by touch).
   if (!riding) touch_woke_ = false;
-  if (asleep_ || (riding && !touch_woke_)) {
+  // A route or ride going to or from the phone keeps the display lit until it is done.
+  const bool transfer = phone_link_ != nullptr && phone_link_->busy();
+  if (asleep_ || (riding && !touch_woke_) || transfer) {
     last_input_ = now;  // the minute starts again once the ride ends or the display wakes
     return;
   }
