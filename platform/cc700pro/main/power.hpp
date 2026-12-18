@@ -11,7 +11,7 @@ namespace hog::cc700 {
 
 // Work that must run at full speed while it lasts. Each has its own lock so the ESP-IDF lock
 // dump (esp_pm_dump_locks) shows who held the clock up.
-enum class Boost { kMap, kScreen, kUpdate, kUsbDrive, kCount };
+enum class Boost { kMap, kScreen, kUpdate, kUsbDrive, kPhone, kCount };
 
 struct PowerMode {
   int max_mhz = 240;

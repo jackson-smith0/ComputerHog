@@ -32,6 +32,34 @@
     if (/Windows/.test(ua)) return 'Windows computer';
     return 'Computer';
   }
+  // Keeps this phone's screen on while a transfer runs: when a phone locks, the browser stops
+  // the page and the Bluetooth link drops with it. Browsers without the Screen Wake Lock API
+  // (or that refuse it) just carry on.
+  const keepAwake = {
+    holds: 0,
+    lock: null,
+    async take() {
+      if (this.holds === 0 || this.lock || !navigator.wakeLock || document.visibilityState !== 'visible') return;
+      try {
+        const lock = await navigator.wakeLock.request('screen');
+        if (this.holds === 0) { lock.release().catch(() => {}); return; }
+        this.lock = lock;
+        lock.addEventListener('release', () => { if (this.lock === lock) this.lock = null; });
+      } catch (e) { /* not allowed now: the transfer goes on without it */ }
+    },
+    begin() { this.holds += 1; this.take(); },
+    end() {
+      this.holds = Math.max(0, this.holds - 1);
+      if (this.holds === 0 && this.lock) {
+        const lock = this.lock;
+        this.lock = null;
+        lock.release().catch(() => {});
+      }
+    },
+  };
+  // The browser lets go of the lock when the page is hidden; take it again on coming back.
+  document.addEventListener('visibilitychange', () => keepAwake.take());
+
   const ACK_EVERY = P.ACK_EVERY;
 
   const fail = (explain) => ({ explain });
@@ -250,12 +278,17 @@
 
     // One transfer at a time: each call waits for the one before it.
     exclusive(fn) {
-      const run = this.queue.then(() => {
+      const run = this.queue.then(async () => {
         if (!this.connected) throw fail('Not connected to the device.');
         // Waits left by an earlier transfer that failed part way must not take this one's answers.
         this.waiters = [];
         this.unclaimedError = null;
-        return fn();
+        keepAwake.begin();
+        try {
+          return await fn();
+        } finally {
+          keepAwake.end();
+        }
       });
       this.queue = run.catch(() => {});
       return run;

@@ -130,6 +130,38 @@ async function sendFile(page, file) {
     await page.close();
   }
 
+  // The phone's screen is kept on while a route goes across, and let go once it is saved.
+  {
+    const { page, errors } = await open(browser, '?fake=1', () => {
+      window.__wake = { taken: 0, released: 0, held: 0 };
+      const fake = {
+        request: async (type) => {
+          window.__wake.taken += 1;
+          window.__wake.held += 1;
+          const lock = new EventTarget();
+          lock.type = type;
+          lock.release = async () => {
+            window.__wake.released += 1;
+            window.__wake.held -= 1;
+            lock.dispatchEvent(new Event('release'));
+          };
+          return lock;
+        },
+      };
+      Object.defineProperty(navigator, 'wakeLock', { value: fake, configurable: true });
+    });
+    await connect(page);
+    await page.waitForFunction(() => window.__wake.held === 0);  // the ride list read on connecting
+    const before = await page.evaluate(() => window.__wake.taken);
+    const result = await sendFile(page, 'nav_route_cues.tcx');
+    check(/^Saved as /.test(result), 'wake lock send result: ' + result);
+    const w = await page.evaluate(() => window.__wake);
+    check(w.taken > before, 'screen wake lock taken for the send');
+    check(w.held === 0, 'screen wake lock let go after the send: ' + JSON.stringify(w));
+    check(errors.length === 0, 'browser errors: ' + errors.join(' | '));
+    await page.close();
+  }
+
   // The device refuses the file.
   {
     const { page, errors } = await open(browser, '?fake=1&fail=5');
