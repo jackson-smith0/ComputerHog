@@ -98,6 +98,13 @@ std::optional<std::vector<std::uint8_t>> FatStorage::read(std::string_view path)
   std::FILE* f = std::fopen(full(path, false).c_str(), "rb");
   if (!f) return std::nullopt;
   std::vector<std::uint8_t> out;
+  // One block of exactly the file's size: growing by doubling would need about three times
+  // a big file's size at the peak (route files run to megabytes).
+  if (std::fseek(f, 0, SEEK_END) == 0) {
+    const long end = std::ftell(f);
+    if (end > 0) out.reserve(static_cast<std::size_t>(end));
+    std::fseek(f, 0, SEEK_SET);
+  }
   std::uint8_t buf[4096];
   std::size_t n;
   while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.insert(out.end(), buf, buf + n);

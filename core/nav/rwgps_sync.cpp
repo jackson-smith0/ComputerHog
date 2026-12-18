@@ -219,12 +219,16 @@ void RwgpsSync::forget_path(const std::string& path) { mark_seen(path); }
 
 // Work --------------------------------------------------------------------------------------
 
-HttpResponse RwgpsSync::get(const RwgpsAccount& a, const std::string& sub, std::size_t max_bytes) {
+HttpRequest RwgpsSync::request(const RwgpsAccount& a, const std::string& sub, std::size_t max_bytes) const {
   HttpRequest r;
   r.url = a.relay + "/rwgps/api/" + sub;
   r.headers.emplace_back("Authorization", (a.oauth ? "Bearer " : "Token ") + a.token);
   r.max_bytes = max_bytes;
-  return http_.send(r);
+  return r;
+}
+
+HttpResponse RwgpsSync::get(const RwgpsAccount& a, const std::string& sub, std::size_t max_bytes) {
+  return http_.send(request(a, sub, max_bytes));
 }
 
 void RwgpsSync::login(const std::string& relay, const std::string& email, const std::string& password) {
@@ -318,10 +322,44 @@ void RwgpsSync::sync(const std::atomic<bool>* cancel) {
     }
     s.current = p.name.empty() ? "Route " + std::to_string(p.id) : p.name;
     set(s);
-    const HttpResponse tcx = get(*a, "routes/" + std::to_string(p.id) + ".tcx", 4u * 1024 * 1024);
-    const auto* data = reinterpret_cast<const std::uint8_t*>(tcx.body.data());
+    // The file goes to storage as it arrives, not into one growing string: a long route's
+    // TCX runs to megabytes, and growing a string that big needs half as much again on top.
+    st_.remove(kPartPath);
+    bool stored = true;
+    HttpRequest req = request(*a, "routes/" + std::to_string(p.id) + ".tcx", kMaxTcxBytes);
+    bool stopped = false;
+    req.on_body = [&](const char* d, std::size_t n) {
+      if (cancel != nullptr && cancel->load()) {
+        stopped = true;  // a ride started: don't wait for a long route to finish
+        return false;
+      }
+      stored = stored && st_.append(kPartPath, {reinterpret_cast<const std::uint8_t*>(d), n});
+      return stored;
+    };
+    HttpResponse tcx = http_.send(req);
+    if (tcx.ok && !tcx.body.empty() && tcx.status == 200) {  // a client that ignores on_body
+      stored = stored && st_.append(kPartPath, bytes_of(tcx.body));
+    }
+    std::optional<std::vector<std::uint8_t>> file;
+    if (tcx.ok && tcx.status == 200 && stored) {
+      // Reading it back and parsing needs it whole in memory: a file too big for what is
+      // free is skipped (counted as failed), never a crash.
+      const std::size_t size = st_.size(kPartPath).value_or(0);
+      if (!fits_ || fits_(size)) file = st_.read_at(kPartPath, 0, size);  // exactly one block
+    }
+    st_.remove(kPartPath);
+    if (stopped) {
+      fail("Stopped");
+      return;
+    }
+    if (!stored) {
+      fail("Could not save " + s.current);  // storage full: the next routes would fail too
+      return;
+    }
+    const std::span<const std::uint8_t> data =
+        file ? std::span<const std::uint8_t>(*file) : std::span<const std::uint8_t>();
     std::optional<Course> course;
-    if (tcx.ok && tcx.status == 200) course = parse_course({data, tcx.body.size()}, s.current);
+    if (file) course = parse_course(data, s.current);
     if (!course) {
       // A sign-out stops the whole sync; one bad route only skips it.
       if (tcx.ok && tcx.status == 401) {
@@ -336,9 +374,9 @@ void RwgpsSync::sync(const std::atomic<bool>* cancel) {
     const bool update = it != known.end() && st_.exists(it->path);
     std::optional<std::string> saved;
     if (update) {
-      if (st_.write_atomic(it->path, {data, tcx.body.size()})) saved = it->path;
+      if (st_.write_atomic(it->path, data)) saved = it->path;
     } else {
-      saved = lib_.save_new(course->name, CourseFormat::kTcx, {data, tcx.body.size()});
+      saved = lib_.save_new(course->name, CourseFormat::kTcx, data);
     }
     if (!saved) {
       fail("Could not save " + s.current);

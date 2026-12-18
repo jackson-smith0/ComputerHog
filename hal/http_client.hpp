@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,6 +14,9 @@ struct HttpRequest {
   std::vector<std::pair<std::string, std::string>> headers;
   std::string body;               // sent when not empty
   std::size_t max_bytes = 64 * 1024;  // a longer answer fails
+  // When set, a 200 answer's body goes here piece by piece instead of into HttpResponse::body
+  // (false stops the download). Clients may ignore it and fill body as usual.
+  std::function<bool(const char*, std::size_t)> on_body;
 };
 
 struct HttpResponse {

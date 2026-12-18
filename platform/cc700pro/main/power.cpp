@@ -15,7 +15,7 @@ constexpr int kMinMhz = 80;
 
 PowerMode g_mode{CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ, CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ};
 esp_pm_lock_handle_t g_locks[static_cast<int>(Boost::kCount)] = {};
-constexpr const char* kLockNames[] = {"map", "screen", "update", "usb_drive", "phone"};
+constexpr const char* kLockNames[] = {"map", "screen", "update", "usb_drive", "phone", "sync"};
 static_assert(sizeof kLockNames / sizeof kLockNames[0] == static_cast<int>(Boost::kCount));
 
 }  // namespace

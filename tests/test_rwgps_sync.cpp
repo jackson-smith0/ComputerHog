@@ -232,3 +232,84 @@ TEST_CASE("rwgps: a route opened while a sync runs stays seen") {
   REQUIRE(hooked.status().stage == RwgpsStatus::Stage::kDone);
   CHECK(hooked.fresh_paths().size() == 1);  // only the second one is still New
 }
+
+TEST_CASE("rwgps: a route that streams to storage is saved, and nothing is left behind") {
+  MemStorage st;
+  sign_in(st);
+  RouteLibrary lib{st};
+  // A client like the firmware's: the TCX arrives in pieces through on_body.
+  struct Streaming : HttpClient {
+    FakeRelay inner;
+    int pieces = 0;
+    HttpResponse send(const HttpRequest& r) override {
+      HttpResponse res = inner.send(r);
+      if (!r.on_body || res.status != 200 || !r.url.ends_with(".tcx")) return res;
+      for (std::size_t i = 0; i < res.body.size(); i += 1000) {
+        ++pieces;
+        if (!r.on_body(res.body.data() + i, std::min<std::size_t>(1000, res.body.size() - i))) return {false, 0, "", "Could not save"};
+      }
+      res.body.clear();
+      return res;
+    }
+  } http;
+  http.inner.pinned = R"({"collection":{"routes":[{"id":5,"name":"Coast","updated_at":"x"}]}})";
+  RwgpsSync sync{http, st, lib};
+  sync.sync();
+  REQUIRE(sync.status().stage == RwgpsStatus::Stage::kDone);
+  CHECK(sync.status().added == 1);
+  CHECK(http.pieces > 1);
+  CHECK_FALSE(st.exists(RwgpsSync::kPartPath));
+  REQUIRE(lib.count() == 1);
+  const auto saved = st.read(lib.list()[0].path);
+  REQUIRE(saved);
+  CHECK(std::string(saved->begin(), saved->end()) == http.inner.tcx);
+}
+
+TEST_CASE("rwgps: a route too big for free memory is skipped, not read") {
+  MemStorage st;
+  sign_in(st);
+  RouteLibrary lib{st};
+  FakeRelay relay;
+  relay.pinned = R"({"collection":{"routes":[{"id":5,"name":"Coast","updated_at":"x"}]}})";
+  RwgpsSync sync{relay, st, lib};
+  std::size_t asked = 0;
+  sync.set_fits_in_memory([&](std::size_t n) {
+    asked = n;
+    return false;
+  });
+  sync.sync();
+  REQUIRE(sync.status().stage == RwgpsStatus::Stage::kDone);
+  CHECK(sync.status().failed == 1);
+  CHECK(asked == relay.tcx.size());
+  CHECK(lib.count() == 0);
+  CHECK_FALSE(st.exists(RwgpsSync::kPartPath));
+}
+
+TEST_CASE("rwgps: a ride stops a long download part way") {
+  MemStorage st;
+  sign_in(st);
+  RouteLibrary lib{st};
+  std::atomic<bool> cancel{false};
+  struct Streaming : HttpClient {
+    FakeRelay inner;
+    std::atomic<bool>* cancel = nullptr;
+    HttpResponse send(const HttpRequest& r) override {
+      HttpResponse res = inner.send(r);
+      if (!r.on_body || !r.url.ends_with(".tcx")) return res;
+      for (std::size_t i = 0; i < res.body.size(); i += 500) {
+        if (i > 0) *cancel = true;  // the ride starts after the first piece
+        if (!r.on_body(res.body.data() + i, std::min<std::size_t>(500, res.body.size() - i))) return {false, 0, "", "Stopped"};
+      }
+      res.body.clear();
+      return res;
+    }
+  } http;
+  http.cancel = &cancel;
+  http.inner.pinned = R"({"collection":{"routes":[{"id":5,"name":"Coast","updated_at":"x"}]}})";
+  RwgpsSync sync{http, st, lib};
+  sync.sync(&cancel);
+  CHECK(sync.status().stage == RwgpsStatus::Stage::kFailed);
+  CHECK(sync.status().message == "Stopped");
+  CHECK(lib.count() == 0);
+  CHECK_FALSE(st.exists(RwgpsSync::kPartPath));
+}

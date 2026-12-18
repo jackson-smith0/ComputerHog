@@ -6,16 +6,19 @@
 
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "platform/cc700pro/main/power.hpp"
 
 namespace hog::cc700 {
 namespace {
 
 const char* const TAG = "http";
-constexpr std::size_t kChunk = 2048;
-constexpr std::uint32_t kTaskStack = 10 * 1024;  // TLS handshakes need about 8 KB
+constexpr std::size_t kChunk = 8192;
+// TLS (about 8 KB), then the XML route reader and FAT writes on top.
+constexpr std::uint32_t kTaskStack = 16 * 1024;
 
 struct ClientDeleter {
   void operator()(esp_http_client* c) const {
@@ -27,8 +30,16 @@ using Client = std::unique_ptr<esp_http_client, ClientDeleter>;
 
 void task_main(void* arg) {
   std::unique_ptr<std::function<void()>> work(static_cast<std::function<void()>*>(arg));
-  (*work)();
+  {
+    // TLS at the idle clock is slow: full speed while the work runs.
+    const BoostScope boost(Boost::kSync);
+    (*work)();
+  }
   work.reset();
+  ESP_LOGI(TAG, "background work done: %u bytes of stack to spare, internal heap %u KB, PSRAM %u KB",
+           static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
   vTaskDelete(nullptr);
 }
 
@@ -68,6 +79,9 @@ HttpResponse EspHttpClient::send(const HttpRequest& req) {
   }
   esp_http_client_fetch_headers(c.get());
   res.status = esp_http_client_get_status_code(c.get());
+  // A 200 body may go straight to storage; error answers are short and kept for their text.
+  const bool stream = req.on_body && res.status == 200;
+  std::size_t got = 0;
   std::string chunk(kChunk, '\0');
   for (;;) {
     const int n = esp_http_client_read(c.get(), chunk.data(), static_cast<int>(chunk.size()));
@@ -76,11 +90,19 @@ HttpResponse EspHttpClient::send(const HttpRequest& req) {
       return res;
     }
     if (n == 0) break;
-    if (res.body.size() + static_cast<std::size_t>(n) > req.max_bytes) {
+    got += static_cast<std::size_t>(n);
+    if (got > req.max_bytes) {
       res.error = "Too large";
       return res;
     }
-    res.body.append(chunk.data(), static_cast<std::size_t>(n));
+    if (stream) {
+      if (!req.on_body(chunk.data(), static_cast<std::size_t>(n))) {
+        res.error = "Could not save";
+        return res;
+      }
+    } else {
+      res.body.append(chunk.data(), static_cast<std::size_t>(n));
+    }
   }
   if (!esp_http_client_is_complete_data_received(c.get())) {
     res.error = "Connection dropped";
