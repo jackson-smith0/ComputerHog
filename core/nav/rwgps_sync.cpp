@@ -201,8 +201,9 @@ std::set<std::string> RwgpsSync::fresh_paths() {
 }
 
 void RwgpsSync::mark_seen(const std::string& path) {
+  const std::lock_guard<std::mutex> lock(files_mu_);  // a sync may be adding a route meanwhile
   const auto text = read_text(st_, kRoutesFile);
-  if (!text || busy()) return;
+  if (!text) return;
   std::vector<SyncedRoute> routes = parse_synced_routes(*text);
   bool changed = false;
   for (SyncedRoute& s : routes) {
@@ -333,22 +334,33 @@ void RwgpsSync::sync(const std::atomic<bool>* cancel) {
       continue;
     }
     const bool update = it != known.end() && st_.exists(it->path);
-    const std::string path = update ? it->path : lib_.unique_path(course->name, CourseFormat::kTcx);
-    if (!st_.write_atomic(path, {data, tcx.body.size()})) {
+    std::optional<std::string> saved;
+    if (update) {
+      if (st_.write_atomic(it->path, {data, tcx.body.size()})) saved = it->path;
+    } else {
+      saved = lib_.save_new(course->name, CourseFormat::kTcx, {data, tcx.body.size()});
+    }
+    if (!saved) {
       fail("Could not save " + s.current);
       return;
     }
-    if (it == known.end()) {
-      known.push_back({p.id, p.updated_at, path, true});
-      ++s.added;
-    } else {
-      it->updated_at = p.updated_at;
-      it->path = path;
-      it->fresh = true;
-      ++(update ? s.updated : s.added);
+    ++(update ? s.updated : s.added);
+    // Saved after each route, so a dropped connection keeps what already came down. Read
+    // again first: the rider may have opened or deleted a route meanwhile (mark_seen).
+    {
+      const std::lock_guard<std::mutex> lock(files_mu_);
+      std::vector<SyncedRoute> now;
+      if (const auto text = read_text(st_, kRoutesFile)) now = parse_synced_routes(*text);
+      auto here = std::find_if(now.begin(), now.end(), [&](const SyncedRoute& k) { return k.id == p.id; });
+      if (here == now.end()) {
+        now.push_back({p.id, p.updated_at, *saved, true});
+      } else {
+        here->updated_at = p.updated_at;
+        here->path = *saved;
+        here->fresh = true;
+      }
+      st_.write_atomic(kRoutesFile, bytes_of(write_synced_routes(now)));
     }
-    // Saved after each route, so a dropped connection keeps what already came down.
-    st_.write_atomic(kRoutesFile, bytes_of(write_synced_routes(known)));
     ++s.done;
     set(s);
   }

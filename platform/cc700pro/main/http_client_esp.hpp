@@ -7,8 +7,8 @@
 
 namespace hog::cc700 {
 
-// HttpClient over esp_http_client: HTTPS checked against the certificate bundle, GET redirects
-// followed. Blocking; call it from a background task (run_in_background), never the UI loop.
+// HttpClient over esp_http_client: HTTPS checked against the certificate bundle; redirects are
+// not followed (the relay sends none). Blocking; call it from a background task (run_in_background), never the UI loop.
 class EspHttpClient : public HttpClient {
  public:
   HttpResponse send(const HttpRequest& r) override;

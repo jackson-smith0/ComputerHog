@@ -14,7 +14,6 @@ namespace hog::cc700 {
 namespace {
 
 const char* const TAG = "http";
-constexpr int kMaxRedirects = 5;
 constexpr std::size_t kChunk = 2048;
 constexpr std::uint32_t kTaskStack = 10 * 1024;  // TLS handshakes need about 8 KB
 
@@ -25,10 +24,6 @@ struct ClientDeleter {
   }
 };
 using Client = std::unique_ptr<esp_http_client, ClientDeleter>;
-
-bool is_redirect(int status) {
-  return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
-}
 
 void task_main(void* arg) {
   std::unique_ptr<std::function<void()>> work(static_cast<std::function<void()>*>(arg));
@@ -57,28 +52,22 @@ HttpResponse EspHttpClient::send(const HttpRequest& req) {
     return res;
   }
   for (const auto& [name, value] : req.headers) esp_http_client_set_header(c.get(), name.c_str(), value.c_str());
-  for (int hop = 0;; ++hop) {
-    const esp_err_t err = esp_http_client_open(c.get(), post ? static_cast<int>(req.body.size()) : 0);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "open: %s", esp_err_to_name(err));
-      res.error = "No connection";
-      return res;
-    }
-    if (post && !req.body.empty() &&
-        esp_http_client_write(c.get(), req.body.data(), static_cast<int>(req.body.size())) !=
-            static_cast<int>(req.body.size())) {
-      res.error = "Connection dropped";
-      return res;
-    }
-    esp_http_client_fetch_headers(c.get());
-    res.status = esp_http_client_get_status_code(c.get());
-    if (post || !is_redirect(res.status)) break;
-    if (hop >= kMaxRedirects || esp_http_client_set_redirection(c.get()) != ESP_OK) {
-      res.error = "Too many redirects";
-      return res;
-    }
-    esp_http_client_close(c.get());
+  // No redirects: the relay never sends one, and following one would carry the
+  // Authorization header to another host.
+  const esp_err_t err = esp_http_client_open(c.get(), post ? static_cast<int>(req.body.size()) : 0);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "open: %s", esp_err_to_name(err));
+    res.error = "No connection";
+    return res;
   }
+  if (post && !req.body.empty() &&
+      esp_http_client_write(c.get(), req.body.data(), static_cast<int>(req.body.size())) !=
+          static_cast<int>(req.body.size())) {
+    res.error = "Connection dropped";
+    return res;
+  }
+  esp_http_client_fetch_headers(c.get());
+  res.status = esp_http_client_get_status_code(c.get());
   std::string chunk(kChunk, '\0');
   for (;;) {
     const int n = esp_http_client_read(c.get(), chunk.data(), static_cast<int>(chunk.size()));

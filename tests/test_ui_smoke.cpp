@@ -3473,3 +3473,36 @@ TEST_CASE("ui: a route coming from the phone keeps the display lit until it is d
   app.tick(now + 61000);
   CHECK(app.asleep());
 }
+
+TEST_CASE("ui: the sync on opening Routes gives up quietly away from saved Wi-Fi") {
+  make_display();
+  hog::MemStorage st;
+  save_wifi(st);
+  save_rwgps(st);
+  hog::RouteLibrary lib{st};
+  hog::FakeWifiRadio radio;
+  radio.in_range.clear();  // out riding, far from home
+  hog::WifiManager wifi{radio, &st};
+  UiFakeRelay relay;
+  hog::RwgpsSync sync{relay, st, lib};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  app.set_wireless(&wifi, nullptr);
+  app.set_route_sync(&sync, run_now);
+  app.show_home();
+  app.open_routes();
+  CHECK(app.route_list()->sync_row().title == "Syncing...");
+  hog::Millis t = 0;
+  for (int i = 0; i < 21; ++i) wireless_second(app, radio, nullptr, t);
+  CHECK(app.route_list()->sync_row().title == "Sync Ride with GPS");
+  CHECK(app.route_list()->sync_row().sub == "Not synced yet");
+  CHECK(relay.seen.empty());
+  // Asked for by hand, the same says why.
+  press(app, hog::Key::kLap);  // round to the sync row (no routes)
+  app.route_list();
+  REQUIRE(app.route_list()->selected() == hog::RouteListScreen::kSync);
+  press(app, hog::Key::kStart);
+  for (int i = 0; i < 21; ++i) wireless_second(app, radio, nullptr, t);
+  CHECK(app.route_list()->sync_row().title == "Sync failed");
+  CHECK(app.route_list()->sync_row().sub == "No saved Wi-Fi network in range");
+}

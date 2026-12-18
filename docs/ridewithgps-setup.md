@@ -95,8 +95,12 @@ Ride with GPS tokens don't expire. The page keeps yours in the phone browser's s
 Anyone holding it could read and change your Ride with GPS account directly, without the relay. To
 end it, tap **Sign out** on the page (it revokes the token) or remove ComputerHog from your Ride with
 GPS account settings. A sign-in sent to the unit from the page is that same token, so signing out on
-the page also signs the unit out. The unit's own sign-in (typed on the unit) is a separate token;
-**Sign out** on the unit forgets it, and Ride with GPS's account settings can revoke it.
+the page also signs the unit out. The unit's own sign-in (typed on the unit) is a separate token.
+
+Either way the unit's token gives full access to your Ride with GPS account and does not expire.
+It sits in plain text in `rwgps.json` on the unit, which anyone can read in USB drive mode, so keep
+the unit as you would a signed-in phone. **Sign out** on the unit forgets the token there but does not
+revoke it with Ride with GPS.
 
 ## If something goes wrong
 

@@ -140,7 +140,8 @@ std::vector<Bytes> RouteReceiver::finish() {
   const auto bytes = st_.read(kPartPath);
   if (!bytes || bytes->size() != t_->size) return {fail(kWriteFailed)};
   std::string path;
-  if (t_->format == kFormatSettings || t_->format == kFormatPages || t_->format == kFormatRwgps) {
+  const bool config = t_->format == kFormatSettings || t_->format == kFormatPages || t_->format == kFormatRwgps;
+  if (config) {
     const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
     std::string why;
     if (!check_for(t_->format)(text, why)) {
@@ -153,9 +154,11 @@ std::vector<Bytes> RouteReceiver::finish() {
     path = t_->format == kFormatSettings ? "settings.json" : t_->format == kFormatPages ? "pages.json" : "rwgps.json";
   } else {
     if (!parse_course(*bytes, t_->name)) return {fail(kNotARoute)};
-    path = lib_.unique_path(t_->name, static_cast<CourseFormat>(t_->format));
+    const std::optional<std::string> saved = lib_.save_new(t_->name, static_cast<CourseFormat>(t_->format), *bytes);
+    if (!saved) return {fail(kWriteFailed)};
+    path = *saved;
   }
-  if (!st_.write_atomic(path, *bytes)) return {fail(kWriteFailed)};
+  if (config && !st_.write_atomic(path, *bytes)) return {fail(kWriteFailed)};
   const std::uint32_t received = t_->received;
   drop();
   received_ = path;

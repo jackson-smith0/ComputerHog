@@ -868,7 +868,10 @@ void App::open_routes() {
   // Synced when the list opens, if the rider wants that and a network is saved to sync over.
   const bool auto_sync = rwgps_account_ && rwgps_account_->auto_sync && !ride_open() && wifi_ != nullptr &&
                          !wifi_->saved().empty() && !rwgps_->busy() && rwgps_waiting_ == RwgpsWork::kNone;
-  if (auto_sync) start_rwgps(RwgpsWork::kSync, last_now_);
+  if (auto_sync) {
+    start_rwgps(RwgpsWork::kSync, last_now_);
+    rwgps_auto_ = true;  // away from home Wi-Fi this fails every time: say nothing then
+  }
   open_route_list(auto_sync || rwgps_->busy() ? 0 : RouteListScreen::kSync);
 }
 
@@ -1051,6 +1054,11 @@ void App::open_power_confirm() {
 void App::open_usb_drive() {
   const int row = static_cast<int>(SettingsItem::kUsbDrive);
   if (!usb_enter_ || ride_open()) return;
+  // The computer would take the eMMC away from a Ride with GPS sync still writing to it.
+  if (rwgps_ != nullptr && rwgps_->busy()) {
+    if (settings_) settings_->set_value(row, "Wait for the route sync");
+    return;
+  }
   if (!usb_enter_()) {
     if (settings_) settings_->set_value(row, "Failed");
     return;
@@ -2246,6 +2254,7 @@ void App::start_rwgps(RwgpsWork what, Millis now) {
   rwgps_->begin(what == RwgpsWork::kSync ? RwgpsStatus::Stage::kSyncing : RwgpsStatus::Stage::kSigningIn);
   rwgps_seen_ = rwgps_->status().stage;
   rwgps_waiting_ = what;
+  rwgps_auto_ = false;  // the caller sets it for the sync on opening Routes
   rwgps_since_ = now;
   rwgps_cancel_ = false;
   if (!wifi_->is_open()) wifi_->open();
@@ -2280,10 +2289,15 @@ void App::rwgps_upkeep(Millis now) {
     } else if (now - rwgps_since_ >= kSyncJoinMs) {
       rwgps_waiting_ = RwgpsWork::kNone;
       rwgps_password_.clear();
-      RwgpsStatus st;
-      st.stage = RwgpsStatus::Stage::kFailed;
-      st.message = "No saved Wi-Fi network in range";
-      rwgps_->show(st);
+      if (rwgps_auto_) {
+        rwgps_->show(RwgpsStatus{});  // the row goes back to "Last synced ..."
+        rwgps_seen_ = RwgpsStatus::Stage::kIdle;
+      } else {
+        RwgpsStatus st;
+        st.stage = RwgpsStatus::Stage::kFailed;
+        st.message = "No saved Wi-Fi network in range";
+        rwgps_->show(st);
+      }
     }
   }
   const RwgpsStatus st = rwgps_->status();
@@ -2380,7 +2394,7 @@ void App::choose_rwgps(int pick, Millis now) {
     if (rwgps_->busy() && rwgps_waiting_ == RwgpsWork::kNone) return;
     rwgps_waiting_ = RwgpsWork::kNone;
     rwgps_->sign_out();
-    rwgps_->clear_result();
+    rwgps_->show(RwgpsStatus{});
     rwgps_seen_ = RwgpsStatus::Stage::kIdle;
     open_rwgps();
   }

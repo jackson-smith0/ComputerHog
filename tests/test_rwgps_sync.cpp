@@ -206,3 +206,29 @@ TEST_CASE("rwgps: login posts email and password to the relay and saves only the
   sync.sign_out();
   CHECK_FALSE(sync.account().has_value());
 }
+
+TEST_CASE("rwgps: a route opened while a sync runs stays seen") {
+  MemStorage st;
+  sign_in(st);
+  RouteLibrary lib{st};
+  FakeRelay relay;
+  relay.pinned = R"({"collection":{"routes":[{"id":1,"name":"A","updated_at":"x"},{"id":2,"name":"B","updated_at":"x"}]}})";
+  RwgpsSync sync{relay, st, lib};
+  // The rider opens the first route's details while the second is coming down.
+  struct Hook : HttpClient {
+    FakeRelay& inner;
+    RwgpsSync* sync = nullptr;
+    explicit Hook(FakeRelay& r) : inner(r) {}
+    HttpResponse send(const HttpRequest& r) override {
+      if (r.url.ends_with("/2.tcx")) {
+        for (const std::string& p : sync->fresh_paths()) sync->mark_seen(p);
+      }
+      return inner.send(r);
+    }
+  } hook{relay};
+  RwgpsSync hooked{hook, st, lib};
+  hook.sync = &hooked;
+  hooked.sync();
+  REQUIRE(hooked.status().stage == RwgpsStatus::Stage::kDone);
+  CHECK(hooked.fresh_paths().size() == 1);  // only the second one is still New
+}

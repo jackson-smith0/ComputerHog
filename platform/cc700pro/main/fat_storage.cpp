@@ -64,6 +64,7 @@ std::string FatStorage::full(std::string_view path, bool make_parent) {
 }
 
 bool FatStorage::append(std::string_view path, std::span<const std::uint8_t> data) {
+  const std::lock_guard<std::recursive_mutex> lock(mu_);
   std::FILE* f = std::fopen(full(path, true).c_str(), "ab");
   if (!f) return false;
   const bool ok = write_all(f, data);
@@ -72,6 +73,7 @@ bool FatStorage::append(std::string_view path, std::span<const std::uint8_t> dat
 
 bool FatStorage::write_at(std::string_view path, std::size_t offset,
                           std::span<const std::uint8_t> data) {
+  const std::lock_guard<std::recursive_mutex> lock(mu_);
   std::FILE* f = std::fopen(full(path, false).c_str(), "r+b");
   if (!f) return false;
   const bool ok = std::fseek(f, static_cast<long>(offset), SEEK_SET) == 0 && write_all(f, data);
@@ -79,6 +81,7 @@ bool FatStorage::write_at(std::string_view path, std::size_t offset,
 }
 
 bool FatStorage::sync(std::string_view path) {
+  const std::lock_guard<std::recursive_mutex> lock(mu_);
   const int fd = ::open(full(path, false).c_str(), O_RDWR);
   if (fd < 0) return false;
   const bool ok = ::fsync(fd) == 0;
@@ -86,10 +89,12 @@ bool FatStorage::sync(std::string_view path) {
 }
 
 bool FatStorage::truncate(std::string_view path, std::size_t size) {
+  const std::lock_guard<std::recursive_mutex> lock(mu_);
   return ::truncate(full(path, false).c_str(), static_cast<off_t>(size)) == 0;
 }
 
 std::optional<std::vector<std::uint8_t>> FatStorage::read(std::string_view path) {
+  const std::lock_guard<std::recursive_mutex> lock(mu_);
   std::FILE* f = std::fopen(full(path, false).c_str(), "rb");
   if (!f) return std::nullopt;
   std::vector<std::uint8_t> out;
@@ -104,6 +109,7 @@ std::optional<std::vector<std::uint8_t>> FatStorage::read(std::string_view path)
 
 std::optional<std::vector<std::uint8_t>> FatStorage::read_at(std::string_view path,
                                                              std::size_t offset, std::size_t len) {
+  const std::lock_guard<std::recursive_mutex> lock(mu_);
   std::FILE* f = std::fopen(full(path, false).c_str(), "rb");
   if (!f) return std::nullopt;
   std::vector<std::uint8_t> out;
@@ -121,12 +127,14 @@ std::optional<std::vector<std::uint8_t>> FatStorage::read_at(std::string_view pa
 }
 
 std::optional<std::size_t> FatStorage::size(std::string_view path) {
+  const std::lock_guard<std::recursive_mutex> lock(mu_);
   struct stat st {};
   if (::stat(full(path, false).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return std::nullopt;
   return static_cast<std::size_t>(st.st_size);
 }
 
 bool FatStorage::write_atomic(std::string_view path, std::span<const std::uint8_t> data) {
+  const std::lock_guard<std::recursive_mutex> lock(mu_);
   const std::string dst = full(path, true);
   const std::string tmp = dst + ".tmp";
   const std::string old = dst + ".old";
@@ -149,6 +157,7 @@ bool FatStorage::write_atomic(std::string_view path, std::span<const std::uint8_
 }
 
 bool FatStorage::rename(std::string_view from, std::string_view to) {
+  const std::lock_guard<std::recursive_mutex> lock(mu_);
   const std::string src = full(from, false);
   const std::string dst = full(to, true);
   if (!is_file(src)) return false;
@@ -157,6 +166,7 @@ bool FatStorage::rename(std::string_view from, std::string_view to) {
 }
 
 bool FatStorage::remove(std::string_view path) {
+  const std::lock_guard<std::recursive_mutex> lock(mu_);
   const std::string p = full(path, false);
   const bool ok = is_file(p) && std::remove(p.c_str()) == 0;
   // Leftovers of an interrupted write_atomic go with the file, so they cannot come back as it.
@@ -165,9 +175,13 @@ bool FatStorage::remove(std::string_view path) {
   return ok;
 }
 
-bool FatStorage::exists(std::string_view path) { return is_file(full(path, false)); }
+bool FatStorage::exists(std::string_view path) {
+  const std::lock_guard<std::recursive_mutex> lock(mu_);
+  return is_file(full(path, false));
+}
 
 std::vector<std::string> FatStorage::list(std::string_view dir) {
+  const std::lock_guard<std::recursive_mutex> lock(mu_);
   std::vector<std::string> out;
   std::string d = root_ + "/" + std::string(dir);
   DIR* h = ::opendir(d.c_str());

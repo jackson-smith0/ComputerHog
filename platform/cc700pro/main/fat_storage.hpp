@@ -1,5 +1,6 @@
 #pragma once
 
+#include <mutex>
 #include <string>
 
 #include "hal/storage.hpp"
@@ -10,7 +11,8 @@ namespace hog {
 // FAT cannot rename over an existing file, so write_atomic swaps through "<name>.old": a power
 // cut in the middle leaves the new file as "<name>.tmp" next to "<name>.old", and the next access
 // finishes the swap. list() leaves those two suffixes out, and remove() deletes them with the
-// file. Also builds on the host, where tests run it.
+// file. Every call holds one lock, so the UI and a background task (the Ride with GPS sync) can
+// share it: a reader never meets a write_atomic half way. Also builds on the host, where tests run it.
 class FatStorage : public Storage {
  public:
   explicit FatStorage(std::string root);
@@ -33,6 +35,7 @@ class FatStorage : public Storage {
   // The full path, after finishing an interrupted write_atomic of it.
   std::string full(std::string_view path, bool make_parent);
   std::string root_;
+  std::recursive_mutex mu_;
 };
 
 }  // namespace hog

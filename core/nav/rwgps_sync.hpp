@@ -63,7 +63,6 @@ class RwgpsSync {
  public:
   static constexpr const char* kAccountFile = "rwgps.json";
   static constexpr const char* kRoutesFile = "rwgps_routes.json";
-  static constexpr const char* kPartPath = "routes/rwgps.part";
   static constexpr std::size_t kMaxRoutes = 100;  // pinned routes looked at, at most
 
   RwgpsSync(HttpClient& http, Storage& st, RouteLibrary& lib) : http_(http), st_(st), lib_(lib) {}
@@ -100,7 +99,8 @@ class RwgpsSync {
   HttpClient& http_;
   Storage& st_;
   RouteLibrary& lib_;
-  mutable std::mutex mu_;
+  mutable std::mutex mu_;   // status_
+  std::mutex files_mu_;      // rwgps_routes.json, between the sync and the screen
   RwgpsStatus status_;
 };
 

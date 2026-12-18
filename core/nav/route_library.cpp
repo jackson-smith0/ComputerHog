@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <mutex>
 
 namespace hog {
 namespace {
@@ -91,6 +92,15 @@ std::optional<Course> RouteLibrary::load(const std::string& path) {
   if (!bytes) return std::nullopt;
   const std::size_t slash = path.rfind('/');
   return parse_course(*bytes, stem(slash == std::string::npos ? path : path.substr(slash + 1)));
+}
+
+std::optional<std::string> RouteLibrary::save_new(std::string_view name, CourseFormat f,
+                                                  std::span<const std::uint8_t> bytes) {
+  static std::mutex mu;
+  const std::lock_guard<std::mutex> lock(mu);
+  std::string path = unique_path(name, f);
+  if (!st_.write_atomic(path, bytes)) return std::nullopt;
+  return path;
 }
 
 std::string RouteLibrary::unique_path(std::string_view name, CourseFormat f) {

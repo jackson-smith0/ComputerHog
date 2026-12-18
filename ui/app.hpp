@@ -444,6 +444,7 @@ class App {
   std::optional<RwgpsAccount> rwgps_account_;  // as last read
   RwgpsWork rwgps_waiting_ = RwgpsWork::kNone;  // waiting for Wi-Fi
   Millis rwgps_since_ = 0;
+  bool rwgps_auto_ = false;  // the waiting sync started by itself on opening Routes
   RwgpsStatus::Stage rwgps_seen_ = RwgpsStatus::Stage::kIdle;
   std::atomic<bool> rwgps_cancel_{false};
   int rwgps_step_ = 0;  // on the keyboard: 0 relay, 1 email, 2 password
