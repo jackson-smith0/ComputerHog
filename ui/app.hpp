@@ -13,6 +13,8 @@
 #include "core/net/wifi_manager.hpp"
 #include "core/sensors/sensor_manager.hpp"
 #include "core/settings/settings_file.hpp"
+#include "core/transfer/phone_link.hpp"
+#include "core/transfer/phone_pairing.hpp"
 #include "hal/backlight.hpp"
 #include "hal/buzzer.hpp"
 #include "hal/input.hpp"
@@ -60,7 +62,11 @@ enum class AppMode {
   kUpdates,
   kUsbDrive,
   kPageEdit,  // editing the data pages (PageEditor)
-  kZones      // Settings > Zones
+  kZones,     // Settings > Zones
+  kPhone,        // Settings > Phone: pair, and the paired phones
+  kPhonePair,    // the pairing code
+  kPhonePaired,  // "Paired"
+  kPhoneForget   // "Forget iPhone?"
 };
 
 // Options of the ride menu, in order.
@@ -68,7 +74,8 @@ enum class RideMenuItem { kEditScreen, kRoutes, kSensors, kBrightness, kTheme, k
 
 // Rows of the settings list, in order.
 enum class SettingsItem {
-  kBrightness, kTheme, kDataScreens, kZones, kDateTime, kSensors, kWifi, kUpdates, kUsbDrive, kTurnOff
+  kBrightness, kTheme, kDataScreens, kZones, kDateTime, kSensors, kWifi, kPhone, kUpdates, kUsbDrive,
+  kTurnOff
 };
 
 // Rows of the date and time page, in order.
@@ -115,6 +122,15 @@ class App {
   ZonesScreen* zones_screen() { return zones_screen_.get(); }
   // The Bluetooth sensors (may be null: the Sensors entries then do nothing).
   void set_sensors(SensorManager* sensors) { sensors_ = sensors; }
+  // The phone link (both may be null: Settings > Phone then does nothing). `unit_name` is what
+  // the phone sees in its Bluetooth list ("ComputerHog 4F2A").
+  void set_phone(PhonePairing* pairing, const PhoneLink* link, std::function<std::string()> unit_name);
+  // Settings > Phone.
+  void open_phone();
+  // Opens pairing with a new code and shows it (Settings > Phone > Pair a phone or computer).
+  void open_phone_pairing(Millis now);
+  // A phone paired just now (PhoneLink::Result::paired): "Paired" if the code is on screen.
+  void phone_paired(const std::string& name);
   // The paired sensors with their state, and "Add sensor", over the current screen. Opened
   // from the settings or the ride menu; closing goes back to the screen under it.
   // `initial` is the sensor highlighted (default: the "+" to add one).
@@ -306,6 +322,13 @@ class App {
   // while an update is being written.
   void wireless_upkeep();
   bool on_wireless_page() const;
+  bool phone_mode() const;
+  void handle_phone(ButtonEvent e, Millis now);
+  void choose_phone(int pick, Millis now);
+  std::string phone_value() const;
+  // Draws the Phone page again if what it shows changed (`force`: always).
+  void show_phone_page(bool force);
+  void phone_upkeep();
 
   RideEngine& engine_;
   ThemeMode theme_;
@@ -381,6 +404,12 @@ class App {
   // Mid-ride the sensor screens close by themselves after this long without input.
   static constexpr Millis kSensorIdleCloseMs = 30000;
   Millis choice_input_at_ = 0;
+  PhonePairing* pairing_ = nullptr;
+  const PhoneLink* phone_link_ = nullptr;
+  std::function<std::string()> unit_name_;
+  std::uint32_t phone_seen_ = 0;               // PhonePairing::revision() when the page was drawn
+  std::optional<std::string> phone_connected_;  // the phone connected when the page was drawn
+  int phone_forget_ = -1;
   std::optional<Millis> received_since_;
 };
 

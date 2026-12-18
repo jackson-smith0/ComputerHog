@@ -16,6 +16,7 @@
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -48,10 +49,13 @@ extern "C" {
 #include "core/ride/ride_engine.hpp"
 #include "core/sensors/sensor_manager.hpp"
 #include "core/settings/settings_file.hpp"
+#include "core/transfer/phone_link.hpp"
+#include "core/transfer/phone_pairing.hpp"
 #include "core/transfer/ride_index.hpp"
 #include "hal/buzzer.hpp"
 #include "hal/mem_storage.hpp"
 #include "platform/cc700pro/main/ble_nimble.hpp"
+#include "platform/cc700pro/main/ble_phone.hpp"
 #include "platform/cc700pro/main/buzzer_sounds.hpp"
 #include "platform/cc700pro/main/device_inputs.hpp"
 #include "platform/cc700pro/main/fat_storage.hpp"
@@ -59,6 +63,7 @@ extern "C" {
 #include "platform/cc700pro/main/power.hpp"
 #include "platform/cc700pro/main/wifi_esp.hpp"
 #include "ui/app.hpp"
+#include "ui/config_checks.hpp"
 #include "ui/layout.hpp"
 #include "ui/map_layer.hpp"
 #include "ui/pages_file.hpp"
@@ -416,6 +421,13 @@ extern "C" void app_main(void) {
     }
   });
   app.set_sensors(&sensors);
+  // The phone link: the phone page sends routes, settings and pages and pulls rides over
+  // Bluetooth, once paired (Settings > Phone). Paired phones are in phones.json.
+  hog::PhonePairing phones{storage.get(), [] { return esp_random(); }};
+  for (const std::string& e : phones.load()) ESP_LOGW(TAG, "phones.json: %s", e.c_str());
+  hog::cc700::NimblePhoneRadio phone_radio;
+  hog::PhoneLink phone{phone_radio, *storage, routes, index, hog::device_config_checks(), &phones};
+  app.set_phone(&phones, &phone, [&phone_radio] { return phone_radio.name(); });
   // Wi-Fi is off until the Wi-Fi or Updates page opens it.
   hog::cc700::EspWifiRadio wifi_radio;
   hog::WifiManager wifi{wifi_radio, storage.get()};
@@ -537,6 +549,25 @@ extern "C" void app_main(void) {
     }
 
     sensors.poll(now);
+    // In USB drive mode the computer has the eMMC: the phone link leaves it alone.
+    if (!usb_msc_active()) {
+      const hog::PhoneLink::Result r = phone.poll(now);
+      if (r.paired) {
+        ESP_LOGI(TAG, "paired with %s", r.paired->c_str());
+        app.phone_paired(*r.paired);
+      }
+      if (r.received) {
+        ESP_LOGI(TAG, "received %s from the phone", r.received->c_str());
+        if (*r.received == "pages.json") {
+          app.pages_received(hog::parse_pages_json(text_of(*storage, "pages.json")).configs, now);
+        } else if (*r.received == "settings.json") {
+          app.config_received(*r.received, now);
+        } else {
+          app.route_received(*r.received);
+        }
+      }
+      if (!r.synced.empty()) app.rides_synced(r.synced, now);
+    }
 
 #if HOG_TEST_SOUNDS
     if (!scan_started && helper_alive_at >= 0 && now - helper_alive_at >= 5000) {

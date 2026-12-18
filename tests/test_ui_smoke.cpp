@@ -16,6 +16,7 @@
 #include "nav_fixtures.hpp"
 #include "core/ride/ride_engine.hpp"
 #include "core/util/geo.hpp"
+#include "core/transfer/phone_link.hpp"
 #include "hal/fake_ble_central.hpp"
 #include "hal/mem_storage.hpp"
 #include "ui/app.hpp"
@@ -1258,7 +1259,7 @@ TEST_CASE("ui: settings change brightness and theme and report them") {
   app.open_settings();
   REQUIRE(app.mode() == hog::AppMode::kSettings);
   const hog::SettingsScreen* s = app.settings_screen();
-  REQUIRE(s->row_count() == 10);
+  REQUIRE(s->row_count() == 11);
   CHECK(s->label(0) == "Brightness");
   CHECK(s->value(0) == "80%");
   CHECK(s->value(1) == "Dark");
@@ -1271,10 +1272,12 @@ TEST_CASE("ui: settings change brightness and theme and report them") {
   CHECK(s->label(5) == "Sensors");  // Routes moved to the home screen
   CHECK(s->label(6) == "Wi-Fi");
   CHECK(s->value(6) == "Not available");
-  CHECK(s->label(7) == "Updates");
-  CHECK(s->label(8) == "USB drive");
-  CHECK(s->value(8) == "Not here");  // no USB drive mode in tests
-  CHECK(s->label(9) == "Turn off");
+  CHECK(s->label(7) == "Phone");
+  CHECK(s->value(7) == "Not available");
+  CHECK(s->label(8) == "Updates");
+  CHECK(s->label(9) == "USB drive");
+  CHECK(s->value(9) == "Not here");  // no USB drive mode in tests
+  CHECK(s->label(10) == "Turn off");
   lv_refr_now(nullptr);
 
   press(app, hog::Key::kStart);  // 80 -> 100
@@ -1832,8 +1835,8 @@ TEST_CASE("ui: Updates checks GitHub, downloads and offers a restart") {
   app.set_wireless(&wifi, &up);
   app.show_home();
   app.open_settings();
-  CHECK(app.settings_screen()->value(7) == "v0.4.0");
-  for (int i = 0; i < 7; ++i) press(app, hog::Key::kLap);
+  CHECK(app.settings_screen()->value(8) == "v0.4.0");
+  for (int i = 0; i < 8; ++i) press(app, hog::Key::kLap);
   press(app, hog::Key::kStart);  // Updates
   REQUIRE(app.mode() == hog::AppMode::kUpdates);
   CHECK(app.choice_screen()->subtitle() == "Running v0.4.0, no Wi-Fi");
@@ -3060,4 +3063,113 @@ TEST_CASE("ui: buzzer plays the route alert off course, never a turn sound for i
     }
   }
   CHECK(alerts >= 1);
+}
+
+namespace {
+
+// A phone that connects and sends PAIR when told to.
+struct PhoneRadioStub : hog::PhoneRadio {
+  std::vector<hog::PhoneRadioEvent> in;
+  std::vector<std::vector<std::uint8_t>> sent;
+  void pair(std::uint32_t code, std::uint8_t key_fill, const std::string& name) {
+    hog::PhoneRadioEvent c;
+    c.kind = hog::PhoneRadioEvent::Kind::kConnected;
+    c.mtu = 247;
+    in.push_back(c);
+    hog::PhoneRadioEvent p;
+    p.kind = hog::PhoneRadioEvent::Kind::kControl;
+    p.data = {0x0A};
+    for (int i = 0; i < 4; ++i) p.data.push_back(static_cast<std::uint8_t>(code >> (8 * i)));
+    p.data.insert(p.data.end(), 16, key_fill);
+    p.data.push_back(static_cast<std::uint8_t>(name.size()));
+    p.data.insert(p.data.end(), name.begin(), name.end());
+    in.push_back(p);
+  }
+  void set_advertising(Advertise) override {}
+  void poll(std::vector<hog::PhoneRadioEvent>& out) override {
+    for (auto& e : in) out.push_back(std::move(e));
+    in.clear();
+  }
+  void notify(bool, std::span<const std::uint8_t> b) override { sent.emplace_back(b.begin(), b.end()); }
+  std::size_t queued() const override { return 0; }
+};
+
+bool ok_config(std::string_view, std::string&) { return true; }
+
+}  // namespace
+
+TEST_CASE("ui: Settings > Phone pairs with a code, lists the phone and forgets it") {
+  hog::MemStorage st;
+  hog::RouteLibrary lib{st};
+  hog::RideIndex idx{st};
+  std::uint32_t next_code = 482913;
+  hog::PhonePairing pairing{&st, [&] { return next_code; }};
+  PhoneRadioStub radio;
+  hog::PhoneLink link{radio, st, lib, idx, hog::ConfigChecks{ok_config, ok_config}, &pairing};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  app.set_phone(&pairing, &link, [] { return std::string("ComputerHog 4F2A"); });
+  app.show_home();
+  app.open_settings();
+  const int row = static_cast<int>(hog::SettingsItem::kPhone);
+  CHECK(app.settings_screen()->label(row) == "Phone");
+  CHECK(app.settings_screen()->value(row) == "Not paired");
+  for (int i = 0; i < row; ++i) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kPhone);
+  CHECK(app.choice_screen()->option_count() == 2);  // Pair, Close
+
+  // Pair: the code is shown while pairing is open.
+  press(app, hog::Key::kStart, hog::Press::kShort, 1000);
+  REQUIRE(app.mode() == hog::AppMode::kPhonePair);
+  CHECK(pairing.is_open());
+  CHECK(app.choice_screen()->body() == "482 913");
+
+  // Three wrong codes: a new one is shown.
+  next_code = 7;
+  for (int i = 0; i < 3; ++i) radio.pair(111111, 1, "iPhone");
+  link.poll(2000);
+  app.tick(2000);
+  REQUIRE(app.mode() == hog::AppMode::kPhonePair);
+  CHECK(app.choice_screen()->body() == "000 007");
+
+  // The right one: "Paired", then the Phone page lists it as connected.
+  radio.pair(7, 1, "iPhone");
+  const hog::PhoneLink::Result r = link.poll(3000);
+  REQUIRE(r.paired);
+  app.phone_paired(*r.paired);
+  CHECK(app.mode() == hog::AppMode::kPhonePaired);
+  press(app, hog::Key::kStart, hog::Press::kShort, 3000);
+  REQUIRE(app.mode() == hog::AppMode::kPhone);
+  REQUIRE(app.choice_screen()->option_count() == 3);
+  CHECK(app.choice_screen()->option_text(1) == "iPhone");
+  CHECK(app.choice_screen()->option_detail(1) == "Connected");
+
+  // Forget: Keep is first; Forget removes it.
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kPhoneForget);
+  CHECK(app.choice_screen()->selected() == 0);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kPhone);
+  CHECK(pairing.phones().empty());
+  CHECK(app.choice_screen()->option_count() == 2);
+
+  // A code left alone runs out after 2 minutes: back to the Phone page.
+  press(app, hog::Key::kStart, hog::Press::kShort, 10000);
+  REQUIRE(app.mode() == hog::AppMode::kPhonePair);
+  link.poll(10000 + hog::PhonePairing::kCodeMs);
+  app.tick(10000 + hog::PhonePairing::kCodeMs);
+  CHECK(app.mode() == hog::AppMode::kPhone);
+  CHECK_FALSE(pairing.is_open());
+
+  // Lap cancels the code; a long Lap leaves the Phone page for the settings.
+  press(app, hog::Key::kStart, hog::Press::kShort, 200000);
+  REQUIRE(pairing.is_open());
+  press(app, hog::Key::kLap);
+  CHECK(app.mode() == hog::AppMode::kPhone);
+  CHECK_FALSE(pairing.is_open());
+  press(app, hog::Key::kLap, hog::Press::kLong);
+  CHECK(app.mode() == hog::AppMode::kSettings);
 }

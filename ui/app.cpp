@@ -181,6 +181,12 @@ void App::handle(ButtonEvent e, Millis now) {
     case AppMode::kPageEdit:
       handle_page_edit(e, now);
       break;
+    case AppMode::kPhone:
+    case AppMode::kPhonePair:
+    case AppMode::kPhonePaired:
+    case AppMode::kPhoneForget:
+      handle_phone(e, now);
+      break;
     case AppMode::kZones:
       if (e.key == Key::kLap && e.press == Press::kLong) {
         close_zones();
@@ -316,6 +322,9 @@ void App::choose_setting(int row, Millis /*now*/) {
       break;
     case SettingsItem::kWifi:
       open_wifi();
+      break;
+    case SettingsItem::kPhone:
+      open_phone();
       break;
     case SettingsItem::kUpdates:
       open_updates();
@@ -713,6 +722,12 @@ void App::choose(int pick, Millis now) {
     case AppMode::kUpdates:
       choose_update(pick);
       break;
+    case AppMode::kPhone:
+    case AppMode::kPhonePair:
+    case AppMode::kPhonePaired:
+    case AppMode::kPhoneForget:
+      choose_phone(pick, now);
+      break;
     default:
       break;
   }
@@ -755,6 +770,7 @@ void App::show_base() {
       break;
     case Base::kSettings:
       settings_->set_value(static_cast<int>(SettingsItem::kWifi), wifi_value());
+      settings_->set_value(static_cast<int>(SettingsItem::kPhone), phone_value());
       settings_->set_value(static_cast<int>(SettingsItem::kSensors), sensors_value(true));
       settings_->set_value(static_cast<int>(SettingsItem::kDateTime), local_.zone_label());
       settings_->set_value(static_cast<int>(SettingsItem::kDataScreens), data_screens_value());
@@ -815,6 +831,7 @@ void App::open_settings() {
       {LV_SYMBOL_BELL, "Date and time", local_.zone_label()},
       {LV_SYMBOL_BLUETOOTH, "Sensors", sensors_value(true)},
       {LV_SYMBOL_WIFI, "Wi-Fi", wifi_value()},
+      {LV_SYMBOL_CALL, "Phone", phone_value()},
       {LV_SYMBOL_DOWNLOAD, "Updates", updater_ != nullptr ? updater_->running_version() : "Not available"},
       {LV_SYMBOL_USB, "USB drive", usb_enter_ ? "Copy maps" : "Not here"},
       {LV_SYMBOL_POWER, "Turn off", ""},
@@ -1666,6 +1683,7 @@ void App::tick(Millis now) {
   }
   if (mode_ == AppMode::kWifi || mode_ == AppMode::kUpdates) show_wireless_page(false);
   wireless_upkeep();
+  phone_upkeep();
   // While leading the rider to the route the banner points there, and the route stays quiet.
   const int beeps = lead_in(now) ? 0 : prompter_.update(engine_.snapshot(), now);
   if (beeps > 0) play(nav_sound(beeps, prompter_.prompt().alert));
@@ -1707,6 +1725,10 @@ void App::refresh() {
   screen_.status_bar().set_wifi(joined);
   if (home_) home_->status_bar().set_wifi(joined);
   if (settings_) settings_->status_bar().set_wifi(joined);
+  const bool phone = phone_link_ != nullptr && phone_link_->phone().has_value();
+  screen_.status_bar().set_phone(phone);
+  if (home_) home_->status_bar().set_phone(phone);
+  if (settings_) settings_->status_bar().set_phone(phone);
   if (mode_ == AppMode::kRide) screen_.update(s);
   if (mode_ == AppMode::kHome) home_->update(s, ride_detail());
   if (mode_ == AppMode::kSettings) settings_->update(s);
@@ -1761,7 +1783,7 @@ void App::wireless_upkeep() {
   }
   // Once on, Wi-Fi stays on in the settings (so a network joined on the Wi-Fi page is still
   // joined on Updates) and goes off on leaving them.
-  const bool in_settings = on_wireless_page() || mode_ == AppMode::kSettings || mode_ == AppMode::kDateTime ||
+  const bool in_settings = on_wireless_page() || phone_mode() || mode_ == AppMode::kSettings || mode_ == AppMode::kDateTime ||
                            mode_ == AppMode::kTimeZone || mode_ == AppMode::kSetTime ||
                            (base_ != Base::kRide && (mode_ == AppMode::kSensors || mode_ == AppMode::kSensorSearch ||
                                                      mode_ == AppMode::kSensorForget));

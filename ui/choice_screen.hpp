@@ -49,6 +49,11 @@ class ChoiceScreen {
   const std::string& option_text(int i) const { return options_[static_cast<std::size_t>(i)].text; }
   const std::string& option_detail(int i) const { return options_[static_cast<std::size_t>(i)].detail; }
   const std::string& subtitle() const { return subtitle_; }
+  // Puts `big` (digits and spaces, as a pairing code) in large accent figures under the
+  // subtitle, and `note` (wrapped, may be empty) under it, moving the options down to make
+  // room. With `big` empty the note takes the subtitle's place (leave the subtitle empty).
+  void set_body(const std::string& big, const std::string& note);
+  const std::string& body() const { return body_; }
 
  private:
   void paint();
@@ -59,6 +64,7 @@ class ChoiceScreen {
   int alert_option_;
   int selected_ = 0;
   std::string subtitle_;
+  std::string body_;
   std::vector<ChoiceOption> options_;
   lv_obj_t* root_;
   lv_obj_t* list_;

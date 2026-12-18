@@ -784,6 +784,45 @@ async function sendFile(page, file) {
     await page.close();
   }
 
+  // Pairing: an unpaired bike computer asks for its code; a wrong one says how many tries are
+  // left, the right one connects, and the next visit goes straight through.
+  {
+    const { page, errors } = await open(browser, '?fake=1&unpaired=1');
+    await page.click('#connect');
+    await page.waitForSelector('#pair-card:not([hidden])');
+    check(/Found ComputerHog/.test(await page.textContent('#device-status')), 'found, not connected');
+    check(await page.$eval('nav.tabs', (e) => e.hidden), 'tabs hidden while pairing');
+    check(await page.$eval('#panel-rides', (e) => e.hidden), 'rides hidden while pairing');
+    check((await page.textContent('#connect')).trim() === 'Cancel', 'the button cancels pairing');
+    await page.fill('#pair-form .code6 input >> nth=0', '111111');  // a pasted code fills every box
+    await page.waitForFunction(() => /2 tries left/.test(document.querySelector('#device-status').textContent));
+    check(await page.$eval('#pair-steps', (e) => e.hidden), 'steps make room for the retry hint');
+    for (const [i, d] of Array.from('482913').entries()) await page.fill('#pair-form .code6 input >> nth=' + i, d);
+    await page.waitForFunction(() => /Connected/.test(document.querySelector('#device-status').textContent));
+    check(await page.$eval('#pair-card', (e) => e.hidden), 'pair card gone once paired');
+    check(await page.$eval('#panel-rides', (e) => !e.hidden), 'rides back once paired');
+    await page.waitForFunction(() => window.__fakeLists > 0);
+    const frames = await page.evaluate(() => window.__fakeFrames.filter((f) => f.ch === 0).map((f) => Array.from(f.bytes)));
+    check(frames[0][0] === 0x09 && frames[0][1] === 16, 'HELLO first, with a 16 byte key');
+    const pair = frames.filter((f) => f[0] === 0x0a);
+    check(pair.length === 2 && pair[1].slice(5, 21).join() === frames[0].slice(2).join(), 'PAIR carries the same key as HELLO');
+    const key = await page.evaluate(() => localStorage.getItem('hog.pairKey'));
+    check(/^[0-9a-f]{32}$/.test(key), 'key kept: ' + key);
+    check(!errors.length, 'pairing page errors: ' + errors.join('; '));
+    await page.close();
+  }
+  {
+    const { page } = await open(browser, '?fake=1&unpaired=1');
+    await page.click('#connect');
+    await page.waitForSelector('#pair-card:not([hidden])');
+    await page.click('#connect');  // Cancel
+    await page.waitForFunction(() => document.querySelector('#device-status').textContent === 'Not connected');
+    check(await page.$eval('#pair-card', (e) => e.hidden), 'cancel hides the pair card');
+    check(await page.$eval('#panel-rides', (e) => !e.hidden), 'cancel shows the tabs again');
+    check((await page.textContent('#connect')).trim() === 'Connect', 'cancel leaves Connect');
+    await page.close();
+  }
+
   await browser.close();
   server.close();
   if (failures.length) {

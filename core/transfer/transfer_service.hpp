@@ -1,9 +1,11 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string>
 
 #include "core/nav/route_library.hpp"
+#include "core/transfer/phone_pairing.hpp"
 #include "core/transfer/ride_index.hpp"
 #include "core/transfer/route_receiver.hpp"
 #include "core/transfer/sync_server.hpp"
@@ -22,6 +24,19 @@ class TransferService {
 
   TransferService(Storage& st, RouteLibrary& lib, RideIndex& index, ConfigChecks checks)
       : receiver_(st, lib, std::move(checks)), sync_(st, index) {}
+
+  // With pairing set, a connection must first send HELLO with a paired phone's key (or PAIR
+  // with the code the unit shows); anything else before that gets ERROR 11, not paired. Without
+  // it every connection is trusted (tests). The service does not own it.
+  void set_pairing(PhonePairing* pairing) { pairing_ = pairing; }
+  // The paired phone using this connection, once HELLO or PAIR went through.
+  std::optional<std::string> phone() const;
+  // A phone that paired since the last call (its name).
+  std::optional<std::string> take_paired() {
+    auto p = std::move(paired_);
+    paired_.reset();
+    return p;
+  }
 
   Outgoing on_control(std::span<const std::uint8_t> frame, std::uint16_t mtu);
   Outgoing on_data(std::span<const std::uint8_t> frame);
@@ -42,6 +57,17 @@ class TransferService {
  private:
   RouteReceiver receiver_;
   SyncServer sync_;
+  // False if pairing is required and this connection has not shown a paired key, or the
+  // phone was forgotten since.
+  bool trusted();
+  // Ends the transfer running, if any, keeping the connection's pairing.
+  void drop();
+  Outgoing hello(std::span<const std::uint8_t> frame, std::uint16_t mtu);
+  Outgoing pair(std::span<const std::uint8_t> frame, std::uint16_t mtu);
+
+  PhonePairing* pairing_ = nullptr;
+  std::optional<std::array<std::uint8_t, 16>> key_;  // shown by this connection
+  std::optional<std::string> paired_;
   bool touched_ = true;  // a frame came from the phone, or went out to it, since the last tick
   std::uint32_t last_ms_ = 0;
 };
