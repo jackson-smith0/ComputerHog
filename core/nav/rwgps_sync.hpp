@@ -65,9 +65,9 @@ class RwgpsSync {
  public:
   static constexpr const char* kAccountFile = "rwgps.json";
   static constexpr const char* kRoutesFile = "rwgps_routes.json";
-  static constexpr std::size_t kMaxRoutes = 100;
+  static constexpr std::size_t kMaxRoutes = 100;  // pinned routes looked at, at most
   static constexpr const char* kPartPath = "rwgps.part";  // a route coming down
-  static constexpr std::size_t kMaxTcxBytes = 6u * 1024 * 1024;  // pinned routes looked at, at most
+  static constexpr std::size_t kMaxTcxBytes = 6u * 1024 * 1024;
 
   RwgpsSync(HttpClient& http, Storage& st, RouteLibrary& lib) : http_(http), st_(st), lib_(lib) {}
 

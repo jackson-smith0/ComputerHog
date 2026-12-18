@@ -439,6 +439,7 @@ extern "C" void app_main(void) {
   // on a task of its own so the screen keeps going.
   hog::cc700::EspHttpClient http;
   hog::RwgpsSync rwgps{http, *storage, routes};
+  storage->remove(hog::RwgpsSync::kPartPath);  // left by a sync cut short (power, restart)
   // A route file is read whole and parsed into points: about three times its size, in one
   // block for the file, must be free in PSRAM.
   rwgps.set_fits_in_memory([](std::size_t bytes) {

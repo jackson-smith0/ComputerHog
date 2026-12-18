@@ -284,3 +284,32 @@ TEST_CASE("rwgps: a route too big for free memory is skipped, not read") {
   CHECK(lib.count() == 0);
   CHECK_FALSE(st.exists(RwgpsSync::kPartPath));
 }
+
+TEST_CASE("rwgps: a ride stops a long download part way") {
+  MemStorage st;
+  sign_in(st);
+  RouteLibrary lib{st};
+  std::atomic<bool> cancel{false};
+  struct Streaming : HttpClient {
+    FakeRelay inner;
+    std::atomic<bool>* cancel = nullptr;
+    HttpResponse send(const HttpRequest& r) override {
+      HttpResponse res = inner.send(r);
+      if (!r.on_body || !r.url.ends_with(".tcx")) return res;
+      for (std::size_t i = 0; i < res.body.size(); i += 500) {
+        if (i > 0) *cancel = true;  // the ride starts after the first piece
+        if (!r.on_body(res.body.data() + i, std::min<std::size_t>(500, res.body.size() - i))) return {false, 0, "", "Stopped"};
+      }
+      res.body.clear();
+      return res;
+    }
+  } http;
+  http.cancel = &cancel;
+  http.inner.pinned = R"({"collection":{"routes":[{"id":5,"name":"Coast","updated_at":"x"}]}})";
+  RwgpsSync sync{http, st, lib};
+  sync.sync(&cancel);
+  CHECK(sync.status().stage == RwgpsStatus::Stage::kFailed);
+  CHECK(sync.status().message == "Stopped");
+  CHECK(lib.count() == 0);
+  CHECK_FALSE(st.exists(RwgpsSync::kPartPath));
+}

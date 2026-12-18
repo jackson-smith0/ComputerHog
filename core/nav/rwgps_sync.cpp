@@ -327,7 +327,12 @@ void RwgpsSync::sync(const std::atomic<bool>* cancel) {
     st_.remove(kPartPath);
     bool stored = true;
     HttpRequest req = request(*a, "routes/" + std::to_string(p.id) + ".tcx", kMaxTcxBytes);
+    bool stopped = false;
     req.on_body = [&](const char* d, std::size_t n) {
+      if (cancel != nullptr && cancel->load()) {
+        stopped = true;  // a ride started: don't wait for a long route to finish
+        return false;
+      }
       stored = stored && st_.append(kPartPath, {reinterpret_cast<const std::uint8_t*>(d), n});
       return stored;
     };
@@ -340,9 +345,17 @@ void RwgpsSync::sync(const std::atomic<bool>* cancel) {
       // Reading it back and parsing needs it whole in memory: a file too big for what is
       // free is skipped (counted as failed), never a crash.
       const std::size_t size = st_.size(kPartPath).value_or(0);
-      if (!fits_ || fits_(size)) file = st_.read(kPartPath);
+      if (!fits_ || fits_(size)) file = st_.read_at(kPartPath, 0, size);  // exactly one block
     }
     st_.remove(kPartPath);
+    if (stopped) {
+      fail("Stopped");
+      return;
+    }
+    if (!stored) {
+      fail("Could not save " + s.current);  // storage full: the next routes would fail too
+      return;
+    }
     const std::span<const std::uint8_t> data =
         file ? std::span<const std::uint8_t>(*file) : std::span<const std::uint8_t>();
     std::optional<Course> course;
