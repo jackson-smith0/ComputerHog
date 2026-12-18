@@ -56,9 +56,34 @@ On the phone page's **Routes** tab, choose **Ride with GPS**, paste the Worker a
 **Connect Ride with GPS**. Ride with GPS asks you to allow ComputerHog; allow it and you come back to
 your route list.
 
+## 6. Sync on the bike computer
+
+The bike computer can fetch your pinned routes itself over Wi-Fi (Routes, **Sync Ride with GPS**). It
+uses the same relay. If you deployed the relay before this feature, deploy it again so it knows the
+bike computer's requests:
+
+```
+cd ~/Desktop/ComputerHog
+git pull
+cd tools/strava_relay
+npx wrangler deploy
+```
+
+Then sign the unit in, either way:
+
+- **From the phone:** connect the phone page to the unit, open **Routes**, sign in to Ride with GPS
+  and tap **Send sign-in**. The unit gets the page's token and syncs.
+- **On the unit:** Routes, hold **Sync Ride with GPS**, **Sign in here**, then type the relay address,
+  your Ride with GPS email and your password. The relay swaps them for a token
+  (`POST /rwgps/login`); the unit saves only the token, in `rwgps.json`.
+
+Pin the routes you want on the unit on ridewithgps.com. A saved Wi-Fi network is needed (Settings,
+Wi-Fi), and nothing syncs during a ride.
+
 ## What the relay trusts
 
-The relay answers only requests whose `Origin` header is in `ALLOWED_ORIGIN`, and for Ride with GPS
+The relay answers browser requests only when their `Origin` header is in `ALLOWED_ORIGIN`. Requests
+with no Origin (the bike computer's) may only sign in (`/rwgps/login`) and read. For Ride with GPS
 it passes on only reads: you, your routes, your pinned collection, one route's details, its
 outline and its TCX file. It never forwards a change to your account. The Origin check only keeps
 other web pages out: a script outside a browser can send any Origin, so anyone who knows the relay's
@@ -69,7 +94,13 @@ Ride with GPS tokens don't expire. The page keeps yours in the phone browser's s
 `https://jackson-smith0.github.io`, which every GitHub Pages site of the same account shares.
 Anyone holding it could read and change your Ride with GPS account directly, without the relay. To
 end it, tap **Sign out** on the page (it revokes the token) or remove ComputerHog from your Ride with
-GPS account settings.
+GPS account settings. A sign-in sent to the unit from the page is that same token, so signing out on
+the page also signs the unit out. The unit's own sign-in (typed on the unit) is a separate token.
+
+Either way the unit's token gives full access to your Ride with GPS account and does not expire.
+It sits in plain text in `rwgps.json` on the unit, which anyone can read in USB drive mode, so keep
+the unit as you would a signed-in phone. **Sign out** on the unit forgets the token there but does not
+revoke it with Ride with GPS.
 
 ## If something goes wrong
 
@@ -80,3 +111,6 @@ GPS account settings.
 - **Ride with GPS says the redirect is invalid:** the Redirect URI on the API client and
   `RWGPS_REDIRECT_URI` must be the same, character for character.
 - **"Ride with GPS signed you out":** tap **Connect Ride with GPS** again.
+- **Unit: "No saved Wi-Fi network in range":** join a network once in Settings, Wi-Fi.
+- **Unit: "Ride with GPS did not accept that email and password":** check them on ridewithgps.com,
+  then sign in on the unit again.

@@ -642,6 +642,11 @@ void add_route(hog::Storage& st, const std::string& file, std::vector<std::uint8
 
 // Screenshots of navigation in both themes: the received prompt, the map, the turn banner over
 // a data page, off course, the elevation and climb pages and the route list.
+// The simulator has no network: every request fails (the screenshots set the sync's status).
+struct NoHttp : hog::HttpClient {
+  hog::HttpResponse send(const hog::HttpRequest&) override { return {false, 0, "", "No network here"}; }
+};
+
 int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
   const auto route_bytes = read_file(o.route);
   std::vector<hog::TrackPoint> ride;
@@ -748,9 +753,20 @@ int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
       std::fprintf(stderr, "the navigation ride never reached a turn, off course and a climb\n");
       return 1;
     }
+    // Signed in to Ride with GPS 13 minutes ago (no Wi-Fi here, so nothing syncs by itself).
+    NoHttp no_http;
+    hog::RwgpsSync rwgps{no_http, storage, library};
+    hog::RwgpsAccount account;
+    account.relay = "https://computerhog-relay.example.workers.dev";
+    account.token = "sim";
+    account.user_name = "Jackson";
+    account.last_sync_utc = engine.snapshot().utc_s.value_or(0) - 13 * 60;
+    rwgps.save_account(account);
+    app.set_route_sync(&rwgps, [](std::function<void()>) {});
     app.open_routes();
     if (!shot("ROUTES")) return 1;
     // The next route's details, how to start it from here, and the question Delete asks.
+    app.handle({hog::Key::kLap, hog::Press::kShort}, 0);  // past the sync row
     app.handle({hog::Key::kLap, hog::Press::kShort}, 0);
     app.handle({hog::Key::kStart, hog::Press::kShort}, 0);
     if (!shot("ROUTE")) return 1;
@@ -764,8 +780,20 @@ int run_nav_flow(const Options& o, hog::HeadlessDisplay& display) {
     app.handle({hog::Key::kLap, hog::Press::kShort}, 0);
     app.handle({hog::Key::kStart, hog::Press::kShort}, 0);  // Delete
     if (!shot("DELROUTE")) return 1;
+    // A Ride with GPS sync on its way, and the Ride with GPS page (hold the sync row).
+    hog::RwgpsStatus syncing;
+    syncing.stage = hog::RwgpsStatus::Stage::kSyncing;
+    syncing.done = 2;
+    syncing.total = 12;
+    syncing.current = "Cape Ann coastal";
+    rwgps.show(syncing);
+    app.open_routes();
+    if (!shot("SYNCING")) return 1;
+    rwgps.show(hog::RwgpsStatus{});
+    app.open_rwgps();
+    if (!shot("RWGPS")) return 1;
   }
-  std::printf("wrote 24 navigation screenshots to %s\n", o.out.c_str());
+  std::printf("wrote 28 navigation screenshots to %s\n", o.out.c_str());
   return 0;
 }
 
@@ -937,7 +965,7 @@ int run_interactive(const Options& o, std::vector<hog::TrackPoint> track) {
       if (r.received) {
         if (*r.received == "pages.json") {
           app.pages_received(load_pages_file((std::filesystem::path(o.data_dir) / "pages.json").string()).configs, sim);
-        } else if (*r.received == "settings.json") {
+        } else if (*r.received == "settings.json" || *r.received == hog::RwgpsSync::kAccountFile) {
           app.config_received(*r.received, sim);
         } else {
           app.route_received(*r.received);

@@ -51,7 +51,7 @@ struct Fixture {
   MemStorage st;
   RouteLibrary lib{st};
   RideIndex idx{st};
-  TransferService svc{st, lib, idx, ConfigChecks{check, check}};
+  TransferService svc{st, lib, idx, ConfigChecks{check, check, check}};
   Fixture() { st.write_atomic("rides/2024-01-01-000000.fit", recorded_ride()); }
 
   // Sends a whole file; returns every control notification.
@@ -129,6 +129,14 @@ TEST_CASE("transfer service: pages upload saved when valid") {
   CHECK(notes.back()[0] == 0x12);
   CHECK(f.st.exists("pages.json"));
   CHECK(f.svc.take_received() == std::optional<std::string>("pages.json"));
+}
+
+TEST_CASE("transfer service: a Ride with GPS sign-in from the phone is saved as rwgps.json") {
+  Fixture f;
+  const auto notes = f.send(text("{\"ok\":2}"), 5, "rwgps.json");
+  CHECK(notes.back()[0] == 0x12);
+  CHECK(f.st.exists("rwgps.json"));
+  CHECK(f.svc.take_received() == std::optional<std::string>("rwgps.json"));
 }
 
 TEST_CASE("transfer service: config over 64 KiB is too large") {

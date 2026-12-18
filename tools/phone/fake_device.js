@@ -78,6 +78,7 @@
     base = base.replace(/^_+|_+$/g, '').slice(0, 40) || 'route';
     if (format === 3) return 'settings.json';
     if (format === 4) return 'pages.json';
+    if (format === 5) return 'rwgps.json';
     const ext = '.' + ['gpx', 'tcx', 'fit'][format];
     let f = base + ext;
     for (let n = 2; saved.has(f); n++) f = base + '-' + n + ext;
@@ -206,6 +207,7 @@
         notify([0x13, failCode, msg.length, ...msg]);
       } else {
         if (t.format === 3) settingsText = new TextDecoder().decode(Uint8Array.from(t.bytes));
+        if (t.format === 5) window.__fakeRwgpsJson = new TextDecoder().decode(Uint8Array.from(t.bytes));
         const f = enc(fileName(t.name, t.format));
         notify([0x11, ...u32(t.received)]);
         notify([0x12, f.length, ...f]);
@@ -227,7 +229,7 @@
     }
     const before = t.received;
     t.received += b.length - 2;
-    if (t.format === 3) t.bytes.push(...b.subarray(2));
+    if (t.format === 3 || t.format === 5) t.bytes.push(...b.subarray(2));
     if (Math.floor(t.received / 4096) !== Math.floor(before / 4096)) notify([0x11, ...u32(t.received)]);
   }
 

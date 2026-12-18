@@ -241,6 +241,26 @@ then hold **Start**. It closes by itself after 10 seconds.
 |---|---|
 | <img src="docs/phone-rwgps.png" width="300" alt="The Routes tab listing Ride with GPS routes"> | <img src="docs/phone-routes.png" width="300" alt="The Routes tab after sending a route file"> |
 
+### Sync Ride with GPS on the unit
+
+The bike computer can also fetch your **pinned** Ride with GPS routes by itself over Wi-Fi, with no phone
+in between. Open **Routes** from the home screen: the top row, **Sync Ride with GPS**, syncs them, and it
+syncs by itself each time Routes opens (turn that off on the Ride with GPS page). Routes that came down
+say **New** until you open them. A route unpinned on Ride with GPS stays on the unit; one you delete on the
+unit comes back only if it changes on Ride with GPS. Nothing syncs during a ride.
+
+Hold the sync row (or hold **Start** on it) for the Ride with GPS page: sync now, the automatic sync, and
+sign out. To sign in, either tap **Send sign-in** on the phone page's Routes tab while connected, or
+choose **Sign in here** and type your relay address, email and password once. The password goes once
+through your own relay to Ride with GPS; the unit keeps only the sign-in token, in `rwgps.json`. A saved
+Wi-Fi network is needed (Settings, Wi-Fi). Setup: [docs/ridewithgps-setup.md](docs/ridewithgps-setup.md).
+
+| Syncing | Ride with GPS | Syncing, dark | Ride with GPS, dark |
+|---|---|---|---|
+| <img src="docs/screens/SYNCING-light.png" width="180" alt="The sync row with a progress bar above the routes"> | <img src="docs/screens/RWGPS-light.png" width="180" alt="Sync now, Sync when Routes opens and Sign out"> | <img src="docs/screens/SYNCING-dark.png" width="180" alt="Syncing, dark theme"> | <img src="docs/screens/RWGPS-dark.png" width="180" alt="Ride with GPS page, dark theme"> |
+
+### Which browser
+
 - **iPhone:** use the free Bluefy browser from the App Store. Safari and Chrome on iPhone can't use
   Bluetooth from a web page.
 - **Android or a computer:** use Chrome.

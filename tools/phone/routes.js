@@ -24,6 +24,7 @@
 
   function refreshButtons() {
     $('send').disabled = !(device.connected && state.route && !state.sending);
+    $('rw-unit').disabled = !device.connected || state.sending;
   }
 
   function showResult(text, isError) {
@@ -370,6 +371,24 @@
     state.list.total = null;
     $('rw-list').textContent = '';
     renderRw();
+  });
+  // The bike computer syncs pinned routes itself with this sign-in. Signing out here revokes it
+  // there too, since it is the same token.
+  $('rw-unit').addEventListener('click', async () => {
+    const el = $('rw-unit-status');
+    state.sending = true;
+    refreshButtons();
+    try {
+      await device.sendFile(new TextEncoder().encode(RW.unitSignIn()), { format: 'rwgps', name: 'rwgps.json' });
+      el.textContent = 'Sent. On the bike computer, open Routes and choose Sync Ride with GPS. It syncs your pinned routes.';
+      el.classList.remove('bad-text');
+    } catch (e) {
+      el.textContent = (e && e.explain) || 'Sending failed. Reconnect and try again.';
+      el.classList.add('bad-text');
+    }
+    el.hidden = false;
+    state.sending = false;
+    refreshButtons();
   });
   $('rw-mine').addEventListener('click', () => { state.list.kind = 'mine'; loadList(false); });
   $('rw-pinned').addEventListener('click', () => { state.list.kind = 'pinned'; loadList(false); });

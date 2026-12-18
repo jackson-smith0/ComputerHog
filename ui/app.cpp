@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include <utility>
 
 #include "core/nav/climbs.hpp"
@@ -186,6 +187,11 @@ void App::handle(ButtonEvent e, Millis now) {
     case AppMode::kPhonePaired:
     case AppMode::kPhoneForget:
       handle_phone(e, now);
+      break;
+    case AppMode::kRwgps:
+    case AppMode::kRwgpsPhone:
+    case AppMode::kRwgpsKeyboard:
+      handle_rwgps(e, now);
       break;
     case AppMode::kZones:
       if (e.key == Key::kLap && e.press == Press::kLong) {
@@ -728,6 +734,12 @@ void App::choose(int pick, Millis now) {
     case AppMode::kPhoneForget:
       choose_phone(pick, now);
       break;
+    case AppMode::kRwgps:
+      choose_rwgps(pick, now);
+      break;
+    case AppMode::kRwgpsPhone:
+      open_rwgps();
+      break;
     default:
       break;
   }
@@ -846,7 +858,22 @@ void App::open_settings() {
   refresh();
 }
 
-void App::open_routes() { open_route_list(0); }
+void App::open_routes() {
+  if (rwgps_ == nullptr) {
+    open_route_list(0);
+    return;
+  }
+  rwgps_account_ = rwgps_->account();
+  if (!rwgps_->busy() && rwgps_waiting_ == RwgpsWork::kNone) rwgps_->clear_result();
+  // Synced when the list opens, if the rider wants that and a network is saved to sync over.
+  const bool auto_sync = rwgps_account_ && rwgps_account_->auto_sync && !ride_open() && wifi_ != nullptr &&
+                         !wifi_->saved().empty() && !rwgps_->busy() && rwgps_waiting_ == RwgpsWork::kNone;
+  if (auto_sync) {
+    start_rwgps(RwgpsWork::kSync, last_now_);
+    rwgps_auto_ = true;  // away from home Wi-Fi this fails every time: say nothing then
+  }
+  open_route_list(auto_sync || rwgps_->busy() ? 0 : RouteListScreen::kSync);
+}
 
 // Data screens and zones ----------------------------------------------------------------------
 
@@ -1027,6 +1054,11 @@ void App::open_power_confirm() {
 void App::open_usb_drive() {
   const int row = static_cast<int>(SettingsItem::kUsbDrive);
   if (!usb_enter_ || ride_open()) return;
+  // The computer would take the eMMC away from a Ride with GPS sync still writing to it.
+  if (rwgps_ != nullptr && rwgps_->busy()) {
+    if (settings_) settings_->set_value(row, "Wait for the route sync");
+    return;
+  }
   if (!usb_enter_()) {
     if (settings_) settings_->set_value(row, "Failed");
     return;
@@ -1154,6 +1186,7 @@ void App::open_route_list(int initial) {
   const std::size_t total = list_entries_.size();
   if (list_entries_.size() > kMaxPickerRoutes) list_entries_.resize(kMaxPickerRoutes);
   std::vector<RouteListRow> rows;
+  const std::set<std::string> fresh = rwgps_ != nullptr ? rwgps_->fresh_paths() : std::set<std::string>{};
   for (const RouteEntry& e : list_entries_) {
     RouteListRow r;
     r.name = e.name;
@@ -1161,6 +1194,9 @@ void App::open_route_list(int initial) {
     r.outline = e.outline;
     if (!active_route_path_.empty() && e.path == active_route_path_ && engine_.navigator() != nullptr) {
       r.tag = "Following";
+      r.tag_ok = true;
+    } else if (fresh.count(e.path) > 0) {
+      r.tag = "New";  // came down in a Ride with GPS sync, details not opened yet
       r.tag_ok = true;
     } else if (here && e.start) {
       r.tag = away_text(*here, *e.start, u);
@@ -1174,9 +1210,16 @@ void App::open_route_list(int initial) {
     count = std::to_string(total) + " saved";
   }
   const std::string order = total == 0 ? "" : here ? "Nearest first" : "By name";
-  auto next = std::make_unique<RouteListScreen>(std::move(rows), count, order,
-                                                "No routes yet. Send one from your phone.", theme_,
-                                                &local_, initial);
+  std::optional<RouteSyncRow> sync;
+  if (rwgps_ != nullptr) {
+    if (!rwgps_account_) rwgps_account_ = rwgps_->account();
+    sync = rwgps_row();
+  }
+  auto next = std::make_unique<RouteListScreen>(
+      std::move(rows), count, order,
+      rwgps_ != nullptr ? "No routes yet. Sync Ride with GPS or send one from your phone."
+                        : "No routes yet. Send one from your phone.",
+      theme_, &local_, initial, std::move(sync));
   next->set_on_tap([this](int row) {
     choice_input_at_ = last_now_;
     choose_route_list(row);
@@ -1193,6 +1236,21 @@ void App::open_route_list(int initial) {
 }
 
 void App::choose_route_list(int row) {
+  if (row == RouteListScreen::kSyncHold) {
+    open_rwgps();
+    return;
+  }
+  if (row == RouteListScreen::kSync) {
+    if (rwgps_ == nullptr) return;
+    rwgps_account_ = rwgps_->account();
+    if (!rwgps_account_) {
+      open_rwgps();  // sign in first
+    } else if (!rwgps_->busy() && rwgps_waiting_ == RwgpsWork::kNone) {
+      start_rwgps(RwgpsWork::kSync, last_now_);
+      if (route_list_) route_list_->set_sync(rwgps_row());
+    }
+    return;
+  }
   if (row == RouteListScreen::kBack || row < 0 || row >= static_cast<int>(list_entries_.size())) {
     close_choice();
     return;
@@ -1207,6 +1265,7 @@ void App::open_route_detail(int index) {
   }
   list_index_ = index;
   const RouteEntry& e = list_entries_[static_cast<std::size_t>(index)];
+  if (rwgps_ != nullptr) rwgps_->mark_seen(e.path);  // no longer "New"
   const Units u = engine_.profile().units;
   const bool metric = u == Units::kMetric;
   RouteDetail d;
@@ -1375,12 +1434,17 @@ void App::delete_route() {
   const RouteEntry e = list_entries_[static_cast<std::size_t>(list_index_)];
   if (e.path == active_route_path_) stop_navigation();
   if (routes_ != nullptr) routes_->remove(e.path);
+  if (rwgps_ != nullptr) rwgps_->forget_path(e.path);
   open_route_list(std::max(0, list_index_ - 1));
 }
 
 void App::handle_route_screens(ButtonEvent e, Millis now) {
   const bool list = mode_ == AppMode::kRouteList;
   if (e.press == Press::kLong) {
+    if (list && e.key == Key::kStart && route_list_->selected() == RouteListScreen::kSync) {
+      open_rwgps();
+      return;
+    }
     if (e.key != Key::kLap) return;
     if (list) {
       close_choice();
@@ -1398,7 +1462,7 @@ void App::handle_route_screens(ButtonEvent e, Millis now) {
     return;
   }
   if (list) {
-    if (route_list_->row_count() > 0) choose_route_list(route_list_->selected());
+    if (route_list_->row_count() > 0 || route_list_->has_sync()) choose_route_list(route_list_->selected());
   } else {
     choose_route_detail(route_detail_->selected(), now);
   }
@@ -1630,6 +1694,19 @@ void App::pages_received(std::vector<PageConfig> configs, Millis now) {
 }
 
 void App::config_received(const std::string& file, Millis now) {
+  if (file == RwgpsSync::kAccountFile) {
+    screen_.show_banner("RIDE WITH GPS", "Signed in");
+    banner_until_ = now + kBannerMs;
+    if (rwgps_ == nullptr) return;
+    rwgps_account_ = rwgps_->account();
+    rwgps_note_.clear();
+    // Waiting for it on the sign-in pages: sync straight away and show the list.
+    if (mode_ == AppMode::kRwgps || mode_ == AppMode::kRwgpsPhone) {
+      if (!ride_open() && !rwgps_->busy() && rwgps_waiting_ == RwgpsWork::kNone) start_rwgps(RwgpsWork::kSync, now);
+      open_route_list(0);
+    }
+    return;
+  }
   screen_.show_banner(file == "pages.json" ? "PAGES SAVED" : "SETTINGS SAVED", "Restart to use");
   banner_until_ = now + kBannerMs;
 }
@@ -1682,6 +1759,7 @@ void App::tick(Millis now) {
     }
   }
   if (mode_ == AppMode::kWifi || mode_ == AppMode::kUpdates) show_wireless_page(false);
+  rwgps_upkeep(now);
   wireless_upkeep();
   phone_upkeep();
   // While leading the rider to the route the banner points there, and the route stays quiet.
@@ -1734,7 +1812,14 @@ void App::refresh() {
   if (mode_ == AppMode::kRide) screen_.update(s);
   if (mode_ == AppMode::kHome) home_->update(s, ride_detail());
   if (mode_ == AppMode::kSettings) settings_->update(s);
-  if (mode_ == AppMode::kRouteList && route_list_) route_list_->update(s);
+  if (mode_ == AppMode::kRouteList && route_list_) {
+    route_list_->update(s);
+    if (route_list_->has_sync() && rwgps_ != nullptr) {
+      const RouteSyncRow r = rwgps_row();
+      const RouteSyncRow& was = route_list_->sync_row();
+      if (r.title != was.title || r.sub != was.sub || r.progress_pct != was.progress_pct) route_list_->set_sync(r);
+    }
+  }
   if (mode_ == AppMode::kRouteDetail && route_detail_) route_detail_->update(s);
   if (mode_ == AppMode::kDateTime) {
     date_time_->update(s);
@@ -1778,7 +1863,8 @@ void App::wireless_upkeep() {
   if (updater_ != nullptr && base_ == Base::kRide && updater_->status().stage == UpdateStage::kDownloading) {
     updater_->cancel();
   }
-  const bool busy = updater_ != nullptr && updater_->busy();
+  const bool busy = (updater_ != nullptr && updater_->busy()) ||
+                    (rwgps_ != nullptr && (rwgps_->busy() || rwgps_waiting_ != RwgpsWork::kNone));
   if (updater_ != nullptr && mode_ != AppMode::kUpdates &&
       updater_->status().stage == UpdateStage::kListening) {
     updater_->listen(false);
@@ -2055,6 +2141,360 @@ void App::choose_update(int pick) {
     return;
   }
   show_wireless_page(false);
+}
+
+// Ride with GPS sync ---------------------------------------------------------------------------
+
+namespace {
+
+constexpr const char* kRwgpsHint = "Tap, or Lap moves    hold Lap goes back";
+enum RwgpsRow { kRwgpsSyncRow, kRwgpsAutoRow, kRwgpsSignOutRow };
+enum RwgpsSignInRow { kRwgpsPhoneRow, kRwgpsHereRow };
+
+}  // namespace
+
+std::string App::when_text(std::int64_t utc_s) const {
+  const std::optional<std::int64_t> now = engine_.snapshot().utc_s;
+  const std::int64_t day = local_.to_local(utc_s) / 86400;
+  if (now) {
+    const std::int64_t today = local_.to_local(*now) / 86400;
+    if (day == today) return "today " + local_.clock(utc_s);
+    if (day == today - 1) return "yesterday " + local_.clock(utc_s);
+  }
+  static const char* const kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  // Civil date from days since 1970 (Howard Hinnant's algorithm).
+  const std::int64_t z = day + 719468;
+  const std::int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+  const std::int64_t doe = z - era * 146097;
+  const std::int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  const std::int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const std::int64_t mp = (5 * doy + 2) / 153;
+  const int d = static_cast<int>(doy - (153 * mp + 2) / 5 + 1);
+  const int m = static_cast<int>(mp < 10 ? mp + 3 : mp - 9);
+  return std::string(kMonths[m - 1]) + " " + std::to_string(d);
+}
+
+RouteSyncRow App::rwgps_row() const {
+  RouteSyncRow r;
+  r.title = "Sync Ride with GPS";
+  const RwgpsStatus st = rwgps_->status();
+  const bool waiting = rwgps_waiting_ != RwgpsWork::kNone;
+  using Stage = RwgpsStatus::Stage;
+  switch (st.stage) {
+    case Stage::kSigningIn:
+      r.title = "Signing in...";
+      r.sub = waiting ? "Joining Wi-Fi" : "Checking with Ride with GPS";
+      return r;
+    case Stage::kSyncing:
+      r.title = "Syncing...";
+      r.progress_pct = st.total > 0 ? st.done * 100 / st.total : 0;
+      if (waiting) {
+        r.sub = "Joining Wi-Fi";
+      } else if (st.total == 0) {
+        r.sub = "Checking pinned routes";
+      } else {
+        r.sub = "Route " + std::to_string(std::min(st.done + 1, st.total)) + " of " + std::to_string(st.total);
+        if (!st.current.empty()) r.sub += ", " + st.current;
+      }
+      return r;
+    case Stage::kDone:
+      if (!st.signed_in_now) {
+        std::vector<std::string> parts;
+        if (st.added > 0) parts.push_back(std::to_string(st.added) + " new");
+        if (st.updated > 0) parts.push_back(std::to_string(st.updated) + " updated");
+        if (st.failed > 0) parts.push_back(std::to_string(st.failed) + " failed");
+        if (parts.empty()) {
+          r.title = "Up to date";
+        } else {
+          r.title = "Synced: " + parts[0];
+          for (std::size_t i = 1; i < parts.size(); ++i) r.title += ", " + parts[i];
+        }
+        if (rwgps_account_ && rwgps_account_->last_sync_utc) {
+          std::string when = when_text(*rwgps_account_->last_sync_utc);
+          when[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(when[0])));
+          r.sub = when;
+        }
+        return r;
+      }
+      break;
+    case Stage::kFailed:
+      r.title = "Sync failed";
+      r.sub = st.message;
+      return r;
+    case Stage::kIdle:
+      break;
+  }
+  if (!rwgps_account_) {
+    r.sub = "Not signed in. Tap to set up";
+  } else if (ride_open()) {
+    r.sub = "Sync after the ride";
+  } else if (rwgps_account_->last_sync_utc) {
+    r.sub = "Last synced " + when_text(*rwgps_account_->last_sync_utc);
+  } else {
+    r.sub = "Not synced yet";
+  }
+  return r;
+}
+
+void App::start_rwgps(RwgpsWork what, Millis now) {
+  if (rwgps_ == nullptr || !run_background_) return;
+  RwgpsStatus st;
+  st.stage = RwgpsStatus::Stage::kFailed;
+  if (ride_open()) {
+    st.message = "Sync after the ride";
+    rwgps_->show(st);
+    return;
+  }
+  if (wifi_ == nullptr || wifi_->saved().empty()) {
+    st.message = "Set up Wi-Fi in Settings first";
+    rwgps_->show(st);
+    return;
+  }
+  rwgps_->begin(what == RwgpsWork::kSync ? RwgpsStatus::Stage::kSyncing : RwgpsStatus::Stage::kSigningIn);
+  rwgps_seen_ = rwgps_->status().stage;
+  rwgps_waiting_ = what;
+  rwgps_auto_ = false;  // the caller sets it for the sync on opening Routes
+  rwgps_since_ = now;
+  rwgps_cancel_ = false;
+  if (!wifi_->is_open()) wifi_->open();
+}
+
+void App::rwgps_upkeep(Millis now) {
+  if (rwgps_ == nullptr) return;
+  // A ride wins: what is waiting is dropped, and a running sync stops after its current route.
+  if (ride_open() && (rwgps_waiting_ != RwgpsWork::kNone || rwgps_->busy())) {
+    rwgps_cancel_ = true;
+    if (rwgps_waiting_ != RwgpsWork::kNone) {
+      rwgps_waiting_ = RwgpsWork::kNone;
+      rwgps_password_.clear();
+      RwgpsStatus st;
+      st.stage = RwgpsStatus::Stage::kFailed;
+      st.message = "Stopped for the ride";
+      rwgps_->show(st);
+    }
+  }
+  if (rwgps_waiting_ != RwgpsWork::kNone && wifi_ != nullptr) {
+    const WifiLink l = wifi_->link();
+    const RwgpsWork what = rwgps_waiting_;
+    if (l.state == WifiLinkState::kConnected) {
+      rwgps_waiting_ = RwgpsWork::kNone;
+      if (what == RwgpsWork::kSync) {
+        run_background_([this] { rwgps_->sync(&rwgps_cancel_); });
+      } else {
+        const std::string relay = rwgps_relay_, email = rwgps_email_, password = rwgps_password_;
+        rwgps_password_.clear();  // kept only until it is sent
+        run_background_([this, relay, email, password] { rwgps_->login(relay, email, password); });
+      }
+    } else if (now - rwgps_since_ >= kSyncJoinMs) {
+      rwgps_waiting_ = RwgpsWork::kNone;
+      rwgps_password_.clear();
+      if (rwgps_auto_) {
+        rwgps_->show(RwgpsStatus{});  // the row goes back to "Last synced ..."
+        rwgps_seen_ = RwgpsStatus::Stage::kIdle;
+      } else {
+        RwgpsStatus st;
+        st.stage = RwgpsStatus::Stage::kFailed;
+        st.message = "No saved Wi-Fi network in range";
+        rwgps_->show(st);
+      }
+    }
+  }
+  const RwgpsStatus st = rwgps_->status();
+  if (st.stage == rwgps_seen_) return;
+  const RwgpsStatus::Stage was = rwgps_seen_;
+  rwgps_seen_ = st.stage;
+  if (st.stage == RwgpsStatus::Stage::kDone && st.signed_in_now) {
+    // Signed in: sync at once over the network just joined, and show it on the list.
+    rwgps_account_ = rwgps_->account();
+    rwgps_note_.clear();
+    start_rwgps(RwgpsWork::kSync, now);
+    if (mode_ == AppMode::kRwgps || mode_ == AppMode::kRouteList) open_route_list(0);
+    return;
+  }
+  if (st.stage == RwgpsStatus::Stage::kDone && was == RwgpsStatus::Stage::kSyncing) {
+    if (std::optional<RwgpsAccount> a = rwgps_->account()) {
+      if (const std::optional<std::int64_t> t = engine_.snapshot().utc_s) a->last_sync_utc = *t;
+      rwgps_->save_account(*a);
+      rwgps_account_ = a;
+    }
+    // New routes go into the list, keeping the highlight where it was.
+    if (mode_ == AppMode::kRouteList && route_list_) open_route_list(route_list_->selected());
+    return;
+  }
+  if (st.stage == RwgpsStatus::Stage::kFailed && was == RwgpsStatus::Stage::kSigningIn) {
+    rwgps_note_ = st.message;
+    rwgps_->clear_result();
+    rwgps_seen_ = RwgpsStatus::Stage::kIdle;
+    if (mode_ == AppMode::kRwgps) open_rwgps();
+    return;
+  }
+  if (mode_ == AppMode::kRwgps) open_rwgps();
+}
+
+void App::open_rwgps() {
+  if (rwgps_ == nullptr) return;
+  rwgps_account_ = rwgps_->account();
+  const int selected = mode_ == AppMode::kRwgps && choice_ ? choice_->selected() : 0;
+  std::string subtitle;
+  std::vector<ChoiceOption> options;
+  int alert = -1;
+  const RwgpsStatus st = rwgps_->status();
+  if (rwgps_account_) {
+    subtitle = rwgps_account_->user_name.empty() ? "Signed in" : "Signed in as " + rwgps_account_->user_name;
+    std::string sync_detail = "Your pinned routes";
+    if (rwgps_->busy()) {
+      sync_detail = "Syncing now";
+    } else if (rwgps_account_->last_sync_utc) {
+      sync_detail = "Last synced " + when_text(*rwgps_account_->last_sync_utc);
+    }
+    options.push_back({"Sync now", sync_detail});
+    options.push_back({"Sync when Routes opens",
+                       rwgps_account_->auto_sync ? "On (needs a saved Wi-Fi network)" : "Off"});
+    options.push_back({"Sign out", "Routes already synced stay"});
+    alert = kRwgpsSignOutRow;
+  } else {
+    if (st.stage == RwgpsStatus::Stage::kSigningIn) {
+      subtitle = rwgps_waiting_ != RwgpsWork::kNone ? "Joining Wi-Fi..." : "Signing in...";
+    } else if (!rwgps_note_.empty()) {
+      subtitle = rwgps_note_;
+    } else {
+      subtitle = "Not signed in on this unit";
+    }
+    options.push_back({"Sign in from your phone", "Phone page, Routes, Send sign-in"});
+    options.push_back({"Sign in here", "Type your Ride with GPS email and password once"});
+  }
+  auto next = std::make_unique<ChoiceScreen>("Ride with GPS", subtitle, std::move(options), alert, theme_,
+                                             kRwgpsHint, selected);
+  load_choice(std::move(next), AppMode::kRwgps);
+  keyboard_.reset();  // after the new screen is up
+}
+
+void App::choose_rwgps(int pick, Millis now) {
+  if (rwgps_ == nullptr) return;
+  if (!rwgps_account_) {
+    if (rwgps_->busy() || rwgps_waiting_ != RwgpsWork::kNone) return;  // signing in
+    if (pick == kRwgpsPhoneRow) open_rwgps_phone();
+    if (pick == kRwgpsHereRow) {
+      rwgps_note_.clear();
+      open_rwgps_keyboard(0);
+    }
+    return;
+  }
+  if (pick == kRwgpsSyncRow) {
+    if (!rwgps_->busy() && rwgps_waiting_ == RwgpsWork::kNone) start_rwgps(RwgpsWork::kSync, now);
+    open_route_list(0);
+  } else if (pick == kRwgpsAutoRow) {
+    RwgpsAccount a = *rwgps_account_;
+    a.auto_sync = !a.auto_sync;
+    rwgps_->save_account(a);
+    open_rwgps();
+  } else if (pick == kRwgpsSignOutRow) {
+    // A sync running in the background finishes first; one still waiting for Wi-Fi is dropped.
+    if (rwgps_->busy() && rwgps_waiting_ == RwgpsWork::kNone) return;
+    rwgps_waiting_ = RwgpsWork::kNone;
+    rwgps_->sign_out();
+    rwgps_->show(RwgpsStatus{});
+    rwgps_seen_ = RwgpsStatus::Stage::kIdle;
+    open_rwgps();
+  }
+}
+
+void App::open_rwgps_phone() {
+  auto next = std::make_unique<ChoiceScreen>("Sign in from phone", "", std::vector<ChoiceOption>{{"Back", ""}}, -1,
+                                             theme_, "Start goes back", 0);
+  next->set_body("", "On your phone open the ComputerHog page and connect to this unit. In Routes, sign in to "
+                     "Ride with GPS and tap Send sign-in. It syncs as soon as the sign-in arrives.");
+  load_choice(std::move(next), AppMode::kRwgpsPhone);
+}
+
+void App::open_rwgps_keyboard(int step, const std::string& problem) {
+  rwgps_step_ = step;
+  std::string initial, label, hint = "Tick or Start goes on    hold Lap goes back";
+  bool secret = false;
+  int max_len = 100;
+  if (step == 0) {
+    if (rwgps_relay_.empty()) rwgps_relay_ = rwgps_account_ ? rwgps_account_->relay : "https://";
+    initial = rwgps_relay_;
+    label = problem.empty() ? "Your relay address" : problem;
+    max_len = 120;
+  } else if (step == 1) {
+    initial = rwgps_email_;
+    label = "Ride with GPS email";
+  } else {
+    label = "Ride with GPS password";
+    hint = "Tick or Start signs in    hold Lap goes back";
+    secret = true;
+  }
+  auto next = std::make_unique<KeyboardScreen>("Ride with GPS", initial, theme_);
+  next->set_field(label, hint, secret, max_len);
+  next->set_on_done([this](bool ok, const std::string& text) {
+    close_rwgps_keyboard(ok, text, last_now_);
+    refresh();
+  });
+  lv_screen_load(next->root());
+  keyboard_ = std::move(next);
+  choice_.reset();
+  route_list_.reset();
+  mode_ = AppMode::kRwgpsKeyboard;
+}
+
+void App::close_rwgps_keyboard(bool ok, const std::string& text, Millis now) {
+  if (!ok) {
+    if (rwgps_step_ == 0) {
+      open_rwgps();
+    } else {
+      open_rwgps_keyboard(rwgps_step_ - 1);
+    }
+    return;
+  }
+  if (rwgps_step_ == 0) {
+    const std::string relay = normalize_relay(text);
+    if (relay.empty()) {
+      rwgps_relay_ = text;
+      open_rwgps_keyboard(0, "That is not an https address");
+      return;
+    }
+    rwgps_relay_ = relay;
+    open_rwgps_keyboard(1);
+  } else if (rwgps_step_ == 1) {
+    rwgps_email_ = text;
+    open_rwgps_keyboard(2);
+  } else {
+    rwgps_password_ = text;
+    rwgps_note_.clear();
+    start_rwgps(RwgpsWork::kLogin, now);
+    if (rwgps_->status().stage == RwgpsStatus::Stage::kFailed) {
+      rwgps_password_.clear();
+      rwgps_note_ = rwgps_->status().message;
+      rwgps_->clear_result();
+      rwgps_seen_ = RwgpsStatus::Stage::kIdle;
+    }
+    open_rwgps();
+  }
+}
+
+void App::handle_rwgps(ButtonEvent e, Millis now) {
+  if (e.key == Key::kLap && e.press == Press::kLong) {
+    if (mode_ == AppMode::kRwgpsKeyboard) {
+      close_rwgps_keyboard(false, "", now);
+    } else if (mode_ == AppMode::kRwgpsPhone) {
+      open_rwgps();
+    } else {
+      open_route_list(RouteListScreen::kSync);
+    }
+    return;
+  }
+  if (e.press != Press::kShort) return;
+  if (mode_ == AppMode::kRwgpsKeyboard) {
+    if (e.key == Key::kStart) close_rwgps_keyboard(true, keyboard_->text(), now);
+    return;
+  }
+  if (e.key == Key::kLap) {
+    choice_->next();
+    return;
+  }
+  choose(choice_->selected(), now);
 }
 
 }  // namespace hog

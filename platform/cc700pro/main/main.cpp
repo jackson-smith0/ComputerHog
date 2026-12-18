@@ -59,6 +59,7 @@ extern "C" {
 #include "platform/cc700pro/main/buzzer_sounds.hpp"
 #include "platform/cc700pro/main/device_inputs.hpp"
 #include "platform/cc700pro/main/fat_storage.hpp"
+#include "platform/cc700pro/main/http_client_esp.hpp"
 #include "platform/cc700pro/main/ota_updater.hpp"
 #include "platform/cc700pro/main/power.hpp"
 #include "platform/cc700pro/main/wifi_esp.hpp"
@@ -434,6 +435,18 @@ extern "C" void app_main(void) {
   hog::cc700::OtaUpdater updater;
   ESP_LOGI(TAG, "firmware %s", updater.running_version().c_str());
   app.set_wireless(&wifi, &updater);
+  // Routes > Sync Ride with GPS: pinned routes come down over Wi-Fi through the rider's relay,
+  // on a task of its own so the screen keeps going.
+  hog::cc700::EspHttpClient http;
+  hog::RwgpsSync rwgps{http, *storage, routes};
+  app.set_route_sync(&rwgps, [&rwgps](std::function<void()> work) {
+    if (!hog::cc700::run_in_background(std::move(work))) {
+      hog::RwgpsStatus s;
+      s.stage = hog::RwgpsStatus::Stage::kFailed;
+      s.message = "Out of memory";
+      rwgps.show(s);
+    }
+  });
   if (emmc) {
     // Settings > USB drive: the eMMC becomes a USB disk for copying maps; Done restarts.
     app.set_usb_drive(
@@ -571,7 +584,7 @@ extern "C" void app_main(void) {
         ESP_LOGI(TAG, "received %s from the phone", r.received->c_str());
         if (*r.received == "pages.json") {
           app.pages_received(hog::parse_pages_json(text_of(*storage, "pages.json")).configs, now);
-        } else if (*r.received == "settings.json") {
+        } else if (*r.received == "settings.json" || *r.received == hog::RwgpsSync::kAccountFile) {
           app.config_received(*r.received, now);
         } else {
           app.route_received(*r.received);

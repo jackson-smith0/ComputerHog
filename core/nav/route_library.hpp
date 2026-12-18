@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,6 +43,11 @@ class RouteLibrary {
   // both ends, at most 40 characters, "route" if nothing is left, then "-2", "-3" ... before
   // the extension while the name is taken.
   std::string unique_path(std::string_view name, CourseFormat f);
+  // Saves `bytes` as a new route under unique_path(name, f) and returns its path (nullopt if
+  // the write failed). Choosing the name and writing are one step, under a lock shared by every
+  // RouteLibrary, so the phone link and the Ride with GPS sync (another task) never pick the
+  // same free name.
+  std::optional<std::string> save_new(std::string_view name, CourseFormat f, std::span<const std::uint8_t> bytes);
 
  private:
   Storage& st_;

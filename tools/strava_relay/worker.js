@@ -3,6 +3,9 @@
 // must not sit in a web page), so it asks this Worker. Strava uploads and Ride with GPS route
 // reads pass through it too. It stores nothing. Either service can be left unset.
 //
+// The bike computer itself also uses it to sync Ride with GPS routes over Wi-Fi: it sends no
+// Origin (it is not a browser) and may only sign in (/rwgps/login) and read (/rwgps/api/...).
+//
 // Settings (wrangler.toml and `wrangler secret put`):
 //   ALLOWED_ORIGIN        the phone page's origin, e.g. https://you.github.io (comma-separated for more)
 //   STRAVA_CLIENT_ID      your Strava API application's Client ID
@@ -36,7 +39,14 @@ function allowedOrigin(request, env) {
   return allowed.includes(origin) ? origin : null;
 }
 
+// The bike computer's requests carry no Origin: they may sign in and read Ride with GPS, and
+// get no CORS headers (a browser page always sends an Origin, so this opens nothing to pages).
+function deviceAllowed(request, path) {
+  return !request.headers.get('Origin') && (path === '/rwgps/login' || path.startsWith('/rwgps/api/'));
+}
+
 function cors(origin) {
+  if (!origin) return {};
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -165,6 +175,36 @@ async function rwgpsToken(origin, env, code) {
   return reply(origin, { access_token: b.access_token, user_id: b.user_id ?? null });
 }
 
+// Email and password sign-in for the bike computer, which has no browser for OAuth. Ride with
+// GPS answers with a token for the API key's client; the password goes no further.
+async function rwgpsLogin(origin, env, email, password) {
+  const base = env.RWGPS_BASE || RWGPS_BASE;
+  let res;
+  try {
+    res = await fetch(`${base}/api/v1/auth_tokens.json`, {
+      method: 'POST',
+      headers: rwgpsHeaders(env, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ user: { email, password } }),
+    });
+  } catch {
+    return reply(origin, { error: 'Could not reach Ride with GPS. Try again.', status: 502 }, 502);
+  }
+  let b = null;
+  try {
+    b = await res.json();
+  } catch {
+    b = null;
+  }
+  const t = b?.auth_token;
+  if (res.status === 401 || res.status === 403 || res.status === 422) {
+    return reply(origin, { error: 'Ride with GPS did not accept that email and password.', status: 401 }, 401);
+  }
+  if (!res.ok || !t?.auth_token) {
+    return reply(origin, { error: `Ride with GPS answered ${res.status}`, status: 502 }, 502);
+  }
+  return reply(origin, { token: t.auth_token, user_id: t.user?.id ?? null, user_name: t.user?.name ?? '' });
+}
+
 async function rwgpsRevoke(origin, env, token) {
   const base = env.RWGPS_BASE || RWGPS_BASE;
   try {
@@ -182,14 +222,18 @@ async function rwgpsRevoke(origin, env, token) {
 // One allowed read, passed through with the rider's token. JSON and TCX come back as they are.
 async function rwgpsRead(origin, env, sub, params, auth) {
   if (!RWGPS_READS.some((re) => re.test(sub))) return reply(origin, { error: 'Not found', status: 404 }, 404);
-  if (!auth || !/^Bearer \S+$/.test(auth)) return reply(origin, { error: 'Not connected to Ride with GPS.', status: 401 }, 401);
+  // "Bearer <OAuth token>" from the phone page (or handed to the bike computer), or
+  // "Token <auth token>" from the bike computer's own email sign-in.
+  const m = /^(Bearer|Token) (\S+)$/.exec(auth || '');
+  if (!m) return reply(origin, { error: 'Not connected to Ride with GPS.', status: 401 }, 401);
+  const who = m[1] === 'Bearer' ? { Authorization: auth } : { 'x-rwgps-auth-token': m[2] };
   const q = new URLSearchParams();
   for (const [k, v] of params) if (RWGPS_QUERY.has(k)) q.append(k, v);
   const base = env.RWGPS_BASE || RWGPS_BASE;
   const target = `${base}/api/v1/${sub}${q.size ? `?${q}` : ''}`;
   let res;
   try {
-    res = await fetch(target, { headers: rwgpsHeaders(env, { Authorization: auth }) });
+    res = await fetch(target, { headers: rwgpsHeaders(env, who) });
   } catch {
     return reply(origin, { error: 'Could not reach Ride with GPS. Try again.', status: 502 }, 502);
   }
@@ -213,13 +257,12 @@ async function readJson(request) {
 
 export default {
   async fetch(request, env) {
-    const origin = allowedOrigin(request, env);
-    if (!origin) return new Response('Forbidden', { status: 403 });
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin) });
-
     const url = new URL(request.url);
     const base = env.STRAVA_BASE || DEFAULT_BASE;
     const path = url.pathname.replace(/\/+$/, '');
+    const origin = allowedOrigin(request, env);
+    if (!origin && !deviceAllowed(request, path)) return new Response('Forbidden', { status: 403 });
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin) });
 
     if (path.startsWith('/rwgps/')) {
       if (!env.RWGPS_CLIENT_ID) return reply(origin, { error: 'This relay is not set up for Ride with GPS.', status: 404 }, 404);
@@ -231,6 +274,11 @@ export default {
         const { code } = await readJson(request);
         if (!code) return reply(origin, { error: 'No Ride with GPS code was sent.', status: 400 }, 400);
         return rwgpsToken(origin, env, String(code));
+      }
+      if (request.method === 'POST' && sub === 'login') {
+        const { email, password } = await readJson(request);
+        if (!email || !password) return reply(origin, { error: 'Enter your Ride with GPS email and password.', status: 400 }, 400);
+        return rwgpsLogin(origin, env, String(email), String(password));
       }
       if (request.method === 'POST' && sub === 'revoke') {
         const { token } = await readJson(request);

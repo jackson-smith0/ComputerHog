@@ -779,6 +779,13 @@ async function sendFile(page, file) {
     await page.click('#src-file');
     check(await page.$eval('#send', (e) => e.disabled), 'no file picked yet, so nothing to send');
     await page.click('#src-rwgps');
+    // The sign-in handed to the bike computer for its own sync.
+    await page.click('#rw-unit');
+    await page.waitForSelector('#rw-unit-status:not([hidden])');
+    check(/^Sent/.test(await page.$eval('#rw-unit-status', (e) => e.textContent)), 'sign-in sent to the unit');
+    const handed = JSON.parse(await page.evaluate(() => window.__fakeRwgpsJson));
+    check(handed.relay === 'https://rwrelay.fake' && handed.token === 'RWTOKEN' && handed.oauth === true &&
+          handed.user_name === 'Jackson', 'rwgps.json for the unit: ' + JSON.stringify(handed));
     await page.click('#rw-signout');
     await page.waitForSelector('#rw-connect:not([hidden])');
     check((await page.evaluate(() => window.__fakeRwRevoked)).join() === 'RWTOKEN', 'token revoked on sign out');

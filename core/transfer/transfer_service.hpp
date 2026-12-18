@@ -51,7 +51,7 @@ class TransferService {
   void on_disconnect();
   // A route, settings, pages or ride is going across now.
   bool busy() const { return receiver_.busy() || sync_.busy(); }
-  // A route path, "settings.json" or "pages.json" saved since the last call.
+  // A route path, "settings.json", "pages.json" or "rwgps.json" saved since the last call.
   std::optional<std::string> take_received() { return receiver_.take_received(); }
   // Names of the rides marked synced since the last call.
   std::vector<std::string> take_synced() { return sync_.take_marked(); }
