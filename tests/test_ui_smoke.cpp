@@ -3173,3 +3173,57 @@ TEST_CASE("ui: Settings > Phone pairs with a code, lists the phone and forgets i
   press(app, hog::Key::kLap, hog::Press::kLong);
   CHECK(app.mode() == hog::AppMode::kSettings);
 }
+
+TEST_CASE("ui: a route coming from the phone keeps the display lit until it is done") {
+  make_display();
+  hog::MemStorage st;
+  hog::RouteLibrary lib{st};
+  hog::RideIndex idx{st};
+  PhoneRadioStub radio;
+  hog::PhoneLink link{radio, st, lib, idx, hog::ConfigChecks{ok_config, ok_config}, nullptr};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  FakeBacklight light;
+  app.set_backlight(&light, 80);
+  app.set_phone(nullptr, &link, [] { return std::string("ComputerHog 4F2A"); });
+  app.show_home();
+  app.tick(0);
+
+  auto event = [&](hog::PhoneRadioEvent::Kind kind, std::vector<std::uint8_t> data) {
+    hog::PhoneRadioEvent e;
+    e.kind = kind;
+    e.mtu = 247;
+    e.data = std::move(data);
+    radio.in.push_back(std::move(e));
+  };
+  using K = hog::PhoneRadioEvent::Kind;
+  event(K::kConnected, {});
+  // START: 100 bytes of GPX named "r", sent 10 bytes at a time, one frame every 20 s.
+  std::vector<std::uint8_t> start{0x01, 100, 0, 0, 0, 0, 0, 0, 0, 1, 1, 'r'};
+  event(K::kControl, start);
+  link.poll(0);
+  REQUIRE(link.busy());
+  hog::Millis now = 0;
+  for (std::uint16_t seq = 0; seq < 6; ++seq) {
+    now += 20000;
+    std::vector<std::uint8_t> frame{static_cast<std::uint8_t>(seq), static_cast<std::uint8_t>(seq >> 8)};
+    frame.insert(frame.end(), 10, 'x');
+    event(K::kData, frame);
+    link.poll(now);
+    lv_tick_inc(20000);
+    app.tick(now);
+    CHECK_FALSE(app.asleep());
+  }
+  REQUIRE(link.busy());
+
+  // The phone goes away: the transfer ends, and a minute later the display sleeps as usual.
+  event(K::kDisconnected, {});
+  link.poll(now + 1000);
+  CHECK_FALSE(link.busy());
+  lv_tick_inc(59000);
+  app.tick(now + 59000);
+  CHECK_FALSE(app.asleep());
+  lv_tick_inc(2000);
+  app.tick(now + 61000);
+  CHECK(app.asleep());
+}
