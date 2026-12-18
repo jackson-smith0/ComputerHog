@@ -103,11 +103,16 @@ App::App(RideEngine& engine, ThemeMode initial, LocalTime local, std::vector<Pag
   refresh();
 }
 
+App::~App() {
+  if (wake_catcher_ != nullptr) lv_obj_delete(wake_catcher_);  // on the top layer, not ours
+}
+
 void App::handle(ButtonEvent e, Millis now) {
   last_now_ = now;
   choice_input_at_ = now;
   last_input_ = now;
   cue_wake_until_.reset();  // a press keeps a display a cue woke lit
+  touch_woke_ = false;
   if (asleep_) {
     // A press on a dark screen only wakes it, so a ride can't be paused, lapped or ended by
     // accident. A Power hold still goes on to ask about turning off.
@@ -922,13 +927,10 @@ void App::set_backlight(Backlight* backlight, int brightness_pct) {
 
 namespace {
 
-// Touch is switched off while the display sleeps, so a hand or rain on a dark screen can't
-// press anything.
-void enable_touch(bool on) {
+// A finger on the glass when the display goes dark must not go on to press what is under it.
+void reset_touch() {
   for (lv_indev_t* i = lv_indev_get_next(nullptr); i != nullptr; i = lv_indev_get_next(i)) {
-    if (lv_indev_get_type(i) != LV_INDEV_TYPE_POINTER) continue;
-    if (!on) lv_indev_reset(i, nullptr);  // a finger on the glass mustn't click on waking
-    lv_indev_enable(i, on);
+    if (lv_indev_get_type(i) == LV_INDEV_TYPE_POINTER) lv_indev_reset(i, nullptr);
   }
 }
 
@@ -941,13 +943,38 @@ void App::sleep_display() {
   if (mode_ == AppMode::kPowerConfirm || mode_ == AppMode::kRideMenu) close_choice();
   asleep_ = true;
   if (backlight_ != nullptr) backlight_->set_pct(0);
-  enable_touch(false);
+  reset_touch();
+  // Nothing on a dark screen can be pressed: every touch lands on this, and lifting the finger
+  // wakes the display. Swipes stay on it too (no gesture bubbling), so no page turns.
+  wake_catcher_ = lv_obj_create(lv_layer_top());
+  lv_obj_remove_style_all(wake_catcher_);
+  lv_obj_set_size(wake_catcher_, LV_PCT(100), LV_PCT(100));
+  lv_obj_set_clickable(wake_catcher_, true);
+  lv_obj_set_gesture_bubble(wake_catcher_, false);
+  lv_obj_set_scrollable(wake_catcher_, false);
+  lv_obj_add_event_cb(wake_catcher_, &App::wake_on_touch, LV_EVENT_RELEASED, this);
+  lv_obj_update_layout(wake_catcher_);  // sized now, so the very next touch finds it
+}
+
+void App::wake_on_touch(lv_event_t* e) {
+  auto* self = static_cast<App*>(lv_event_get_user_data(e));
+  if (!self->asleep_) return;
+  self->cue_wake_until_.reset();  // the rider looked: like a press, the cue doesn't put it out
+  self->wake_display();
+  self->touch_woke_ = true;
+  self->refresh();
 }
 
 void App::wake_display() {
   if (!asleep_) return;
   asleep_ = false;
-  enable_touch(true);
+  touch_woke_ = false;
+  if (wake_catcher_ != nullptr) {
+    lv_obj_delete_async(wake_catcher_);  // may be inside its own event
+    lv_obj_set_hidden(wake_catcher_, true);
+    lv_obj_set_clickable(wake_catcher_, false);
+    wake_catcher_ = nullptr;
+  }
   if (backlight_ != nullptr) backlight_->set_pct(brightness_pct_);
   lv_display_trigger_activity(nullptr);
 }
@@ -1282,7 +1309,10 @@ void App::begin_route(StartWay way, Millis now) {
   lead_to_ = target;
   lead_to_start_ = way == StartWay::kToStart;
   // Choosing a route to ride starts the ride, unless one is already going.
-  if (engine_.snapshot().state == RideTimer::State::kIdle) engine_.start(now);
+  if (engine_.snapshot().state == RideTimer::State::kIdle) {
+    engine_.start(now);
+    touch_woke_ = false;  // a ride started by hand keeps the screen lit, as a button start does
+  }
   back_to_ride();
   lead_in(now);
 }
@@ -1658,7 +1688,10 @@ void App::sleep_when_idle(Millis now) {
   using S = RideTimer::State;
   const S st = engine_.snapshot().state;
   const bool riding = st == S::kRunning || st == S::kAutoPaused || st == S::kPaused;
-  if (asleep_ || riding) {
+  // Only a display a tap woke during a ride is put out again: one woken on the home screen
+  // stays as any lit screen does once a ride starts (a route's Navigate starts one by touch).
+  if (!riding) touch_woke_ = false;
+  if (asleep_ || (riding && !touch_woke_)) {
     last_input_ = now;  // the minute starts again once the ride ends or the display wakes
     return;
   }

@@ -2504,19 +2504,111 @@ TEST_CASE("ui: display sleeps after a minute without input when no ride is runni
   CHECK(light.set.back() == 0);
   CHECK(app.mode() == hog::AppMode::kHome);
 
-  // Touch is off while asleep: tapping where Settings is does nothing (twice, as a new finger's
-  // first press is never a click).
+  // A tap on the dark screen only wakes it: tapping where Settings is does not open it.
   tap(indev, finger, 120, 244);
-  tap(indev, finger, 120, 244);
-  CHECK(app.mode() == hog::AppMode::kHome);
-  CHECK(app.asleep());
-
-  app.handle({hog::Key::kLap, hog::Press::kShort}, 121000);
   CHECK_FALSE(app.asleep());
   CHECK(light.set.back() == 80);
   CHECK(app.mode() == hog::AppMode::kHome);
   tap(indev, finger, 120, 244);  // awake, the same tap opens Settings
   CHECK(app.mode() == hog::AppMode::kSettings);
+
+  // A button wakes it as before.
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 130000);
+  REQUIRE(app.asleep());
+  app.handle({hog::Key::kLap, hog::Press::kShort}, 131000);
+  CHECK_FALSE(app.asleep());
+  CHECK(app.mode() == hog::AppMode::kSettings);
+  lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: a tap that woke the home screen does not put out a ride started by touch") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  FakeBacklight light;
+  app.set_backlight(&light, 60);
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+  app.show_home();
+  app.tick(0);
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 1000);
+  REQUIRE(app.asleep());
+  tap(indev, finger, 120, 160);
+  REQUIRE_FALSE(app.asleep());
+  app.tick(2000);
+  engine.start(2500);  // as a route's Navigate does, with no button pressed
+  lv_tick_inc(5 * 60000);
+  app.tick(2500 + 5 * 60000);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+  CHECK_FALSE(app.asleep());
+  lv_indev_delete(indev);
+}
+
+TEST_CASE("ui: a tap wakes the display during a ride, which goes dark again a minute later") {
+  make_display();
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark};
+  FakeBacklight light;
+  app.set_backlight(&light, 60);
+  FakeFinger finger;
+  lv_indev_t* indev = make_finger(finger);
+  app.handle({hog::Key::kStart, hog::Press::kShort}, 1000);  // ride running
+  REQUIRE(engine.snapshot().state == hog::RideTimer::State::kRunning);
+  const int page = app.ride_screen().page_index();
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 2000);
+  REQUIRE(app.asleep());
+
+  // A swipe on the dark screen wakes it but turns no page; the ride goes on.
+  finger.x = 200;
+  finger.y = 160;
+  finger.down = true;
+  lv_indev_read(indev);
+  for (int i = 0; i < 6; ++i) {
+    lv_tick_inc(20);
+    finger.x -= 30;
+    lv_indev_read(indev);
+  }
+  finger.down = false;
+  lv_indev_read(indev);
+  lv_timer_handler();
+  CHECK_FALSE(app.asleep());
+  CHECK(light.set.back() == 60);
+  CHECK(app.ride_screen().page_index() == page);
+  CHECK(engine.snapshot().state == hog::RideTimer::State::kRunning);
+
+  // A swipe down from the top of a dark screen wakes it and opens no ride menu.
+  app.handle({hog::Key::kPower, hog::Press::kShort}, 2500);
+  REQUIRE(app.asleep());
+  finger.x = 120;
+  finger.y = 4;
+  finger.down = true;
+  lv_indev_read(indev);
+  for (int i = 0; i < 6; ++i) {
+    lv_tick_inc(20);
+    finger.y += 30;
+    lv_indev_read(indev);
+  }
+  finger.down = false;
+  lv_indev_read(indev);
+  lv_timer_handler();
+  CHECK_FALSE(app.asleep());
+  CHECK(app.mode() == hog::AppMode::kRide);
+
+  // Woken by a touch (rain, a glove), it goes dark again after a minute without input.
+  lv_tick_inc(59000);
+  app.tick(62000);
+  CHECK_FALSE(app.asleep());
+  lv_tick_inc(2000);
+  app.tick(64000);
+  CHECK(app.asleep());
+
+  // Tap again, then press a button: lit for the rest of the ride, as a button wake always was.
+  tap(indev, finger, 120, 160);
+  REQUIRE_FALSE(app.asleep());
+  app.handle({hog::Key::kLap, hog::Press::kShort}, 65000);
+  lv_tick_inc(5 * 60000);
+  app.tick(65000 + 5 * 60000);
+  CHECK_FALSE(app.asleep());
   lv_indev_delete(indev);
 }
 
