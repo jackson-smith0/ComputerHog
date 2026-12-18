@@ -102,6 +102,11 @@
     configured() { const s = load(); return !!(s.relay && s.client_id); },
     connected() { return !!load().token; },
     userName() { return load().user_name || ''; },
+    // The sign-in the bike computer keeps to sync pinned routes by itself (rwgps.json).
+    unitSignIn() {
+      const s = load();
+      return JSON.stringify({ relay: s.relay, token: s.token, oauth: true, user_name: s.user_name || '' });
+    },
     parseLink,
     decodePolyline,
 

@@ -1,5 +1,6 @@
 #include "ui/config_checks.hpp"
 
+#include "core/nav/rwgps_sync.hpp"
 #include "core/settings/settings_file.hpp"
 #include "ui/pages_file.hpp"
 
@@ -29,6 +30,10 @@ ConfigChecks device_config_checks() {
     if (load.errors.size() == load.unknown_keys.size()) return true;
     why = load.errors.front();
     return false;
+  };
+  c.rwgps = [](std::string_view text, std::string& why) {
+    why = rwgps_account_problem(text);
+    return why.empty();
   };
   c.pages = [](std::string_view text, std::string& why) {
     const PagesLoad load = parse_pages_json(text);

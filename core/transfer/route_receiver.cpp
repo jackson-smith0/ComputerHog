@@ -100,11 +100,9 @@ std::vector<Bytes> RouteReceiver::start(std::span<const std::uint8_t> frame, std
   t.crc = read_u32(frame, 5);
   const std::uint8_t format = frame[9];
   t.name.assign(reinterpret_cast<const char*>(frame.data() + kHeader), frame[10]);
-  const bool config = format == kFormatSettings || format == kFormatPages;
+  const bool config = format == kFormatSettings || format == kFormatPages || format == kFormatRwgps;
   if (format > 2 && !config) return {error(kNotARoute)};
-  if (config && !(format == kFormatSettings ? checks_.settings : checks_.pages)) {
-    return {error(kNotARoute)};
-  }
+  if (config && !check_for(format)) return {error(kNotARoute)};
   if (t.size > (config ? kMaxConfigBytes : kMaxFileBytes)) return {error(kTooLarge)};
   if (t.size == 0) return {error(kSizeMismatch)};
   t.format = format;
@@ -142,18 +140,17 @@ std::vector<Bytes> RouteReceiver::finish() {
   const auto bytes = st_.read(kPartPath);
   if (!bytes || bytes->size() != t_->size) return {fail(kWriteFailed)};
   std::string path;
-  if (t_->format == kFormatSettings || t_->format == kFormatPages) {
-    const bool settings = t_->format == kFormatSettings;
+  if (t_->format == kFormatSettings || t_->format == kFormatPages || t_->format == kFormatRwgps) {
     const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
     std::string why;
-    if (!(settings ? checks_.settings : checks_.pages)(text, why)) {
+    if (!check_for(t_->format)(text, why)) {
       // The first problem goes to the phone, so the rider can see what to fix: as much of it
       // as fits one notification (3 bytes of attribute header, 3 of ERROR header).
       const std::size_t room = static_cast<std::size_t>(t_->mtu) - 6;
       drop();
       return {error_note(kBadSettings, why, room)};
     }
-    path = settings ? "settings.json" : "pages.json";
+    path = t_->format == kFormatSettings ? "settings.json" : t_->format == kFormatPages ? "pages.json" : "rwgps.json";
   } else {
     if (!parse_course(*bytes, t_->name)) return {fail(kNotARoute)};
     path = lib_.unique_path(t_->name, static_cast<CourseFormat>(t_->format));

@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,16 +23,29 @@ struct RouteListRow {
   std::vector<LatLon> outline;  // a small drawing of the route; none for an unreadable one
 };
 
+// The row above the routes that syncs Ride with GPS: what it does or did, a second line, and a
+// progress bar while it runs.
+struct RouteSyncRow {
+  std::string title;           // "Sync Ride with GPS", "Syncing...", "Synced: 2 new"
+  std::string sub;             // "Last synced today 7:02 AM", "Route 3 of 12, Cape Ann"
+  int progress_pct = -1;       // 0-100 draws the bar; -1 none
+};
+
 // The saved routes: a back arrow with the title, how they are sorted, and one row per route
 // with its outline, distance and climbing, and how far away it starts. Tapping a row chooses
 // it, tapping the title goes back. With the buttons Lap moves down (round to the top), Start
-// chooses and a long Lap goes back.
+// chooses and a long Lap goes back. With a sync row, it comes first: tapping it (or Start on it)
+// gives kSync, holding it (or a long Start on it) kSyncHold.
 class RouteListScreen {
  public:
   static constexpr int kBack = -1;
+  static constexpr int kSync = -2;
+  static constexpr int kSyncHold = -3;
 
+  // `initial` is a route's index, or kSync for the sync row.
   RouteListScreen(std::vector<RouteListRow> rows, std::string count, std::string order,
-                  std::string empty, ThemeMode mode, const LocalTime* local, int initial = 0);
+                  std::string empty, ThemeMode mode, const LocalTime* local, int initial = 0,
+                  std::optional<RouteSyncRow> sync = std::nullopt);
   ~RouteListScreen();
   RouteListScreen(const RouteListScreen&) = delete;
   RouteListScreen& operator=(const RouteListScreen&) = delete;
@@ -40,8 +54,13 @@ class RouteListScreen {
   void update(const RideSnapshot& s);
   StatusBar& status_bar() { return *status_; }
   void next();
+  // A route's index, or kSync.
   void select(int row);
   int selected() const { return selected_; }
+  bool has_sync() const { return sync_.has_value(); }
+  const RouteSyncRow& sync_row() const { return *sync_; }
+  // Redraws the sync row (no-op without one).
+  void set_sync(const RouteSyncRow& r);
   int row_count() const { return static_cast<int>(rows_.size()); }
   const RouteListRow& row(int i) const { return rows_[static_cast<std::size_t>(i)]; }
   const std::string& count_text() const { return count_; }
@@ -60,12 +79,14 @@ class RouteListScreen {
     std::vector<lv_point_precise_t> pts;
   };
   void paint();
+  void paint_sync();
+  int first_item() const { return sync_ ? kSync : 0; }
   static void on_clicked(lv_event_t* e);
   static void run_tap(void* self);
 
   ThemeMode mode_;
   const LocalTime* local_;
-  int selected_ = 0;
+  int selected_ = 0;  // a route's index, or kSync
   std::vector<RouteListRow> rows_;
   std::string count_, order_;
   lv_obj_t* root_;
@@ -79,6 +100,13 @@ class RouteListScreen {
   lv_obj_t* list_;
   lv_obj_t* hint_;
   std::vector<std::unique_ptr<RowObjs>> objs_;
+  std::optional<RouteSyncRow> sync_;
+  lv_obj_t* sync_box_ = nullptr;
+  lv_obj_t* sync_icon_ = nullptr;
+  lv_obj_t* sync_title_ = nullptr;
+  lv_obj_t* sync_sub_ = nullptr;
+  lv_obj_t* sync_track_ = nullptr;
+  lv_obj_t* sync_bar_ = nullptr;
   std::function<void(int)> on_tap_;
   int tapped_ = kBack;
   bool tap_queued_ = false;

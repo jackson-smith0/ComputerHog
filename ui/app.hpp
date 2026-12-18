@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -11,6 +12,7 @@
 #include "core/record/recorder.hpp"
 #include "core/ride/ride_engine.hpp"
 #include "core/net/wifi_manager.hpp"
+#include "core/nav/rwgps_sync.hpp"
 #include "core/sensors/sensor_manager.hpp"
 #include "core/settings/settings_file.hpp"
 #include "core/transfer/phone_link.hpp"
@@ -66,7 +68,10 @@ enum class AppMode {
   kPhone,        // Settings > Phone: pair, and the paired phones
   kPhonePair,    // the pairing code
   kPhonePaired,  // "Paired"
-  kPhoneForget   // "Forget iPhone?"
+  kPhoneForget,  // "Forget iPhone?"
+  kRwgps,         // Routes > hold Sync: Ride with GPS sign-in and sync settings
+  kRwgpsPhone,    // how to send the sign-in from the phone
+  kRwgpsKeyboard  // typing the relay, email or password
 };
 
 // Options of the ride menu, in order.
@@ -156,6 +161,16 @@ class App {
     wifi_ = wifi;
     updater_ = updater;
   }
+  // Ride with GPS route sync (null: no sync row). `run` does work on a background task (tests
+  // may run it at once); the work only touches `sync`, which the App polls.
+  void set_route_sync(RwgpsSync* sync, std::function<void(std::function<void()>)> run) {
+    rwgps_ = sync;
+    run_background_ = std::move(run);
+  }
+  // The Ride with GPS page (holding the sync row opens it).
+  void open_rwgps();
+  // Wi-Fi gets this long to join a saved network before a sync or sign-in gives up.
+  static constexpr Millis kSyncJoinMs = 20000;
   // Opens the Wi-Fi networks page or the Updates page (from settings, or directly for tests).
   void open_wifi();
   void open_updates();
@@ -329,6 +344,19 @@ class App {
   // Draws the Phone page again if what it shows changed (`force`: always).
   void show_phone_page(bool force);
   void phone_upkeep();
+  enum class RwgpsWork { kNone, kSync, kLogin };
+  // Starts a sync or sign-in: Wi-Fi joins a saved network first (kSyncJoinMs at most).
+  void start_rwgps(RwgpsWork what, Millis now);
+  // Runs waiting work once Wi-Fi has joined, and follows the result.
+  void rwgps_upkeep(Millis now);
+  RouteSyncRow rwgps_row() const;
+  // "today 7:02 AM", "yesterday 6:40 PM", "Dec 12".
+  std::string when_text(std::int64_t utc_s) const;
+  void choose_rwgps(int pick, Millis now);
+  void open_rwgps_phone();
+  void open_rwgps_keyboard(int step, const std::string& problem = "");
+  void close_rwgps_keyboard(bool ok, const std::string& text, Millis now);
+  void handle_rwgps(ButtonEvent e, Millis now);
 
   RideEngine& engine_;
   ThemeMode theme_;
@@ -411,6 +439,16 @@ class App {
   std::optional<std::string> phone_connected_;  // the phone connected when the page was drawn
   int phone_forget_ = -1;
   std::optional<Millis> received_since_;
+  RwgpsSync* rwgps_ = nullptr;
+  std::function<void(std::function<void()>)> run_background_;
+  std::optional<RwgpsAccount> rwgps_account_;  // as last read
+  RwgpsWork rwgps_waiting_ = RwgpsWork::kNone;  // waiting for Wi-Fi
+  Millis rwgps_since_ = 0;
+  RwgpsStatus::Stage rwgps_seen_ = RwgpsStatus::Stage::kIdle;
+  std::atomic<bool> rwgps_cancel_{false};
+  int rwgps_step_ = 0;  // on the keyboard: 0 relay, 1 email, 2 password
+  std::string rwgps_relay_, rwgps_email_, rwgps_password_;
+  std::string rwgps_note_;  // why the last sign-in failed, on the Ride with GPS page
 };
 
 }  // namespace hog

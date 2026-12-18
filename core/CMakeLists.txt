@@ -28,6 +28,7 @@ add_library(hog_core STATIC
   nav/route_geometry.cpp
   nav/route_library.cpp
   nav/route_summary.cpp
+  nav/rwgps_sync.cpp
   transfer/crc32.cpp
   transfer/route_receiver.cpp
   transfer/ride_index.cpp

@@ -73,6 +73,8 @@ inline constexpr std::uint32_t kMaxConfigBytes = 64u * 1024;
 // START formats beyond the route formats 0 to 2 (CourseFormat).
 inline constexpr std::uint8_t kFormatSettings = 3;
 inline constexpr std::uint8_t kFormatPages = 4;
+// A Ride with GPS sign-in handed over by the phone page, saved as rwgps.json.
+inline constexpr std::uint8_t kFormatRwgps = 5;
 
 }  // namespace transfer
 
@@ -82,6 +84,7 @@ using ConfigCheck = std::function<bool(std::string_view text, std::string& why)>
 struct ConfigChecks {
   ConfigCheck settings;
   ConfigCheck pages;
+  ConfigCheck rwgps;
 };
 
 class RouteReceiver {
@@ -97,6 +100,12 @@ class RouteReceiver {
   std::vector<std::vector<std::uint8_t>> on_control(std::span<const std::uint8_t> frame,
                                                     std::uint16_t mtu);
   std::vector<std::vector<std::uint8_t>> on_data(std::span<const std::uint8_t> frame);
+  // The check for a settings (3), pages (4) or Ride with GPS sign-in (5) file.
+  const ConfigCheck& check_for(std::uint8_t format) const {
+    return format == transfer::kFormatSettings ? checks_.settings
+         : format == transfer::kFormatPages    ? checks_.pages
+                                               : checks_.rwgps;
+  }
   // Drops the partial file.
   void on_disconnect();
   // Path of a route saved since the last call.

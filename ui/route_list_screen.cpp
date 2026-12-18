@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include "ui/fonts/fonts.hpp"
 
@@ -50,8 +51,10 @@ std::vector<lv_point_precise_t> fit_outline(const std::vector<LatLon>& pts, int 
 }
 
 RouteListScreen::RouteListScreen(std::vector<RouteListRow> rows, std::string count, std::string order,
-                                 std::string empty, ThemeMode mode, const LocalTime* local, int initial)
-    : mode_(mode), local_(local), rows_(std::move(rows)), count_(std::move(count)), order_(std::move(order)) {
+                                 std::string empty, ThemeMode mode, const LocalTime* local, int initial,
+                                 std::optional<RouteSyncRow> sync)
+    : mode_(mode), local_(local), rows_(std::move(rows)), count_(std::move(count)), order_(std::move(order)),
+      sync_(std::move(sync)) {
   root_ = lv_obj_create(nullptr);
   lv_obj_remove_style_all(root_);
   lv_obj_set_scrollable(root_, false);
@@ -81,13 +84,53 @@ RouteListScreen::RouteListScreen(std::vector<RouteListRow> rows, std::string cou
   lv_obj_set_size(list_, kScreenW, kListBottom - kListTop);
   lv_obj_set_scrollbar_mode(list_, LV_SCROLLBAR_MODE_OFF);
   lv_obj_set_scroll_dir(list_, LV_DIR_VER);
+  const int top = sync_ ? kRowH + kRowGap : 0;
+  if (sync_) {
+    sync_box_ = lv_obj_create(list_);
+    lv_obj_remove_style_all(sync_box_);
+    lv_obj_set_scrollable(sync_box_, false);
+    lv_obj_set_size(sync_box_, kScreenW - 2 * kMargin, kRowH);
+    lv_obj_set_pos(sync_box_, kMargin, 0);
+    lv_obj_set_style_radius(sync_box_, 10, 0);
+    lv_obj_set_style_bg_opa(sync_box_, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(sync_box_, true);
+    // Short clicks only, so holding it does not also sync.
+    lv_obj_add_event_cb(sync_box_, on_clicked, LV_EVENT_SHORT_CLICKED, this);
+    lv_obj_add_event_cb(sync_box_, on_clicked, LV_EVENT_LONG_PRESSED, this);
+    sync_icon_ = make_label(sync_box_, &lv_font_montserrat_14, LV_SYMBOL_REFRESH);
+    lv_obj_align(sync_icon_, LV_ALIGN_LEFT_MID, 18, 0);
+    const int text_x = 8 + kThumb + 8;
+    const int text_w = kScreenW - 2 * kMargin - text_x - 8;
+    sync_title_ = make_label(sync_box_, &hog_text_14, "");
+    lv_label_set_long_mode(sync_title_, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_width(sync_title_, text_w);
+    lv_obj_set_pos(sync_title_, text_x, 7);
+    sync_sub_ = make_label(sync_box_, &hog_text_12, "");
+    lv_label_set_long_mode(sync_sub_, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_width(sync_sub_, text_w);
+    lv_obj_set_pos(sync_sub_, text_x, 26);
+    sync_track_ = lv_obj_create(sync_box_);
+    lv_obj_remove_style_all(sync_track_);
+    lv_obj_set_size(sync_track_, text_w, 4);
+    lv_obj_set_pos(sync_track_, text_x, 42);
+    lv_obj_set_style_radius(sync_track_, 2, 0);
+    lv_obj_set_style_bg_opa(sync_track_, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(sync_track_, false);
+    sync_bar_ = lv_obj_create(sync_track_);
+    lv_obj_remove_style_all(sync_bar_);
+    lv_obj_set_pos(sync_bar_, 0, 0);
+    lv_obj_set_style_radius(sync_bar_, 2, 0);
+    lv_obj_set_style_bg_opa(sync_bar_, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(sync_bar_, false);
+    for (lv_obj_t* o : {sync_icon_, sync_title_, sync_sub_}) lv_obj_set_clickable(o, false);
+  }
   for (std::size_t i = 0; i < rows_.size(); ++i) {
     auto o = std::make_unique<RowObjs>();
     o->box = lv_obj_create(list_);
     lv_obj_remove_style_all(o->box);
     lv_obj_set_scrollable(o->box, false);
     lv_obj_set_size(o->box, kScreenW - 2 * kMargin, kRowH);
-    lv_obj_set_pos(o->box, kMargin, static_cast<int>(i) * (kRowH + kRowGap));
+    lv_obj_set_pos(o->box, kMargin, top + static_cast<int>(i) * (kRowH + kRowGap));
     lv_obj_set_style_radius(o->box, 10, 0);
     lv_obj_set_style_bg_opa(o->box, LV_OPA_COVER, 0);
     lv_obj_set_clickable(o->box, true);
@@ -127,11 +170,16 @@ RouteListScreen::RouteListScreen(std::vector<RouteListRow> rows, std::string cou
   lv_obj_set_style_text_align(empty_label_, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_align(empty_label_, LV_ALIGN_CENTER, 0, 0);
   lv_obj_set_hidden(empty_label_, !rows_.empty());
+  if (sync_) lv_obj_align(empty_label_, LV_ALIGN_CENTER, 0, 30);
 
-  hint_ = make_label(root_, &hog_text_12, rows_.empty() ? "Hold Lap to go back" : "Tap, or Lap moves    Start opens");
+  hint_ = make_label(root_, &hog_text_12, "");
   lv_obj_align(hint_, LV_ALIGN_BOTTOM_MID, 0, -12);
-  select(initial);
-  if (rows_.empty()) paint();
+  if (sync_) set_sync(*sync_);
+  if (rows_.empty() && !sync_) {
+    paint();
+  } else {
+    select(initial);
+  }
 }
 
 RouteListScreen::~RouteListScreen() {
@@ -144,14 +192,55 @@ void RouteListScreen::update(const RideSnapshot& s) { status_->set(s, *local_, p
 
 void RouteListScreen::next() {
   if (rows_.empty()) return;
-  select((selected_ + 1) % row_count());
+  if (selected_ == kSync) {
+    select(0);
+  } else if (selected_ + 1 >= row_count()) {
+    select(first_item());
+  } else {
+    select(selected_ + 1);
+  }
 }
 
 void RouteListScreen::select(int row) {
-  if (rows_.empty()) return;
-  selected_ = std::clamp(row, 0, row_count() - 1);
-  lv_obj_scroll_to_view(objs_[static_cast<std::size_t>(selected_)]->box, LV_ANIM_OFF);
+  if (row == kSync && sync_) {
+    selected_ = kSync;
+    lv_obj_scroll_to_view(sync_box_, LV_ANIM_OFF);
+  } else if (rows_.empty()) {
+    if (!sync_) return;
+    selected_ = kSync;
+  } else {
+    selected_ = std::clamp(row, 0, row_count() - 1);
+    lv_obj_scroll_to_view(objs_[static_cast<std::size_t>(selected_)]->box, LV_ANIM_OFF);
+  }
   paint();
+}
+
+void RouteListScreen::set_sync(const RouteSyncRow& r) {
+  if (!sync_) return;
+  sync_ = r;
+  lv_label_set_text(sync_title_, r.title.c_str());
+  lv_label_set_text(sync_sub_, r.sub.c_str());
+  const bool bar = r.progress_pct >= 0;
+  lv_obj_set_hidden(sync_track_, !bar);
+  if (bar) {
+    const int w = static_cast<int>(lv_obj_get_style_width(sync_track_, LV_PART_MAIN));
+    lv_obj_set_size(sync_bar_, std::max(4, w * std::min(r.progress_pct, 100) / 100), 4);
+  }
+  paint_sync();
+}
+
+void RouteListScreen::paint_sync() {
+  if (!sync_) return;
+  const Palette& p = palette(mode_);
+  const lv_color_t white = lv_color_hex(0xFFFFFF);
+  const bool on = selected_ == kSync;
+  lv_obj_set_style_bg_color(sync_box_, on ? p.accent : p.surface, 0);
+  lv_obj_set_style_text_color(sync_icon_, on ? white : p.accent, 0);
+  lv_obj_set_style_text_color(sync_title_, on ? white : p.text, 0);
+  lv_obj_set_style_text_color(sync_sub_, on ? white : p.text_muted, 0);
+  lv_obj_set_style_bg_color(sync_track_, on ? white : p.divider, 0);
+  lv_obj_set_style_bg_opa(sync_track_, on ? LV_OPA_30 : LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(sync_bar_, on ? white : p.accent, 0);
 }
 
 void RouteListScreen::paint() {
@@ -164,6 +253,11 @@ void RouteListScreen::paint() {
   lv_obj_set_style_text_color(order_label_, p.text_muted, 0);
   lv_obj_set_style_text_color(empty_label_, p.text_muted, 0);
   lv_obj_set_style_text_color(hint_, p.text_muted, 0);
+  const char* hint = rows_.empty() && !sync_  ? "Hold Lap to go back"
+                     : selected_ == kSync     ? "Start syncs    hold Start for options"
+                                              : "Tap, or Lap moves    Start opens";
+  if (std::string(lv_label_get_text(hint_)) != hint) lv_label_set_text(hint_, hint);
+  paint_sync();
   for (std::size_t i = 0; i < objs_.size(); ++i) {
     const RowObjs& o = *objs_[i];
     const bool on = static_cast<int>(i) == selected_;
@@ -184,7 +278,12 @@ void RouteListScreen::on_clicked(lv_event_t* e) {
   for (std::size_t i = 0; i < self->objs_.size(); ++i) {
     if (self->objs_[i]->box == target) tapped = static_cast<int>(i);
   }
-  if (tapped != kBack) self->select(tapped);
+  if (target == self->sync_box_ && target != nullptr) {
+    tapped = lv_event_get_code(e) == LV_EVENT_LONG_PRESSED ? kSyncHold : kSync;
+    self->select(kSync);
+  } else if (tapped != kBack) {
+    self->select(tapped);
+  }
   self->tapped_ = tapped;
   if (self->on_tap_ && !self->tap_queued_) {
     self->tap_queued_ = true;

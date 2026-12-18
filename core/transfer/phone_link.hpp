@@ -24,7 +24,7 @@ class PhoneLink {
             PhonePairing* pairing);
 
   struct Result {
-    std::optional<std::string> received;  // a route path, "settings.json" or "pages.json"
+    std::optional<std::string> received;  // a route path, "settings.json", "pages.json" or "rwgps.json"
     std::vector<std::string> synced;      // names of the rides marked synced
     std::optional<std::string> paired;    // a phone that just paired (its name)
   };

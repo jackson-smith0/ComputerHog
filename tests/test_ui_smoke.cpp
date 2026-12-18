@@ -3105,7 +3105,7 @@ TEST_CASE("ui: Settings > Phone pairs with a code, lists the phone and forgets i
   std::uint32_t next_code = 482913;
   hog::PhonePairing pairing{&st, [&] { return next_code; }};
   PhoneRadioStub radio;
-  hog::PhoneLink link{radio, st, lib, idx, hog::ConfigChecks{ok_config, ok_config}, &pairing};
+  hog::PhoneLink link{radio, st, lib, idx, hog::ConfigChecks{ok_config, ok_config, ok_config}, &pairing};
   hog::RideEngine engine{hog::UserProfile{}};
   hog::App app{engine, hog::ThemeMode::kDark};
   app.set_phone(&pairing, &link, [] { return std::string("ComputerHog 4F2A"); });
@@ -3172,4 +3172,250 @@ TEST_CASE("ui: Settings > Phone pairs with a code, lists the phone and forgets i
   CHECK_FALSE(pairing.is_open());
   press(app, hog::Key::kLap, hog::Press::kLong);
   CHECK(app.mode() == hog::AppMode::kSettings);
+}
+
+namespace {
+
+// The relay as the unit sees it: a sign-in, the pinned collection and each route's TCX.
+struct UiFakeRelay : hog::HttpClient {
+  std::vector<hog::HttpRequest> seen;
+  std::string pinned = R"({"collection":{"routes":[{"id":11,"name":"Cape Ann coastal","updated_at":"a"},)"
+                       R"({"id":12,"name":"Charles River spin","updated_at":"a"}]}})";
+  std::string tcx = [] {
+    const auto b = navfix::read("nav_route_cues.tcx");
+    return std::string(b.begin(), b.end());
+  }();
+  hog::HttpResponse send(const hog::HttpRequest& r) override {
+    seen.push_back(r);
+    if (r.url.ends_with("/rwgps/login")) {
+      if (r.body.find("\"right-pw\"") == std::string::npos) {
+        return {true, 401, R"({"error":"Ride with GPS did not accept that email and password."})", ""};
+      }
+      return {true, 200, R"({"token":"AT9","user_id":7,"user_name":"Jackson"})", ""};
+    }
+    if (r.url.ends_with("/rwgps/api/collections/pinned.json")) return {true, 200, pinned, ""};
+    if (r.url.ends_with(".tcx")) return {true, 200, tcx, ""};
+    return {true, 404, "{}", ""};
+  }
+};
+
+void put_text(hog::MemStorage& st, const char* path, const std::string& s) {
+  st.write_atomic(path, std::vector<std::uint8_t>(s.begin(), s.end()));
+}
+
+void save_wifi(hog::MemStorage& st) { put_text(st, "wifi.json", hog::write_wifi_json({{"Hog Barn", "oinkoink"}})); }
+
+void save_rwgps(hog::MemStorage& st, bool auto_sync = true) {
+  hog::RwgpsAccount a;
+  a.relay = "https://relay.example.dev";
+  a.token = "T1";
+  a.user_name = "Jackson";
+  a.auto_sync = auto_sync;
+  put_text(st, hog::RwgpsSync::kAccountFile, hog::write_rwgps_account(a));
+}
+
+std::string file_text(hog::MemStorage& st, const char* path) {
+  const auto b = st.read(path);
+  return b ? std::string(b->begin(), b->end()) : std::string();
+}
+
+void run_now(std::function<void()> f) { f(); }
+
+}  // namespace
+
+TEST_CASE("ui: Routes syncs Ride with GPS when it opens, and new routes say New until opened") {
+  make_display();
+  hog::MemStorage st;
+  save_wifi(st);
+  save_rwgps(st);
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, &st};
+  UiFakeRelay relay;
+  hog::RwgpsSync sync{relay, st, lib};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  app.set_wireless(&wifi, nullptr);
+  app.set_route_sync(&sync, run_now);
+  app.show_home();
+  app.open_routes();
+  REQUIRE(app.mode() == hog::AppMode::kRouteList);
+  REQUIRE(app.route_list()->has_sync());
+  CHECK(app.route_list()->sync_row().title == "Syncing...");
+  CHECK(app.route_list()->sync_row().sub == "Joining Wi-Fi");
+  CHECK(app.route_list()->selected() == 0);  // the routes stay usable meanwhile
+  CHECK(radio.powered);
+  lv_refr_now(nullptr);
+
+  hog::Millis t = 0;
+  for (int i = 0; i < 3 && app.route_list()->row_count() < 3; ++i) wireless_second(app, radio, nullptr, t);
+  const hog::RouteListScreen* list = app.route_list();
+  REQUIRE(list != nullptr);
+  REQUIRE(list->row_count() == 3);
+  CHECK(list->sync_row().title == "Synced: 2 new");
+  int fresh = 0;
+  for (int i = 0; i < list->row_count(); ++i) fresh += list->row(i).tag == "New" ? 1 : 0;
+  CHECK(fresh == 2);
+  CHECK(relay.seen.size() == 3);  // the list and two routes
+  CHECK(relay.seen[0].headers[0].second == "Token T1");
+  const auto acct = hog::parse_rwgps_account(file_text(st, hog::RwgpsSync::kAccountFile));
+  REQUIRE(acct);
+  lv_refr_now(nullptr);
+
+  // Opening one's details takes its New away; Wi-Fi goes off on leaving.
+  int row = 0;
+  while (list->row(row).tag != "New") ++row;
+  app.route_list();
+  for (int i = 0; i < row; ++i) press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kRouteDetail);
+  press(app, hog::Key::kLap, hog::Press::kLong);
+  REQUIRE(app.mode() == hog::AppMode::kRouteList);
+  fresh = 0;
+  for (int i = 0; i < app.route_list()->row_count(); ++i) fresh += app.route_list()->row(i).tag == "New" ? 1 : 0;
+  CHECK(fresh == 1);
+  press(app, hog::Key::kLap, hog::Press::kLong);
+  CHECK(app.mode() == hog::AppMode::kHome);
+  CHECK_FALSE(radio.powered);
+
+  // Again: nothing changed on Ride with GPS.
+  app.open_routes();
+  for (int i = 0; i < 3 && app.route_list()->sync_row().title == "Syncing..."; ++i) wireless_second(app, radio, nullptr, t);
+  CHECK(app.route_list()->sync_row().title == "Up to date");
+  CHECK(app.route_list()->row_count() == 3);
+}
+
+TEST_CASE("ui: signing in to Ride with GPS on the unit keeps only the token, then syncs") {
+  make_display();
+  hog::MemStorage st;
+  save_wifi(st);
+  hog::RouteLibrary lib{st};
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, &st};
+  UiFakeRelay relay;
+  hog::RwgpsSync sync{relay, st, lib};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kLight, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  app.set_wireless(&wifi, nullptr);
+  app.set_route_sync(&sync, run_now);
+  app.show_home();
+  app.open_routes();
+  REQUIRE(app.mode() == hog::AppMode::kRouteList);
+  CHECK(app.route_list()->selected() == hog::RouteListScreen::kSync);
+  CHECK(app.route_list()->sync_row().sub == "Not signed in. Tap to set up");
+  CHECK_FALSE(radio.powered);
+  lv_refr_now(nullptr);
+
+  press(app, hog::Key::kStart);  // not signed in: the Ride with GPS page
+  REQUIRE(app.mode() == hog::AppMode::kRwgps);
+  CHECK(app.choice_screen()->subtitle() == "Not signed in on this unit");
+  CHECK(app.choice_screen()->option_text(0) == "Sign in from your phone");
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kRwgpsPhone);
+  lv_refr_now(nullptr);
+  press(app, hog::Key::kStart);  // Back
+  REQUIRE(app.mode() == hog::AppMode::kRwgps);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Sign in here
+  REQUIRE(app.mode() == hog::AppMode::kRwgpsKeyboard);
+  CHECK(app.keyboard_screen()->text() == "https://");
+  lv_refr_now(nullptr);
+  app.keyboard_screen()->set_text("http://relay.example.dev");
+  press(app, hog::Key::kStart);  // refused: asks again
+  REQUIRE(app.mode() == hog::AppMode::kRwgpsKeyboard);
+  app.keyboard_screen()->set_text("relay.example.dev/");
+  press(app, hog::Key::kStart);
+  app.keyboard_screen()->set_text("jackson@example.com");
+  press(app, hog::Key::kStart);
+  app.keyboard_screen()->set_text("wrong-pw");
+  press(app, hog::Key::kStart);
+  REQUIRE(app.mode() == hog::AppMode::kRwgps);
+  CHECK(app.choice_screen()->subtitle() == "Joining Wi-Fi...");
+  hog::Millis t = 0;
+  for (int i = 0; i < 3 && app.choice_screen()->subtitle() == "Joining Wi-Fi..."; ++i) wireless_second(app, radio, nullptr, t);
+  CHECK(app.choice_screen()->subtitle() == "Ride with GPS did not accept that email and password.");
+  CHECK_FALSE(st.exists(hog::RwgpsSync::kAccountFile));
+
+  // Again, with the right password; the relay address and email are kept.
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);
+  CHECK(app.keyboard_screen()->text() == "https://relay.example.dev");
+  press(app, hog::Key::kStart);
+  CHECK(app.keyboard_screen()->text() == "jackson@example.com");
+  press(app, hog::Key::kStart);
+  CHECK(app.keyboard_screen()->text().empty());
+  app.keyboard_screen()->set_text("right-pw");
+  press(app, hog::Key::kStart);
+  for (int i = 0; i < 4 && app.mode() != hog::AppMode::kRouteList; ++i) wireless_second(app, radio, nullptr, t);
+  REQUIRE(app.mode() == hog::AppMode::kRouteList);
+  for (int i = 0; i < 2 && app.route_list()->row_count() < 2; ++i) wireless_second(app, radio, nullptr, t);
+  CHECK(app.route_list()->row_count() == 2);
+  CHECK(app.route_list()->sync_row().title == "Synced: 2 new");
+  const std::string saved = file_text(st, hog::RwgpsSync::kAccountFile);
+  CHECK(saved.find("AT9") != std::string::npos);
+  CHECK(saved.find("right-pw") == std::string::npos);
+  CHECK(saved.find("jackson@example.com") == std::string::npos);
+  CHECK(relay.seen.back().headers[0].second == "Token AT9");
+
+  // The page now offers Sync now, the automatic sync and Sign out.
+  press(app, hog::Key::kLap, hog::Press::kLong);  // home
+  app.open_routes();
+  app.route_list();
+  press(app, hog::Key::kLap, hog::Press::kLong);
+  app.open_rwgps();
+  REQUIRE(app.mode() == hog::AppMode::kRwgps);
+  CHECK(app.choice_screen()->subtitle() == "Signed in as Jackson");
+  CHECK(app.choice_screen()->option_text(2) == "Sign out");
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // automatic sync off
+  CHECK(app.choice_screen()->option_detail(1) == "Off");
+  CHECK_FALSE(hog::parse_rwgps_account(file_text(st, hog::RwgpsSync::kAccountFile))->auto_sync);
+  press(app, hog::Key::kLap);
+  press(app, hog::Key::kStart);  // Sign out: the routes stay
+  CHECK(app.choice_screen()->subtitle() == "Not signed in on this unit");
+  CHECK_FALSE(st.exists(hog::RwgpsSync::kAccountFile));
+  CHECK(lib.count() == 2);
+}
+
+TEST_CASE("ui: the sync row waits for the ride to end, and needs a saved network") {
+  make_display();
+  hog::MemStorage st;
+  save_rwgps(st, false);
+  put_route(st, "routes/loop.gpx", "nav_route.gpx");
+  hog::RouteLibrary lib{st};
+  hog::FakeWifiRadio radio;
+  hog::WifiManager wifi{radio, &st};
+  UiFakeRelay relay;
+  hog::RwgpsSync sync{relay, st, lib};
+  hog::RideEngine engine{hog::UserProfile{}};
+  hog::App app{engine, hog::ThemeMode::kDark, 0, hog::default_pages(), nullptr, nullptr, &lib};
+  app.set_wireless(&wifi, nullptr);
+  app.set_route_sync(&sync, run_now);
+  app.show_home();
+  app.open_routes();  // automatic sync is off: nothing starts
+  REQUIRE(app.route_list()->selected() == hog::RouteListScreen::kSync);
+  CHECK(app.route_list()->sync_row().title == "Sync Ride with GPS");
+  CHECK(app.route_list()->sync_row().sub == "Not synced yet");
+  press(app, hog::Key::kStart);
+  CHECK(app.route_list()->sync_row().title == "Sync failed");
+  CHECK(app.route_list()->sync_row().sub == "Set up Wi-Fi in Settings first");
+  CHECK(relay.seen.empty());
+  press(app, hog::Key::kStart, hog::Press::kLong);  // a long Start: the Ride with GPS page
+  CHECK(app.mode() == hog::AppMode::kRwgps);
+  press(app, hog::Key::kLap, hog::Press::kLong);
+  REQUIRE(app.mode() == hog::AppMode::kRouteList);
+
+  save_wifi(st);
+  hog::WifiManager wifi2{radio, &st};
+  app.set_wireless(&wifi2, nullptr);
+  press(app, hog::Key::kLap, hog::Press::kLong);  // home
+  press(app, hog::Key::kStart);  // Ride
+  press(app, hog::Key::kStart);  // the ride starts
+  REQUIRE(engine.snapshot().state == hog::RideTimer::State::kRunning);
+  app.open_routes();
+  press(app, hog::Key::kStart);
+  CHECK(app.route_list()->sync_row().sub == "Sync after the ride");
+  CHECK(relay.seen.empty());
+  CHECK_FALSE(radio.powered);
 }

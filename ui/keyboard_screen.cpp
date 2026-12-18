@@ -88,7 +88,7 @@ KeyboardScreen::KeyboardScreen(const std::string& title, const std::string& init
   lv_label_set_text(t, title.c_str());
   lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 14);
 
-  lv_obj_t* s = lv_label_create(root_);
+  lv_obj_t* s = label_ = lv_label_create(root_);
   lv_obj_set_style_text_font(s, &hog_text_12, 0);
   lv_obj_set_style_text_color(s, p.text_muted, 0);
   lv_label_set_text(s, "Password");
@@ -109,7 +109,7 @@ KeyboardScreen::KeyboardScreen(const std::string& title, const std::string& init
   lv_obj_set_style_bg_color(text_area_, p.accent, LV_PART_CURSOR);
   lv_textarea_set_text(text_area_, initial.c_str());
 
-  lv_obj_t* hint = lv_label_create(root_);
+  lv_obj_t* hint = hint_ = lv_label_create(root_);
   lv_obj_set_style_text_font(hint, &hog_text_12, 0);
   lv_obj_set_style_text_color(hint, p.text_muted, 0);
   lv_label_set_text(hint, "Tick or Start joins    hold Lap goes back");
@@ -144,6 +144,15 @@ KeyboardScreen::KeyboardScreen(const std::string& title, const std::string& init
 KeyboardScreen::~KeyboardScreen() {
   if (done_queued_) lv_async_call_cancel(run_done, this);
   if (root_ != nullptr) lv_obj_delete(root_);
+}
+
+void KeyboardScreen::set_field(const std::string& label, const std::string& hint, bool secret, int max_len) {
+  lv_label_set_text(label_, label.c_str());
+  lv_obj_align(label_, LV_ALIGN_TOP_MID, 0, 42);
+  lv_label_set_text(hint_, hint.c_str());
+  lv_obj_align(hint_, LV_ALIGN_TOP_MID, 0, 114);
+  lv_textarea_set_password_mode(text_area_, secret);
+  lv_textarea_set_max_length(text_area_, static_cast<std::uint32_t>(max_len));
 }
 
 std::string KeyboardScreen::text() const { return lv_textarea_get_text(text_area_); }

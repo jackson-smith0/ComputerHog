@@ -27,7 +27,7 @@ Phone to device, on the control characteristic:
 
 | Frame | Bytes |
 |---|---|
-| START | `0x01`, `u32 size`, `u32 crc32`, `u8 format` (0 GPX, 1 TCX, 2 FIT, 3 settings.json, 4 pages.json), `u8 name_len`, name (UTF-8, at most 64 bytes) |
+| START | `0x01`, `u32 size`, `u32 crc32`, `u8 format` (0 GPX, 1 TCX, 2 FIT, 3 settings.json, 4 pages.json, 5 rwgps.json: a Ride with GPS sign-in for route sync), `u8 name_len`, name (UTF-8, at most 64 bytes) |
 | END | `0x02` |
 | ABORT | `0x03`; cancels the transfer running in either direction |
 | LIST | `0x04`; the device sends its list of rides on Out (see Pulling rides) |

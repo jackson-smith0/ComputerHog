@@ -181,7 +181,12 @@ Each step is one PR with host tests and an independent review before merge.
    graph covers the area. *Mockups first.*
 5. **Back on route.** Rejoin point selection, lead-in course, hand back to the main route,
    reroute again if the rider misses the lead-in. Auto or ask per Jackson's pick. *Mockups first.*
-6. **Sync routes over Wi-Fi** from a Ride with GPS collection. *Mockups of the Settings page first.*
+6. **Sync routes over Wi-Fi** from Ride with GPS (moved ahead on Dec 18 at Jackson's ask; mockups
+   approved). The unit syncs the rider's pinned collection itself: a sync row atop Routes (and on
+   opening Routes, unless turned off), New tags, a Ride with GPS page (hold the row). Sign-in comes
+   from the phone page (its token, over the phone link as `rwgps.json`) or is typed once on the unit
+   (relay `POST /rwgps/login` swaps email and password for a token). Pinned only; unpinned routes
+   stay; a route deleted on the unit stays deleted until it changes upstream.
 
 Steps 1 and 2 don't depend on each other and can run side by side. Steps 4 and 5 need 3.
 

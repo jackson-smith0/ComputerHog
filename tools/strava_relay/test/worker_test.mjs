@@ -305,3 +305,47 @@ test('a request from another site is refused before Ride with GPS is touched', a
   const res = await worker.fetch(req('/rwgps/config', { origin: 'https://evil.example' }), rwEnv);
   assert.equal(res.status, 403);
 });
+
+test('the bike computer signs in with email and password: the api key goes along, the password no further', async () => {
+  answer = () => Response.json({ auth_token: { auth_token: 'AT9', user: { id: 7, name: 'Jackson' } } }, { status: 201 });
+  const res = await worker.fetch(req('/rwgps/login', { method: 'POST', origin: null, body: { email: 'j@x.test', password: 'pw' } }), rwEnv);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Access-Control-Allow-Origin'), null);
+  const b = await rwJson(res);
+  assert.deepEqual(b, { token: 'AT9', user_id: 7, user_name: 'Jackson' });
+  assert.equal(calls[0].url, 'https://rwgps.test/api/v1/auth_tokens.json');
+  assert.equal(calls[0].headers.get('x-rwgps-api-key'), 'key1');
+  assert.deepEqual(JSON.parse(calls[0].body), { user: { email: 'j@x.test', password: 'pw' } });
+  assert.ok(!JSON.stringify(b).includes('pw'));
+});
+
+test('a wrong password reads well, and missing fields do not call Ride with GPS', async () => {
+  answer = () => Response.json({ error: 'nope' }, { status: 401 });
+  const res = await worker.fetch(req('/rwgps/login', { method: 'POST', origin: null, body: { email: 'j@x.test', password: 'bad' } }), rwEnv);
+  assert.equal(res.status, 401);
+  assert.match((await rwJson(res)).error, /did not accept/);
+  calls = [];
+  const none = await worker.fetch(req('/rwgps/login', { method: 'POST', origin: null, body: { email: 'j@x.test' } }), rwEnv);
+  assert.equal(none.status, 400);
+  assert.equal(calls.length, 0);
+});
+
+test('the bike computer reads with its own token, or the phone page token handed to it', async () => {
+  answer = () => Response.json({ collection: { routes: [] } });
+  const own = await worker.fetch(req('/rwgps/api/collections/pinned.json', { origin: null, headers: { Authorization: 'Token AT9' } }), rwEnv);
+  assert.equal(own.status, 200);
+  assert.equal(calls[0].headers.get('x-rwgps-auth-token'), 'AT9');
+  assert.equal(calls[0].headers.get('Authorization'), null);
+  assert.equal(calls[0].headers.get('x-rwgps-api-key'), 'key1');
+  const oauth = await worker.fetch(req('/rwgps/api/collections/pinned.json', { origin: null, headers: { Authorization: 'Bearer T' } }), rwEnv);
+  assert.equal(oauth.status, 200);
+  assert.equal(calls[1].headers.get('Authorization'), 'Bearer T');
+});
+
+test('without an Origin only sign-in and reads are open: no token swap, no config, no Strava', async () => {
+  for (const [p, method] of [['/rwgps/config', 'GET'], ['/rwgps/token', 'POST'], ['/rwgps/revoke', 'POST'], ['/config', 'GET'], ['/upload', 'POST']]) {
+    const res = await worker.fetch(req(p, { method, origin: null, body: method === 'POST' ? {} : undefined }), { ...rwEnv, ...env });
+    assert.equal(res.status, 403, p);
+  }
+  assert.equal(calls.length, 0);
+});

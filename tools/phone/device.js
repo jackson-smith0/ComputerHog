@@ -268,7 +268,7 @@
       return this.exclusive(async () => {
         const progress = onProgress || (() => {});
         try {
-          const limit = format === 'settings' || format === 'pages' ? P.MAX_CONFIG_BYTES : P.MAX_FILE_BYTES;
+          const limit = format === 'settings' || format === 'pages' || format === 'rwgps' ? P.MAX_CONFIG_BYTES : P.MAX_FILE_BYTES;
           if (bytes.length > limit) throw fail(P.ERRORS[1]);
           const ready = this.waitFor((m) => m.type === 'ready');
           ready.catch(() => {});  // handled when awaited below; the start write may throw first

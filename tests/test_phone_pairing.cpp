@@ -41,7 +41,7 @@ struct Fixture {
   RideIndex idx{st};
   std::uint32_t next = 123456;
   PhonePairing pairing{&st, [this] { return next; }};
-  TransferService svc{st, lib, idx, ConfigChecks{ok, ok}};
+  TransferService svc{st, lib, idx, ConfigChecks{ok, ok, ok}};
   Fixture() { svc.set_pairing(&pairing); }
   Bytes control(const Bytes& f) {
     const Outgoing o = svc.on_control(f, kMtu);
@@ -214,7 +214,7 @@ TEST_CASE("phone link: advertises only while a phone is paired or pairing is ope
   RideIndex idx{st};
   PhonePairing pairing{&st, [] { return 42u; }};
   FakeRadio radio;
-  PhoneLink link{radio, st, lib, idx, ConfigChecks{ok, ok}, &pairing};
+  PhoneLink link{radio, st, lib, idx, ConfigChecks{ok, ok, ok}, &pairing};
   using A = PhoneRadio::Advertise;
   link.poll(0);
   CHECK(radio.modes == std::vector<A>{A::kOff});
@@ -246,7 +246,7 @@ TEST_CASE("phone link: a ride list goes out as OUT_START, Out frames, OUT_END, a
   RouteLibrary lib{st};
   RideIndex idx{st};
   FakeRadio radio;
-  PhoneLink link{radio, st, lib, idx, ConfigChecks{ok, ok}, nullptr};
+  PhoneLink link{radio, st, lib, idx, ConfigChecks{ok, ok, ok}, nullptr};
   PhoneRadioEvent c;
   c.kind = PhoneRadioEvent::Kind::kConnected;
   c.mtu = 23;

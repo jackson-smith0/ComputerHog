@@ -14,7 +14,7 @@
   const MAX_CONFIG_BYTES = 64 * 1024;
   const MAX_FILE_BYTES = 4 * 1024 * 1024;
   const MAX_NAME_BYTES = 64;
-  const FORMATS = { gpx: 0, tcx: 1, fit: 2, settings: 3, pages: 4 };
+  const FORMATS = { gpx: 0, tcx: 1, fit: 2, settings: 3, pages: 4, rwgps: 5 };
   const OUT_KINDS = { 0: 'index', 1: 'fit', 2: 'settings' };
   const ERRORS = {
     1: 'The route is too large (4 MB at most).',
