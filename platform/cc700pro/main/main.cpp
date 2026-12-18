@@ -439,6 +439,16 @@ extern "C" void app_main(void) {
   // on a task of its own so the screen keeps going.
   hog::cc700::EspHttpClient http;
   hog::RwgpsSync rwgps{http, *storage, routes};
+  // A route file is read whole and parsed into points: about three times its size, in one
+  // block for the file, must be free in PSRAM.
+  rwgps.set_fits_in_memory([](std::size_t bytes) {
+    const std::size_t block = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    const std::size_t total = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    const bool ok = block > bytes + 256 * 1024 && total > 3 * bytes + 512 * 1024;
+    if (!ok) ESP_LOGW(TAG, "route file of %u bytes skipped: PSRAM free %u, largest block %u",
+                      static_cast<unsigned>(bytes), static_cast<unsigned>(total), static_cast<unsigned>(block));
+    return ok;
+  });
   app.set_route_sync(&rwgps, [&rwgps](std::function<void()> work) {
     if (!hog::cc700::run_in_background(std::move(work))) {
       hog::RwgpsStatus s;

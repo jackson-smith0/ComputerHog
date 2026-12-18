@@ -2,8 +2,10 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <set>
 #include <string>
 #include <string_view>
@@ -63,7 +65,9 @@ class RwgpsSync {
  public:
   static constexpr const char* kAccountFile = "rwgps.json";
   static constexpr const char* kRoutesFile = "rwgps_routes.json";
-  static constexpr std::size_t kMaxRoutes = 100;  // pinned routes looked at, at most
+  static constexpr std::size_t kMaxRoutes = 100;
+  static constexpr const char* kPartPath = "rwgps.part";  // a route coming down
+  static constexpr std::size_t kMaxTcxBytes = 6u * 1024 * 1024;  // pinned routes looked at, at most
 
   RwgpsSync(HttpClient& http, Storage& st, RouteLibrary& lib) : http_(http), st_(st), lib_(lib) {}
 
@@ -83,6 +87,10 @@ class RwgpsSync {
   // Shows a status as if work were running, for screenshots.
   void show(const RwgpsStatus& s);
 
+  // Whether a route file of this many bytes can be read and parsed in the memory free now
+  // (the firmware asks its heap; unset: always). Set before any sync.
+  void set_fits_in_memory(std::function<bool(std::size_t)> f) { fits_ = std::move(f); }
+
   // From the UI.
   std::optional<RwgpsAccount> account();
   bool save_account(const RwgpsAccount& a);
@@ -94,6 +102,7 @@ class RwgpsSync {
  private:
   void set(const RwgpsStatus& s);
   void fail(const std::string& why);
+  HttpRequest request(const RwgpsAccount& a, const std::string& sub, std::size_t max_bytes) const;
   HttpResponse get(const RwgpsAccount& a, const std::string& sub, std::size_t max_bytes);
 
   HttpClient& http_;
@@ -102,6 +111,7 @@ class RwgpsSync {
   mutable std::mutex mu_;   // status_
   std::mutex files_mu_;      // rwgps_routes.json, between the sync and the screen
   RwgpsStatus status_;
+  std::function<bool(std::size_t)> fits_;
 };
 
 // "https://x.workers.dev" from what the rider typed: trimmed, https:// added when missing, no
